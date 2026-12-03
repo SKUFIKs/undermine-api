@@ -5,8 +5,11 @@
 `.github/workflows/ci.yml`:
 
 - запускается на `pull_request`, `push` в `master` и вручную;
-- на PR: `dotnet restore/build/test`, `node --check`, Docker build **без push**;
+- на PR: `dotnet restore/build/test` (113 тестов), `node --check` для админского
+  `app.js`, Docker build **без push**;
 - на `master`: то же плюс push образа в GHCR;
+- `dev` — рабочая ветка без публикации образов и деплоя; изменения должны попасть в
+  `master` до staging/production;
 - теги образа:
   - `ghcr.io/skufiks/undermine-api:sha-<full-git-sha>`
   - `ghcr.io/skufiks/undermine-api:latest`
@@ -230,7 +233,7 @@ Environment: `staging`.
 2. проверяет `confirm` и `image_tag`;
 3. ставит Ansible, пишет SSH-ключ, inventory и `group_vars/all/main.yml`;
 4. делает `ansible-playbook -i inventory.ini backup.yml`
-   (pgBackRest diff backup на prod-3, от имени postgres);
+   (`backup.yml` запускает pgBackRest diff backup на prod-3 от имени postgres);
 5. выполняет:
    ```bash
    ansible-playbook -i inventory.ini playbook.yml \

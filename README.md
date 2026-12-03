@@ -2,7 +2,12 @@
 
 Бэкенд игровой платформы **UnderMine**: аутентификация игроков, каталог игровых серверов,
 админ-панель и **система автоматической сборки клиентов Minecraft** с раздачей файлов
-через S3/MinIO/CDN.
+через S3-совместимое хранилище (MinIO локально, Garage в production) и CDN.
+
+Клиентская часть — отдельный проект
+[`undermine-launcher`](https://github.com/SKUFIKs/undermine-launcher): он входит по JWT,
+получает манифест и синхронизирует клиент, но все решения о доступе, сборках и файлах
+принимает этот API.
 
 Помимо обычного CRUD, проект умеет **сам собирать готовый игровой клиент**: скачать
 ванильный Minecraft, поставить Forge/NeoForge/Fabric, наложить пресет с модами или импортировать
@@ -38,6 +43,7 @@
 - [Разработка](#разработка)
 - [Тесты](#тесты)
 - [Известные ограничения](#известные-ограничения)
+- [Лицензия](#лицензия)
 
 ---
 
@@ -66,14 +72,14 @@
   загруженных вручную файлов.
 - **Импорт модпаков** форматов Modrinth (`.mrpack`) и CurseForge (`.zip`).
 - Фоновая обработка очередью с живым прогрессом, логами и автоповторами.
-- Хеширование SHA-256, дедупликация и выгрузка в S3/MinIO, генерация клиентского манифеста.
+- Хеширование SHA-256, дедупликация и выгрузка в S3 (MinIO/Garage), генерация клиентского манифеста.
 - Привязка готовой сборки к серверу: автоматически (по версиям) или жёстко (по `buildId`).
 
 ### Администрирование
 
-- Веб-панель (SPA) на `/admin/`: дашборд, серверы, сборки, пресеты, пользователи,
-  **Activity** и настройки.
-- Роли и права: `admin` всегда имеет все права; для `moderator` и `user` набор из 9 прав
+- Веб-панель (SPA) на `/admin/`: дашборд, серверы, сборки, пресеты, **Reports**,
+  пользователи, **Activity** и настройки.
+- Роли и права: `admin` всегда имеет все права; для `moderator` и `user` набор из 11 прав
   настраивается в **Settings → Roles & access**. Интерфейс скрывает недоступные разделы
   и действия.
 - Управление пользователями: бан/разбан, смена роли и пароля, удаление аккаунта.
@@ -84,6 +90,8 @@
 - **Reports** — краш-репорты лаунчера и Minecraft: фильтры по игроку/устройству/статусу,
   просмотр метаданных, скачивание логов, статусы (`new` / `investigating` / `resolved`)
   и заметки администратора. Отчёт принимается только с согласия игрока.
+- **Файловый редактор сборок** — создание/удаление каталогов, редактирование текстовых
+  файлов, загрузка и drag-and-drop нескольких файлов из проводника.
 - **Activity** — журнал действий администраторов: фильтры по администратору, действию,
   периоду и тексту, пагинация, сводка и топ действий/администраторов.
 - Режим технических работ с блокировкой публичного API.
@@ -94,15 +102,16 @@
 ## Архитектура
 
 ```
-                          ┌──────────────────────────────────┐
-   Лаунчер / Игрок ──────▶│  nginx  :8080  (CDN + CORS)     │
-       (файлы)           │  проксирует /builds/* → MinIO   │
-                          └────────────────┬─────────────────┘
-                                           │ s3://minecraft-builds/builds/{buildId}/...
+                          ┌──────────────────────────────────────┐
+   Лаунчер / Игрок ──────▶│  nginx / CDN  (CORS, Range, cache)   │
+       (файлы)           │  /builds/* → S3 / s3_web             │
+                          └────────────────┬─────────────────────┘
+                                           │ builds/{buildId}/...
                                            ▼
-                          ┌──────────────────────────────────┐
-                          │  MinIO  :9000  (S3-совместимое) │
-                          └──────────────────────────────────┘
+                          ┌──────────────────────────────────────┐
+                          │  S3-хранилище                        │
+                          │  MinIO (локально) / Garage (prod)    │
+                          └──────────────────────────────────────┘
 
    Клиент ──HTTP──▶ ┌────────────────────────────────────────────┐
    Админка ──HTTP──▶│  API  ASP.NET Core 9   :5000               │
@@ -119,6 +128,10 @@
                     └────────────────────────────────────────────┘
 ```
 
+> В локальном `docker-compose.yml` используется MinIO. Production-стек
+> (`ansible/`) использует **Garage** с S3 API на `127.0.0.1:3900` и `s3_web` для
+> публичной раздачи файлов; для API это то же S3-совместимое хранилище.
+
 **Путь запроса:** `SerilogRequestLogging` → `RequestLoggingMiddleware` →
 `ExceptionHandler` → `/health` → `ForwardedHeaders` → `CORS` → `Authentication` →
 `RateLimiter` → `ApiLockMiddleware` (maintenance) → `Authorization` → `Controllers` →
@@ -126,7 +139,7 @@
 
 Поток сборки: админ создаёт `build_instances` со статусом `pending` → фоновый
 `BuildWorkerService` забирает её → готовит движок и контент → хеширует и выкладывает в
-MinIO → сохраняет `manifest_json` и переводит статус в `completed`.
+S3 → сохраняет `manifest_json` и переводит статус в `completed`.
 
 ---
 
@@ -137,7 +150,7 @@ MinIO → сохраняет `manifest_json` и переводит статус 
 | Фреймворк | **.NET 9 / ASP.NET Core 9** |
 | ORM | **Entity Framework Core 9** + Npgsql (PostgreSQL) |
 | БД | **PostgreSQL** |
-| Файловое хранилище | **MinIO** (S3-совместимое) через `Minio` 6.0.3 |
+| Файловое хранилище | **S3-совместимое**: MinIO (локально) или Garage (production), клиент `Minio` 6.0.3 |
 | CDN | **nginx** (кеш, CORS, стриминг `Range`) |
 | Аутентификация | **JWT Bearer** (HS256), BCrypt.Net-Next |
 | Кеш | **Redis** (опционально, StackExchange.Redis) |
@@ -164,8 +177,8 @@ MinIO → сохраняет `manifest_json` и переводит статус 
 ### Вариант 1 — Docker Compose (рекомендуется)
 
 ```bash
-git clone https://github.com/SKUFIKs/apiundermine.git
-cd apiundermine
+git clone https://github.com/SKUFIKs/undermine-api.git
+cd undermine-api
 
 # Создать .env из шаблона и заполнить значения
 copy .env.example .env      # Windows
@@ -180,7 +193,7 @@ docker compose up -d --build
 |---|---|---|---|
 | nginx (CDN + API) | `8080` | публичный | REST API, админ-панель, файлы сборок |
 | API | `5000` | только `127.0.0.1` | прямой доступ для отладки |
-| MinIO API | `9000` | только `127.0.0.1` | S3-совместимое хранилище |
+| MinIO API | `9000` | только `127.0.0.1` | S3-хранилище локального compose |
 | MinIO Console | `9001` | только `127.0.0.1` | Веб-консоль MinIO |
 | PostgreSQL | `5432` | только `127.0.0.1` | База данных |
 
@@ -189,7 +202,7 @@ docker compose up -d --build
 ```bash
 curl http://localhost:8080/health          # OK  (nginx)
 curl http://localhost:5000/health/ready    # Healthy (API + PostgreSQL, только с хоста)
-curl http://localhost:5000/health          # Healthy (API + PostgreSQL + MinIO)
+curl http://localhost:5000/health          # Healthy (API + PostgreSQL + S3/MinIO)
 curl http://localhost:8080/api/v1.0/servers   # API через nginx (нужен Bearer-токен)
 ```
 
@@ -304,6 +317,7 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `POSTGRES_USER` | — | Пользователь | — |
 | `Database__MigrateRetries` | `Database:MigrateRetries` | Попыток применить миграции при старте | `10` |
 | `Database__MigrateRetryDelaySeconds` | `Database:MigrateRetryDelaySeconds` | Пауза между попытками (сек) | `2` |
+| `Database__MigrateOnStartup` | `Database:MigrateOnStartup` | Применять миграции при старте; на standby/DR репликах — `false` | `true` |
 | `POSTGRES_PASSWORD` | — | Пароль | — |
 | — | `ConnectionStrings__PostgreConnection` | Строка подключения (собирается из перечисленных) | — |
 
@@ -315,7 +329,7 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `Jwt__Issuer` | Издатель токена | `ApiUnderMine` |
 | `Jwt__Audience` | Аудитория токена | `ApiUnderMine` |
 
-### Хранилище файлов (S3 / MinIO)
+### Хранилище файлов (S3 / MinIO / Garage)
 
 | В `.env` | Описание | Пример |
 |---|---|---|
@@ -325,14 +339,25 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `S3__Bucket` | Имя бакета | `minecraft-builds` |
 | `S3__UseSsl` | Использовать HTTPS к хранилищу | `false` |
 | `S3__CdnBaseUrl` | Публичный базовый URL CDN **без имени бакета** (URL файлов: `<cdn>/builds/<buildId>/...`) | `http://localhost:8080` |
-| `S3__PublicRead` | Публичное чтение объектов (бакет делается read-only для всех) | `true` |
-| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | Учётные данные сервиса MinIO | `minioadmin` |
+| `S3__PublicRead` | Публичное чтение объектов (для MinIO API выставляет read-only policy; для Garage обычно `false`, раздачей занимается `s3_web`) | `true` |
+| `S3__ManageBucket` | Создавать бакет и policy из API. Для Garage — `false` (бакет/ключ создаёт Ansible) | `false` |
+| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | Учётные данные сервиса MinIO (только локальный compose) | `minioadmin` |
+
+> **Production и Garage.** В production-контуре API работает с Garage S3
+> (`S3__Endpoint=127.0.0.1:3900`, `S3__Bucket=undermine-builds` или
+> `undermine-staging-builds`, `S3__ManageBucket=false`). Публичные файлы раздаёт
+> `garage s3_web` через nginx/CDN; `S3__CdnBaseUrl` указывает на публичный CDN.
+> Локальный `docker-compose.yml` использует MinIO — схемы ключей и политики
+> синхронизации одинаковые. Для локального MinIO создайте бакет вручную или
+> выставьте `S3__ManageBucket=true`; для Garage оставьте `false`.
 
 ### Сборки и модпаки
 
 | Параметр | Описание | По умолчанию |
 |---|---|---|
 | `Build__RootPath` | Рабочая директория сборок внутри контейнера | `/app/builds` |
+| `Build__WorkerEnabled` | Запускать фоновый обработчик очереди на этой реплике (primary — `true`, standby/DR — `false`) | `true` |
+| `Build__InstallerMaxHeapMb` | `-Xmx` для headless-установщиков Forge/NeoForge | `1024` |
 | `Build__LogRetentionDays` | Удалять логи сборок старше N дней (`0` — не удалять) | `30` |
 | `Build__LogRetentionIntervalHours` | Интервал фоновой очистки логов | `24` |
 | `Build__LogRetentionMaxPerBuild` | Максимум строк лога на сборку (`0` — без лимита) | `0` |
@@ -397,7 +422,8 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `ForwardedHeaders__KnownNetworks` | CIDR прокси через запятую (например `172.28.0.0/24`) | loopback |
 | `PROXY_SUBNET` | Подсеть `frontend`-сети compose; она же попадает в `KnownNetworks` | `172.28.0.0/24` |
 | `ASPNETCORE_ENVIRONMENT` | `Development` / `Production` | `Production` |
-| `ASPNETCORE_HTTP_PORTS` / `ASPNETCORE_HTTPS_PORTS` | Порты приложения | `8080` / `8081` |
+| `ASPNETCORE_URLS` | Адреса Kestrel; локальный compose использует `http://+:8080` | — |
+| `ASPNETCORE_HTTP_PORTS` / `ASPNETCORE_HTTPS_PORTS` | Порты приложения (альтернатива `URLS`) | `8080` / `8081` |
 | `Logging__LogLevel__Default` | Уровень логирования | `Information` |
 
 ---
@@ -405,10 +431,10 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 ## Структура проекта
 
 ```
-apiundermine/
+undermine-api/
 ├── docker-compose.yml              # postgres + minio + nginx + api
 ├── docker-compose.tls.yml          # опциональный HTTPS-профиль
-├── nginx.conf                      # CDN-прокси на MinIO с кешем и CORS
+├── nginx.conf                      # CDN-прокси на S3/MinIO с кешем и CORS
 ├── nginx.tls.conf.example          # шаблон nginx с TLS
 ├── Dockerfile                      # multi-stage образ + temurin-21-jre
 ├── .env / .env.example             # конфигурация (в .gitignore)
@@ -416,6 +442,7 @@ apiundermine/
 ├── BUILD_SERVICE.md                # подробно про систему сборок
 ├── CLIENT_SYNC.md                  # подробно про синхронизацию клиента
 ├── manifest.example.json           # пример клиентского манифеста
+├── ansible/                        # production/staging deploy, Vault, Garage, PostgreSQL
 │
 ├── UnderMineApi/                   # основной проект (ASP.NET Core 9)
 │   ├── Program.cs                  # точка входа, DI, middleware-пайплайн
@@ -435,6 +462,9 @@ apiundermine/
 │   │   ├── AdminModsController.cs          # моды пресетов, поиск в Modrinth
 │   │   ├── AdminPresetsController.cs       # CRUD пресетов сборок
 │   │   ├── AdminModpackController.cs       # импорт модпаков (.mrpack / CurseForge)
+│   │   ├── AdminReportsController.cs       # краш-репорты, статусы и вложения
+│   │   ├── ClientReportsController.cs      # публичная загрузка краш-репортов
+│   │   ├── JavaController.cs               # метаданные и скачивание JRE
 │   │   └── DebugController.cs              # диагностика IP/заголовков (admin)
 │   │
 │   ├── Services/                   # бизнес-логика
@@ -458,12 +488,17 @@ apiundermine/
 │   │   ├── BuildManifestService.cs        # хеширование, S3, манифест
 │   │   ├── BuildProgressReporter.cs       # живой прогресс и логи
 │   │   ├── EngineDownloadService.cs       # Minecraft + Forge/NeoForge/Fabric
-│   │   ├── S3StorageService.cs            # S3/MinIO с дедупликацией
+│   │   ├── S3StorageService.cs            # S3 (MinIO/Garage) с дедупликацией
 │   │   ├── ModpackImportService.cs        # разбор .mrpack и CurseForge manifest
 │   │   ├── ModrinthService.cs             # поиск и скачивание модов
 │   │   ├── CurseForgeService.cs           # резолв projectID/fileID через CF API
 │   │   ├── CustomArtifactService.cs       # загрузка своих jar/zip
 │   │   ├── BuildLinkService.cs            # привязка сборок к серверам
+│   │   ├── BuildPathSafety.cs             # проверка путей редактора сборок
+│   │   ├── ClientReportService.cs         # валидация и хранение краш-репортов
+│   │   ├── ClientReportRetentionService.cs # фоновая очистка старых отчётов
+│   │   ├── JavaRuntimeCatalog.cs          # каталог/кэш JRE по версиям
+│   │   ├── LogSanitizer.cs                # очистка логов от чувствительных данных
 │   │   ├── VersionCatalogService.cs       # версии Minecraft и загрузчиков
 │   │   └── Interfaces/                    # IUserService, IServerService
 │   │
@@ -491,6 +526,7 @@ apiundermine/
 │   │   ├── ServerConfigDetails.cs           # server_configs
 │   │   ├── GlobalSettings.cs                # global_settings
 │   │   ├── AdminAudit.cs                    # admin_audits
+│   │   ├── ClientReport.cs                  # client_reports + client_report_files
 │   │   └── NewsPart.cs
 │   │
 │   ├── DTOs/                        # контракты запросов/ответов
@@ -499,7 +535,10 @@ apiundermine/
 │   │   ├── AdminActivityDto.cs       # журнал Activity и сводка
 │   │   ├── ServerDTO.cs              # публичный список серверов
 │   │   ├── BuildDto.cs               # сборки, логи, клиентский манифест
+│   │   ├── BuildEditorDto.cs         # файловый редактор сборок
 │   │   ├── BuildManifestDto.cs       # манифест сервера + политики синхронизации
+│   │   ├── ClientReportDtos.cs       # формы и ответы краш-репортов
+│   │   ├── JavaRuntimeDto.cs         # дескриптор JRE для лаунчера
 │   │   ├── ModpackDto.cs             # дескрипторы импорта модпаков
 │   │   ├── ModrinthDto.cs            # ответы Modrinth API
 │   │   ├── ModsDto.cs                # моды пресетов
@@ -736,6 +775,16 @@ maintenance + глобальный обработчик):
 Minecraft-файл. Файлы хранятся в PostgreSQL и доступны только через админский эндпоинт.
 Перед отправкой лаунчер вырезает из текста JWT, `--accessToken`, `Bearer`-токены и пароли.
 
+Дополнительно:
+
+- анонимный отчёт обязан передать `deviceId`; авторизованный привязывается к аккаунту;
+- на устройство/IP/аккаунт действует лимит 10 отчётов за 24 часа;
+- статусы `new` / `investigating` / `resolved`, заметка администратора и дата решения
+  хранятся в `client_reports`;
+- старые отчёты удаляются фоновой службой через `Reports__RetentionDays` (по умолчанию
+  через 90 дней; `0` — не удалять);
+- вложения лежат в `client_report_files` в PostgreSQL и не попадают в публичный S3/CDN.
+
 ### Серверы
 
 | Метод | Путь | Доступ | Описание |
@@ -807,13 +856,18 @@ Minecraft-файл. Файлы хранятся в PostgreSQL и доступн�
   создание каталогов, загрузка в текущую папку, создание файла, действия `…` для
   редактирования/скачивания/переименования/удаления. Текстовый редактор — UTF-8, до 2 МБ;
   загрузка — до 256 МБ; бинарные файлы доступны только для скачивания/замены.
+* **Drag-and-drop**: один или несколько файлов можно перетащить из проводника прямо в
+  открытую папку. Показывается overlay с путём назначения, поддерживается мультивыбор,
+  повторный drop во время загрузки блокируется. Загруженные файлы сразу попадают в
+  S3, `build_files` и манифест; отдельная пересборка не нужна.
 * **Manifest** — просмотр актуального клиентского манифеста и его скачивание.
 
 После каждого изменения API обновляет S3-объект, строку `build_files` и `manifest_json`,
 поэтому лаунчер видит правку без полной пересборки. Пустые каталоги хранятся как
-S3-маркеры с ключом, оканчивающимся на `/`. Пути проверяются `BuildPathSafety`
-(без `..`, абсолютных путей и недопустимых символов). Все эндпоинты редактора требуют
-право `builds.upload`.
+S3-маркеры с ключом, оканчивающимся на `/`. При листинге API декодирует
+`CommonPrefixes` (Minio SDK запрашивает `encoding-type=url`), поэтому пустые каталоги
+отображаются стабильно. Пути проверяются `BuildPathSafety` (без `..`, абсолютных путей
+и недопустимых символов). Все эндпоинты редактора требуют право `builds.upload`.
 
 Большие сборки (4000+ файлов) открываются быстро: сборка и список файлов читаются
 двумя отдельными запросами, а S3 листается только на один уровень каталога.
@@ -999,12 +1053,12 @@ curl -X POST http://localhost:8080/api/v1.0/admin/users/42/ban \
 | `GET` | `/api/v1.0/ip` | admin | IP клиента и все заголовки (отладка прокси) |
 | `GET` | `/health/live` | анонимно | Liveness: процесс жив, внешние зависимости не проверяются |
 | `GET` | `/health/ready` | анонимно | Readiness: доступен PostgreSQL (используется Docker healthcheck) |
-| `GET` | `/health` | анонимно | Полная проверка: PostgreSQL + MinIO/S3 |
+| `GET` | `/health` | анонимно | Полная проверка: PostgreSQL + S3-хранилище (MinIO/Garage) |
 
 В ответе `/health` есть заголовок `api-supported-versions`. Эндпоинты не попадают под
-техработы и под лимит частоты запросов для `/api`. Если MinIO недоступен, `/health`
-возвращает `503`, а `/health/ready` продолжает отвечать `200` — API может раздавать
-манифесты, пока хранилище недоступно.
+техработы и под лимит частоты запросов для `/api`. Если S3-хранилище недоступно,
+`/health` возвращает `503`, а `/health/ready` продолжает отвечать `200` — API может
+раздавать манифесты, пока хранилище недоступно.
 
 ---
 
@@ -1023,6 +1077,8 @@ curl -X POST http://localhost:8080/api/v1.0/admin/users/42/ban \
 | `ConfigCacheService` | Кеш активных серверов и флага maintenance (+ зеркало в Redis) |
 | `ConfigUpdateService` | Фоновое обновление кеша раз в минуту и рассылка в Redis |
 | `AdminAuditService` | Запись действий админов; лента для Activity; ошибки аудита не ломают запрос |
+| `ClientReportService` | Валидация краш-репортов, согласие, лимиты файлов, хранение в PostgreSQL |
+| `ClientReportRetentionService` | Фоновая очистка старых краш-репортов (`Reports__RetentionDays`) |
 | `MetricsSnapshotService` | Обновляет Prometheus gauges из PostgreSQL/S3/Redis раз в N секунд |
 | `VersionCatalogService` | Версии Minecraft и загрузчиков из Mojang/Fabric/Forge/NeoForge |
 | `BuildWorkerService` | Фоновая очередь сборок, статусы, ретраи, восстановление зависших сборок |
@@ -1030,12 +1086,15 @@ curl -X POST http://localhost:8080/api/v1.0/admin/users/42/ban \
 | `BuildLogRetentionService` | Фоновая очистка `build_logs` по возрасту и опциональному лимиту на сборку |
 | `BuildManifestService` | Хеширование, классификация политик, выгрузка в S3, манифест |
 | `EngineDownloadService` | Ванильный клиент + Fabric/Forge/NeoForge |
-| `S3StorageService` | S3/MinIO: бакет, политика, дедупликация по SHA-256 |
+| `S3StorageService` | S3 (MinIO/Garage): бакет, политика, дедупликация по SHA-256, маркеры каталогов |
 | `ModpackImportService` | Разбор `.mrpack` и CurseForge-архива, скачивание, overrides |
 | `ModrinthService` | Поиск и скачивание модов с проверкой SHA-256 |
 | `CurseForgeService` | Резолв `projectID`/`fileID` через CurseForge API |
 | `CustomArtifactService` | Загрузка своих jar/zip в S3 с дедупликацией по хешу |
 | `BuildLinkService` | Определение сборки, которую отдаёт сервер |
+| `BuildPathSafety` | Проверка путей файлового редактора и S3-ключей |
+| `JavaRuntimeCatalog` | Каталог/кэш JRE и проверка метаданных |
+| `LogSanitizer` | Очистка логов от токенов и управляющих символов |
 | `GetUuid` | Offline-UUID по логину (MD5 от `OfflinePlayer:<login>`) |
 | `BcryptPasswordHasher` | BCrypt-хеширование паролей |
 
@@ -1320,8 +1379,9 @@ Content-Type: multipart/form-data
 
 ### Раздача файлов
 
-Файлы лежат в MinIO по ключу `builds/{buildId}/{путь}`. nginx срезает имя бакета и отдаёт
-их как `http://localhost:8080/builds/{buildId}/...` с кешированием, поддержкой `Range` и
+Файлы лежат в S3 (MinIO/Garage) по ключу `builds/{buildId}/{путь}`. Публичная раздача
+идёт через nginx `s3_web`/CDN; локально nginx срезает имя бакета и отдаёт файлы как
+`http://localhost:8080/builds/{buildId}/...` с кешированием, поддержкой `Range` и
 CORS-заголовками для лаунчера. URL собираются на сервере из `S3__CdnBaseUrl` **без бакета**
 (`<cdnBaseUrl>/builds/...`). Старые манифесты с `/minecraft-builds/builds/...` продолжают
 работать через общий `location /` в nginx.
@@ -1345,8 +1405,9 @@ CORS-заголовками для лаунчера. URL собираются н
 |---|---|
 | **Dashboard** | Сводка: пользователи, активные серверы, сборки, режим техработ |
 | **Servers** | Создание, редактирование, удаление серверов; привязка сборки; вкл/выкл |
-| **Builds** | Создание сборки, импорт модпаков (Modrinth и CurseForge), прогресс-бар, живой журнал, удаление |
+| **Builds** | Создание сборки, импорт модпаков (Modrinth и CurseForge), прогресс-бар, живой журнал, файловый редактор с drag-and-drop, удаление |
 | **Presets** | Пресеты сборок и их моды (поиск в Modrinth, загрузка своих файлов) |
+| **Reports** | Краш-репорты лаунчера/Minecraft: фильтры, статусы, заметки, просмотр и скачивание логов |
 | **Users** | Список, поиск, статистика, бан/разбан с причиной и доказательствами, история банов, смена роли и пароля, удаление |
 | **Activity** | Журнал действий администраторов: фильтры, сводка, топ действий и администраторов |
 | **Settings** | Maintenance mode и **Roles & access** — права ролей `moderator` и `user` |
@@ -1384,6 +1445,8 @@ CORS-заголовками для лаунчера. URL собираются н
 | `server_configs` | Настройки сервера | `server_id` (PK и FK), `type_version` (версия загрузчика), `config_hash_sum` |
 | `global_settings` | Глобальные настройки | `setting_key` (PK), `setting_value` (в том числе `Maintenance`) |
 | `admin_audits` | Аудит действий админов | `actor`, `action`, `target_type`, `target_id`, `details`, `created_at` (индекс для Activity) |
+| `client_reports` | Краш-репорты лаунчера/Minecraft | `user_id` (FK, nullable), `device_id`, `kind`, `title`, `summary`, версии/ОС, `status`, `admin_note`, `consent_version`, `created_at`, `resolved_at`, `resolved_by`, `ip` |
+| `client_report_files` | Вложения краш-репортов | `report_id` (FK), `kind` (`launcher_log`/`minecraft_*`), `file_name`, `content_type`, `size`, `sha256`, `data` (bytea) |
 | `build_instances` | Сборки | `id`, `name`, `mc_version`, `loader_type`, `loader_version`, `status`, `build_id` (unique, максимум 100), `manifest_json` (text), `error_message` (`попытка\|ошибка`), `build_preset_id`, `modpack_import` + колонки живого прогресса |
 | `build_files` | Файлы сборки | `build_id` (FK), `path` (максимум 500), `sha256` (индексирован — дедупликация), `size`, `policy`, `s3_key` |
 | `build_logs` | Журналы сборок | `build_instance_id` (FK, индексирован), `level`, `message`, `created_at` |
@@ -1396,7 +1459,9 @@ CORS-заголовками для лаунчера. URL собираются н
 user_accounts  1─1  user_data            (каскадное удаление)
 user_accounts  1─N  user_bans            (каскадное удаление)
 user_accounts  1─N  user_ip_history      (каскадное удаление)
+user_accounts  1─N  client_reports       (SetNull: отчёт остаётся после удаления аккаунта)
 user_bans      1─N  user_ban_evidence    (каскадное удаление)
+client_reports 1─N  client_report_files  (каскадное удаление)
 server_manifests 1─1 server_configs      (каскадное удаление)
 build_presets  1─N  build_preset_mods    (каскадное удаление)
 build_instances 1─N  build_files          (каскадное удаление)
@@ -1561,7 +1626,7 @@ health-проверок `endpoint` содержит путь. `code` — точ�
 | `undermine_role_permissions{role}` | Количество прав у роли |
 | `undermine_maintenance_mode` | `1`, если включён maintenance mode |
 | `undermine_database_up` | `1`, если последний snapshot PostgreSQL успешен |
-| `undermine_storage_up` | `1`, если S3/MinIO health probe успешен |
+| `undermine_storage_up` | `1`, если health probe S3-хранилища (MinIO/Garage) успешен |
 | `undermine_redis_up` | `1`, если Redis подключён (при наличии) |
 | `undermine_build_worker_up` | `1`, пока background build worker запущен |
 | `undermine_build_worker_last_iteration_timestamp_seconds` | Unix-время последнего цикла worker |
@@ -1619,6 +1684,7 @@ sum by (result) (rate(undermine_auth_login_total{result!="success"}[5m]))
 | Техработы | Блокировка публичного API, админы остаются доступны |
 | Ошибки | Наружу не отдаются внутренние детали, попадает `request_id` |
 | Аудит | Действия админов пишутся в `admin_audits` и доступны на странице Activity (`activity.view`) |
+| Краш-репорты | Только с согласием; файлы в PostgreSQL; доступ через `reports.view`; автоочистка по retention |
 | Регистрация | Лимиты на устройство и IP, валидация deviceID, хеширование пароля |
 | Смена пароля | Пользователь — сам через `PATCH /user/password` (с текущим паролем), админ — через админку; старые сессии отзываются |
 
@@ -1627,8 +1693,8 @@ sum by (result) (rate(undermine_auth_login_total{result!="success"}[5m]))
 1. **Только HTTPS**: используйте `docker-compose.tls.yml` + `nginx.tls.conf.example` (см. раздел Docker).
 2. **CORS**: в Production без `CORS__AllowedOrigins` cross-origin закрыт; при необходимости перечислите домены явно.
 3. **Длинный `Jwt__Key`** — 64+ символов, генерировать случайно.
-4. **Сменить пароли MinIO** с `minioadmin`.
-5. **Регулярные бэкапы** PostgreSQL и бакета MinIO.
+4. **Сменить пароли S3/MinIO/Garage** с дефолтных; ключи хранить в Vault.
+5. **Регулярные бэкапы** PostgreSQL и S3-бакета (MinIO/Garage).
 6. **Сбор логов** в централизованную систему.
 7. **Проверка зависимостей**: `dotnet list package --vulnerable`.
 
@@ -1681,6 +1747,7 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 | `20261122144821_AddRolePermissions` | Права ролей `moderator`/`user` и дефолты модератора |
 | `20261122150102_AddAdminAuditActivityIndex` | Индекс `admin_audits.created_at` для Activity |
 | `20261122151511_AddBanEvidence` | Доказательства бана в `user_ban_evidence` |
+| `20261123092735_AddClientReports` | Краш-репорты, вложения и права `reports.view/manage` |
 
 > Миграции применяются автоматически при старте с ретраями
 > (`Database__MigrateRetries` / `Database__MigrateRetryDelaySeconds`). Если все попытки
@@ -1703,6 +1770,11 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 зафиксируйте MinIO по digest (см. комментарий в `.env.example`).
 
 Тома: `postgres_data`, `minio_data`, `builds_data`.
+
+> Этот compose описывает **локальный/standalone** стек с MinIO. Production и staging
+> разворачиваются из `ansible/`: там PostgreSQL — primary/standby/DR, файлы хранит
+> **Garage** (`s3_web` + CDN), а nginx/сертификаты управляются отдельно. Схема
+> API и S3-ключей при этом не меняется.
 
 ### Healthchecks
 
@@ -1773,6 +1845,8 @@ docker compose down -v              # остановить и удалить д�
 - На `push` в `master`: то же плюс публикация в GHCR.
 - Теги: `ghcr.io/skufiks/undermine-api:sha-<full-sha>` и `latest`.
 - Образы из PR никогда не публикуются.
+- `dev` — рабочая ветка; staging/production деплоятся из `master`, поэтому изменения
+  должны быть смержены туда до выкладки.
 
 Дополнительно:
 
@@ -1807,9 +1881,14 @@ Ansible-деплой запускается из GitHub Environments `staging` �
 | `ManifestGenerator` | CLI-утилита: строит манифест из готовой папки сборки |
 | `UnderMineApi.Tests` | xUnit-тесты (unit/harness) |
 
-Проверка изменений:
+Перед коммитом выполните сборку и тесты; CI дополнительно проверяет синтаксис
+админского JavaScript и собирает Docker-образ.
 
 ### Тесты
+
+В решении **113 тестов** (xUnit + in-memory SQLite): auth, безопасность, статистика,
+удаление аккаунтов, баны с доказательствами, права ролей, краш-репорты, редактор
+сборок, аудит и инфраструктурные проверки.
 
 Полный прогон одной командой (restore → build → test, выход с ошибкой при первом сбое):
 
@@ -1880,6 +1959,10 @@ dotnet list package --vulnerable
   ведётся в этом файле.
 - **Доказательства бана хранятся в PostgreSQL** (до 40 МБ на бан). Это защищает скриншоты
   от публичного CDN, но увеличивает размер БД и бэкапов.
+- **Краш-репорты тоже хранятся в PostgreSQL** (до 30 МБ на отчёт, до 4 файлов).
+  Включайте `Reports__RetentionDays` и следите за размером БД.
+- **Drag-and-drop в файловом редакторе принимает только файлы, не папки.** Мультивыбор
+  поддерживается, но структура вложенных папок из проводника не сохраняется.
 - **Форматы ошибок исторически различаются** между эндпоинтами: `{Error, Message}`,
   `{status, message}` или просто текст; новые админские эндпоинты используют единый конверт.
 - **Файлы модов пресетов** ограничены лимитом Kestrel (~128 МБ) по умолчанию, хотя
@@ -1891,3 +1974,12 @@ dotnet list package --vulnerable
   отдельно.
 - **Импорт по ссылке CurseForge** (по `projectID`/`slug`) не реализован — только загрузка
   готового архива.
+- **Локальный compose и production различаются хранилищем:** compose использует MinIO,
+  production — Garage. При переносе бакета проверяйте `S3__Endpoint`, `S3__Bucket`,
+  `S3__ManageBucket` и публичный `S3__CdnBaseUrl`.
+
+---
+
+## Лицензия
+
+Проект распространяется по лицензии **MIT**. См. [`LICENSE`](LICENSE).
