@@ -9,6 +9,16 @@
       Set api_image to an immutable image, for example
       ghcr.io/<owner>/undermine-api:sha-<commit>. The :latest tag is not allowed.
 
+- name: Require an immutable Telegram bot image
+  ansible.builtin.assert:
+    that:
+      - tg_bot_image is defined
+      - tg_bot_image | length > 0
+      - tg_bot_image is search(':sha-') or tg_bot_image is search('@sha256:')
+    fail_msg: >-
+      Set tg_bot_image in Vault to an immutable image, for example
+      ghcr.io/<owner>/undermine-tg-bot:sha-<commit>. The :latest tag is not allowed.
+
 - name: Check the compose file on the controller
   ansible.builtin.stat:
     path: "{{ app_compose_source }}"
@@ -29,11 +39,51 @@
       - app_env_vars['S3__SecretKey'] | default('') | length > 0
       - app_env_vars['S3__Bucket'] | default('') | length > 0
       - (app_env_vars['S3__CdnBaseUrl'] | default('')) is search('https://')
+      - app_env_vars['TelegramBot__Enabled'] | default('false') | bool
+      - app_env_vars['TelegramBot__Username'] | default('') | length > 0
+      - app_env_vars['TelegramBot__InternalToken'] | default('') | length >= 32
     fail_msg: >-
       Missing {{ app_compose_source }} or Vault variables.
       app_env_vars must contain S3__Endpoint, S3__AccessKey, S3__SecretKey,
-      S3__Bucket and an absolute S3__CdnBaseUrl (https://...).
+      S3__Bucket and an absolute S3__CdnBaseUrl (https://...), plus
+      TelegramBot__Enabled=true, TelegramBot__Username and a
+      TelegramBot__InternalToken of at least 32 characters.
   run_once: true
+
+- name: Resolve Telegram bot settings from Vault
+  ansible.builtin.set_fact:
+    app_bot_effective_token: "{{ app_env_vars['BOT_TOKEN'] | default(app_bot_token) }}"
+    # The bot shares the host network with the API, so the Docker DNS name "api"
+    # is not resolvable. Use loopback; override app_bot_api_base_url if needed.
+    app_bot_effective_api_base_url: "{{ app_bot_api_base_url }}"
+    app_bot_effective_api_internal_token: >-
+      {{ app_env_vars['API_INTERNAL_TOKEN'] | default(app_env_vars['TelegramBot__InternalToken']) }}
+    app_bot_effective_api_timeout: >-
+      {{ app_env_vars['API_TIMEOUT'] | default(app_bot_api_timeout) }}
+    app_bot_effective_metrics_enabled: >-
+      {{ app_env_vars['METRICS_ENABLED'] | default(app_bot_metrics_enabled | bool | lower) }}
+    app_bot_effective_metrics_addr: >-
+      {{ app_env_vars['METRICS_ADDR'] | default(app_bot_metrics_addr) }}
+    app_bot_effective_log_level: >-
+      {{ app_env_vars['LOG_LEVEL'] | default(app_bot_log_level) }}
+    app_bot_effective_log_format: >-
+      {{ app_env_vars['LOG_FORMAT'] | default(app_bot_log_format) }}
+    app_bot_effective_rate_limit_per_minute: >-
+      {{ app_env_vars['RATE_LIMIT_PER_MINUTE'] | default(app_bot_rate_limit_per_minute) }}
+  no_log: true
+
+- name: Require Telegram bot credentials
+  ansible.builtin.assert:
+    that:
+      - app_bot_effective_token | default('') | length > 0
+      - app_bot_effective_api_internal_token | default('') | length >= 32
+      - app_bot_effective_api_internal_token == app_env_vars['TelegramBot__InternalToken']
+      - app_bot_effective_api_base_url | default('') | length > 0
+    fail_msg: >-
+      Telegram bot credentials are missing or inconsistent. Set BOT_TOKEN in the
+      app environment bundle (or telegram_bot_token / telegram_bot_staging_token
+      in the Vault tokens secret). If API_INTERNAL_TOKEN is set, it must exactly
+      match TelegramBot__InternalToken.
 
 - name: Create the application directory
   ansible.builtin.file:
@@ -69,6 +119,15 @@
     mode: '0600'
   no_log: true
 
+- name: Render the Telegram bot environment file from Vault
+  ansible.builtin.template:
+    src: bot.env.j2
+    dest: "{{ app_bot_env_dest }}"
+    owner: "{{ app_owner }}"
+    group: "{{ app_group }}"
+    mode: '0600'
+  no_log: true
+
 - name: Check Docker access for the deploy user
   ansible.builtin.command: docker info
   become: false
@@ -81,6 +140,7 @@
   become: false
   environment:
     API_IMAGE: "{{ api_image }}"
+    TG_BOT_IMAGE: "{{ tg_bot_image }}"
   changed_when: false
 
 - name: Log in to GHCR
@@ -108,14 +168,23 @@
     'Downloaded newer image' in app_pull.stdout
     or 'Pull complete' in app_pull.stderr
 
-- name: Stop the API before applying migrations
+- name: Pull the Telegram bot image
+  ansible.builtin.command: docker pull {{ tg_bot_image }}
+  become: false
+  register: app_bot_pull
+  changed_when: >-
+    'Downloaded newer image' in app_bot_pull.stdout
+    or 'Pull complete' in app_bot_pull.stderr
+
+- name: Stop the API and bot before applying migrations
   ansible.builtin.command: >-
     docker compose --project-name {{ app_project_name }}
     {{ app_profile_args }}
-    -f {{ app_compose_dest }} stop api
+    -f {{ app_compose_dest }} stop api tg-bot
   become: false
   environment:
     API_IMAGE: "{{ api_image }}"
+    TG_BOT_IMAGE: "{{ tg_bot_image }}"
   register: app_stop
   changed_when: >-
     'Stopped' in app_stop.stdout
@@ -135,7 +204,7 @@
   changed_when: true
   when: app_run_migrations | bool
 
-- name: Start the API
+- name: Start the API and Telegram bot
   ansible.builtin.command: >-
     docker compose --project-name {{ app_project_name }}
     {{ app_profile_args }}
@@ -143,6 +212,7 @@
   become: false
   environment:
     API_IMAGE: "{{ api_image }}"
+    TG_BOT_IMAGE: "{{ tg_bot_image }}"
     BUILD_WORKER_ENABLED: "{{ app_worker_enabled | bool | lower }}"
   register: app_up
   changed_when: >-
@@ -151,7 +221,7 @@
     or 'Recreated' in app_up.stdout
   when: app_start | bool
 
-- name: Keep the standby/DR API stopped
+- name: Keep the standby/DR API and bot stopped
   ansible.builtin.command: >-
     docker compose --project-name {{ app_project_name }}
     {{ app_profile_args }}
@@ -159,6 +229,7 @@
   become: false
   environment:
     API_IMAGE: "{{ api_image }}"
+    TG_BOT_IMAGE: "{{ tg_bot_image }}"
   register: app_down
   changed_when: "'Removed' in app_down.stdout"
   when:
@@ -175,3 +246,16 @@
   retries: "{{ app_health_retries }}"
   delay: "{{ app_health_delay }}"
   when: app_start | bool
+
+- name: Wait for the Telegram bot health endpoint
+  ansible.builtin.uri:
+    url: "{{ app_bot_health_url }}"
+    status_code: 200
+    return_content: false
+  register: app_bot_health
+  until: app_bot_health.status == 200
+  retries: "{{ app_bot_health_retries }}"
+  delay: "{{ app_bot_health_delay }}"
+  when:
+    - app_start | bool
+    - app_bot_effective_metrics_enabled | bool

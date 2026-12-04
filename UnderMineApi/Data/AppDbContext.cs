@@ -26,6 +26,7 @@ namespace UnderMineApi.Data
         public DbSet<UnderMineApi.Domain.Entities.BuildPresetMod> BuildPresetMods => Set<UnderMineApi.Domain.Entities.BuildPresetMod>();
         public DbSet<ClientReport> ClientReports => Set<ClientReport>();
         public DbSet<ClientReportFile> ClientReportFiles => Set<ClientReportFile>();
+        public DbSet<TelegramVerification> TelegramVerifications => Set<TelegramVerification>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -40,9 +41,17 @@ namespace UnderMineApi.Data
                 // registration request.
                 entity.Property(u => u.DeviceId).HasMaxLength(128);
                 entity.Property(u => u.RegIpPrefix).HasMaxLength(64);
+                entity.Property(u => u.TelegramUsername).HasMaxLength(64);
+                entity.Property(u => u.IsTelegramVerified).HasDefaultValue(false);
                 entity.HasIndex(u => u.DeviceId);
                 entity.HasIndex(u => u.RegIp);
                 entity.HasIndex(u => u.RegIpPrefix);
+
+                // A Telegram account can be linked to one game account only. The filter also
+                // works on SQLite (used by the test suite) and PostgreSQL.
+                entity.HasIndex(u => u.TelegramId)
+                      .IsUnique()
+                      .HasFilter("telegram_id IS NOT NULL");
 
                 entity.HasOne(u => u.Stats)
                       .WithOne(s => s.Account)
@@ -239,6 +248,27 @@ namespace UnderMineApi.Data
                 entity.Property(e => e.ContentType).HasMaxLength(100);
                 entity.Property(e => e.Sha256).HasMaxLength(64);
                 entity.HasIndex(e => e.ReportId);
+            });
+
+            modelBuilder.Entity<TelegramVerification>(entity =>
+            {
+                entity.ToTable("telegram_verifications");
+                entity.HasIndex(v => v.ChallengeId).IsUnique();
+                entity.HasIndex(v => v.LinkTokenHash).IsUnique();
+                entity.HasIndex(v => v.UserId);
+                entity.HasIndex(v => v.PendingTelegramId);
+                entity.HasIndex(v => new { v.UserId, v.CreatedAt });
+
+                entity.Property(v => v.Purpose).HasMaxLength(32);
+                entity.Property(v => v.LinkTokenHash).HasMaxLength(64);
+                entity.Property(v => v.CodeHash).HasMaxLength(64);
+                entity.Property(v => v.PendingTelegramUsername).HasMaxLength(64);
+                entity.Property(v => v.CreatedIp).HasMaxLength(64);
+
+                entity.HasOne(v => v.User)
+                      .WithMany()
+                      .HasForeignKey(v => v.UserId)
+                      .OnDelete(DeleteBehavior.Cascade);
             });
         }
     }

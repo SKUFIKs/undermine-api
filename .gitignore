@@ -68,6 +68,7 @@ artifacts/
 
 **/.env.production
 **/.env.staging
+**/.env.bot
 
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt

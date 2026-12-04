@@ -161,6 +161,7 @@ namespace UnderMineApi.Services
             existing.HashPassword = _hasher.HashPassword(password);
             existing.Role = "admin";
             existing.TokenVersion++;
+            existing.IsTelegramVerified = true;
             if (existing.Stats == null)
                 existing.Stats = NewStats();
 
@@ -255,6 +256,7 @@ namespace UnderMineApi.Services
             Uuid = GetUuid.GetOfflineUuid(realName).ToString(),
             Role = "admin",
             RegDate = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            IsTelegramVerified = true,
             Stats = NewStats()
         };
 

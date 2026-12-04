@@ -1,12 +1,16 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using UnderMineApi.Data;
 using UnderMineApi.DTOs;
+using UnderMineApi.Extensions;
 using UnderMineApi.Services;
 using UnderMineApi.Services.Interfaces;
+using UnderMineApi.Services.Registration;
+using UnderMineApi.Services.Telegram;
 
 namespace UnderMineApi.Controllers
 {
@@ -19,15 +23,18 @@ namespace UnderMineApi.Controllers
         private readonly AppDbContext _context;
         private readonly ILogger<UserController> _logger;
         private readonly IUserService _userService;
+        private readonly ITelegramVerificationService _telegram;
 
         public UserController(
             AppDbContext context,
             ILogger<UserController> logger,
-            IUserService userService)
+            IUserService userService,
+            ITelegramVerificationService telegram)
         {
             _context = context;
             _logger = logger;
             _userService = userService;
+            _telegram = telegram;
         }
 
         private string? GetUsername() => User.FindFirstValue(ClaimTypes.Name);
@@ -66,6 +73,7 @@ namespace UnderMineApi.Controllers
                         dbUser.Username,
                         dbUser.RealName,
                         dbUser.Uuid,
+                        TelegramLinked = dbUser.TelegramId != null
                     };
 
                     _logger.LogInformation("Returned user data for {Username} (ID: {UserId})", username, dbUser.Id);
@@ -76,6 +84,75 @@ namespace UnderMineApi.Controllers
                 {
                     _logger.LogError(ex, "Error retrieving user data for {Username}: {ErrorMessage}", GetUsername(), ex.Message);
                     return StatusCode(500, new { Error = "INTERNAL_ERROR" });
+                }
+            }
+        }
+
+        [HttpPost("user/telegram/link-start")]
+        [EnableRateLimiting(RateLimitingExtensions.ApiPolicy)]
+        public async Task<IActionResult> StartTelegramLink(CancellationToken cancellationToken)
+        {
+            var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;
+            using (_logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId }))
+            {
+                if (!long.TryParse(User.FindFirst("UserId")?.Value, out var userId))
+                {
+                    return Unauthorized(new
+                    {
+                        status = 401,
+                        error = "INVALID_TOKEN",
+                        message = "Token does not contain a user id."
+                    });
+                }
+
+                try
+                {
+                    var ip = RegistrationIp.Normalize(HttpContext.Connection.RemoteIpAddress)?.ToString()
+                             ?? string.Empty;
+
+                    var result = await _telegram.StartLinkAsync(userId, ip, cancellationToken);
+
+                    if (!result.Success)
+                    {
+                        if (result.RetryAfterSeconds is > 0)
+                            Response.Headers.RetryAfter = result.RetryAfterSeconds.Value.ToString();
+
+                        var status = result.Error switch
+                        {
+                            "USER_NOT_FOUND" => StatusCodes.Status404NotFound,
+                            "ACCOUNT_ALREADY_LINKED" => StatusCodes.Status409Conflict,
+                            "RESEND_COOLDOWN" => StatusCodes.Status429TooManyRequests,
+                            "TELEGRAM_BOT_DISABLED" => StatusCodes.Status503ServiceUnavailable,
+                            _ => StatusCodes.Status500InternalServerError
+                        };
+
+                        return StatusCode(status, new
+                        {
+                            status,
+                            error = result.Error ?? "INTERNAL_ERROR",
+                            message = result.Message ?? "Could not start Telegram linking.",
+                            retry_after = result.RetryAfterSeconds
+                        });
+                    }
+
+                    var challenge = result.Challenge!;
+                    return Ok(new TelegramChallengeResponseDto
+                    {
+                        ChallengeId = challenge.ChallengeId,
+                        BotLink = challenge.BotLink,
+                        ExpiresAt = challenge.ExpiresAt
+                    });
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Telegram link-start failed for user {UserId}: {ErrorMessage}",
+                        userId, ex.Message);
+                    return StatusCode(500, new
+                    {
+                        status = 500,
+                        error = "INTERNAL_ERROR",
+                        message = "Server unavailable"
+                    });
                 }
             }
         }

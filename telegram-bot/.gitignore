@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+
+/undermine-tg-bot
+/undermine-tg-bot.exe
+/bot
+/bot.exe
+/bin/
+/dist/
+coverage.out
+*.test
+
+.idea/
+.vscode/
+.DS_Store

@@ -23,6 +23,7 @@ using UnderMineApi.Services;
 using UnderMineApi.Services.Interfaces;
 using UnderMineApi.Services.Registration;
 using UnderMineApi.Services.Security;
+using UnderMineApi.Services.Telegram;
 
 DotNetEnv.Env.Load();
 
@@ -165,6 +166,12 @@ try
     // Registration abuse limits (device/subnet quotas and a strict create-account rate limit).
     builder.Services.Configure<RegistrationOptions>(builder.Configuration.GetSection("Registration"));
 
+    // Telegram verification: deep links, one-time codes and the private bot API. The Go bot
+    // has no database access; every decision is made here.
+    builder.Services.AddScoped<ITelegramVerificationService, TelegramVerificationService>();
+    builder.Services.AddScoped<InternalBotAuthFilter>();
+    builder.Services.AddHostedService<TelegramVerificationCleanupService>();
+
     // Fresh installs have no admin to sign in with. Creates one with a random login/password on
     // startup and prints the credentials, so the admin panel is reachable without touching the DB.
     builder.Services.AddScoped<IAdminBootstrapService, AdminBootstrapService>();
@@ -205,6 +212,26 @@ try
     if (string.IsNullOrEmpty(jwtKey) || jwtKey.Length < 32)
     {
         throw new InvalidOperationException("JWT Key must be at least 32 characters long. Set it in .env file as Jwt__Key.");
+    }
+
+    // Fail before migrations/startup work when the Telegram integration is misconfigured.
+    var telegramConfig = builder.Configuration.GetSection("TelegramBot").Get<TelegramBotOptions>()
+                         ?? new TelegramBotOptions();
+    if (telegramConfig.VerificationRequired && !telegramConfig.Enabled)
+    {
+        throw new InvalidOperationException(
+            "TelegramBot:VerificationRequired=true requires TelegramBot:Enabled=true.");
+    }
+    if (telegramConfig.Enabled &&
+        (string.IsNullOrWhiteSpace(telegramConfig.InternalToken) || telegramConfig.InternalToken.Length < 32))
+    {
+        throw new InvalidOperationException(
+            "TelegramBot:InternalToken must be at least 32 characters when TelegramBot:Enabled=true.");
+    }
+    if (telegramConfig.VerificationRequired && string.IsNullOrWhiteSpace(telegramConfig.NormalizedUsername))
+    {
+        throw new InvalidOperationException(
+            "TelegramBot:Username is required when TelegramBot:VerificationRequired=true.");
     }
 
     builder.Services.AddScoped<IJwtService, JwtService>();

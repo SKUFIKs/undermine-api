@@ -28,6 +28,7 @@
 - [Структура проекта](#структура-проекта)
 - [API: общие правила](#api-общие-правила)
 - [API: эндпоинты](#api-эндпоинты)
+- [Telegram-верификация](#telegram-верификация)
 - [Сервисы](#сервисы)
 - [Система сборок](#система-сборок)
 - [Импорт модпаков](#импорт-модпаков)
@@ -54,6 +55,8 @@
 - Регистрация игровых аккаунтов с настраиваемыми лимитами на устройство и подсеть (по умолчанию 2 и 4).
 - Вход с выдачей **JWT** (HS256, срок 30 дней) и проверкой бана перед выдачей токена.
 - Пароли хранятся только в виде **BCrypt**-хешей.
+- Опциональная привязка Telegram через внешнего Go-бота: deep link, одноразовый 6-значный код,
+  подтверждение регистрации/входа и чтение профиля ботом без доступа к PostgreSQL.
 - Роли `admin` / `moderator` / `user` и настраиваемые права для неадминистративных ролей.
   Роль попадает в токен, проверяется на админ-эндпоинтах и инвалидирует старый JWT при смене.
 - Хранение статистики игрока: время игры, убийства, смерти, offline-UUID.
@@ -159,6 +162,7 @@ S3 → сохраняет `manifest_json` и переводит статус в 
 | Версионирование API | `Asp.Versioning.Mvc` |
 | Конфигурация | `DotNetEnv` (`.env`) + переменные окружения |
 | Health checks | `AspNetCore.HealthChecks.NpgSql` |
+| Telegram bot | **Go 1.23**, `go-telegram/bot`, `prometheus/client_golang` |
 
 ---
 
@@ -394,6 +398,31 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `Registration__Ipv6PrefixLength` | Длина префикса IPv6 | `64` |
 | `Registration__DeviceIdMinLength` / `MaxLength` | Допустимая длина `deviceID` | `16` / `128` |
 
+### Telegram-бот
+
+Внешний Go-бот общается с API только по внутренним эндпоинтам `/api/internal/v1/telegram/*`.
+Доступа к PostgreSQL у бота нет: коды, лимиты и привязка аккаунта хранятся и проверяются здесь.
+
+| Параметр | Описание | По умолчанию |
+|---|---|---|
+| `TelegramBot__Enabled` | Включить внутренний API бота и заголовок `X-Internal-Token` | `false` |
+| `TelegramBot__VerificationRequired` | Требовать Telegram для новых регистраций и неподтверждённых входов. Нельзя включить при `Enabled=false` | `false` |
+| `TelegramBot__Username` | Имя бота без `@`, из него собирается `https://t.me/<name>?start=link_<token>`. Обязательно при `VerificationRequired=true` | — |
+| `TelegramBot__InternalToken` | Общий секрет с ботом для `X-Internal-Token`. **Минимум 32 символа** при `Enabled=true`, иначе API не стартует | — |
+| `TelegramBot__ChallengeTtlMinutes` | Срок жизни deep-link/challenge | `15` |
+| `TelegramBot__CodeTtlMinutes` | Срок жизни 6-значного кода | `10` |
+| `TelegramBot__MaxCodeAttempts` | Неверных попыток на один challenge | `5` |
+| `TelegramBot__ResendCooldownSeconds` | Минимальный интервал перевыпуска challenge | `60` |
+| `TelegramBot__UnverifiedAccountRetentionHours` | Удалять брошенные неподтверждённые аккаунты через N часов (`0` — не удалять). Работает только при `VerificationRequired=true` | `24` |
+| `TelegramBot__CleanupIntervalMinutes` | Интервал фоновой очистки challenge/аккаунтов | `60` |
+
+При `TelegramBot__Enabled=false` публичные эндпоинты `/auth/telegram/confirm`,
+`/auth/telegram/resend` и `/user/telegram/link-start` отвечают
+`503 TELEGRAM_BOT_DISABLED`. Внутренние `/api/internal/v1/*` тоже закрыты.
+
+Токен самого бота из BotFather API **не нужен** — он хранится только в Go-сервисе.
+API и бот обмениваются отдельным `TelegramBot__InternalToken`.
+
 ### Rate limiting
 
 | Параметр | Описание | По умолчанию |
@@ -403,6 +432,7 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `RateLimiting__Auth__PermitLimit` / `WindowSeconds` | Login и validate-token | `20` / `60` |
 | `RateLimiting__Register__PermitLimit` / `WindowSeconds` | Создание аккаунта | `10` / `600` |
 | `RateLimiting__Reports__PermitLimit` / `WindowSeconds` | Загрузка краш-репортов | `10` / `600` |
+| `RateLimiting__InternalBot__PermitLimit` / `WindowSeconds` | Внутренний API Telegram-бота (общий ключ `internal-bot`) | `600` / `60` |
 | `Reports__RetentionDays` | Хранить краш-репорты N дней (`0` — не удалять) | `90` |
 | `Reports__RetentionIntervalHours` | Интервал фоновой очистки отчётов | `24` |
 | `RateLimiting__Static__PermitLimit` / `WindowSeconds` | Статика и `/health` | `1000` / `10` |
@@ -437,6 +467,7 @@ undermine-api/
 ├── nginx.conf                      # CDN-прокси на S3/MinIO с кешем и CORS
 ├── nginx.tls.conf.example          # шаблон nginx с TLS
 ├── Dockerfile                      # multi-stage образ + temurin-21-jre
+├── telegram-bot/                   # Go-бот: deep link, коды, /profile, /help
 ├── .env / .env.example             # конфигурация (в .gitignore)
 │
 ├── BUILD_SERVICE.md                # подробно про систему сборок
@@ -497,6 +528,7 @@ undermine-api/
 │   │   ├── BuildPathSafety.cs             # проверка путей редактора сборок
 │   │   ├── ClientReportService.cs         # валидация и хранение краш-репортов
 │   │   ├── ClientReportRetentionService.cs # фоновая очистка старых отчётов
+│   │   ├── Telegram/                      # challenge, HMAC-коды, очистка
 │   │   ├── JavaRuntimeCatalog.cs          # каталог/кэш JRE по версиям
 │   │   ├── LogSanitizer.cs                # очистка логов от чувствительных данных
 │   │   ├── VersionCatalogService.cs       # версии Minecraft и загрузчиков
@@ -700,6 +732,8 @@ maintenance + глобальный обработчик):
 |---|---|---|---|
 | `POST` | `/api/v1.0/register` | анонимно | Регистрация аккаунта |
 | `POST` | `/api/v1.0/login` | анонимно | Вход, выдача JWT |
+| `POST` | `/api/v1.0/auth/telegram/confirm` | анонимно | Подтверждение 6-значного кода и выдача JWT |
+| `POST` | `/api/v1.0/auth/telegram/resend` | анонимно | Перевыпуск Telegram challenge |
 | `POST` | `/api/v1.0/validate-token` | анонимно | Проверка Bearer-токена |
 
 **`POST /register`**
@@ -721,6 +755,10 @@ maintenance + глобальный обработчик):
   (`RateLimiting__Register__PermitLimit` за `RateLimiting__Register__WindowSeconds`).
 * Ответы: `200` `{success, message, userId, login}`, `409 USERNAME_TAKEN` — логин занят,
   `429 DEVICE_LIMIT` / `429 IP_LIMIT` — превышен лимит, `400 INVALID_DEVICE_ID` — некорректный device ID.
+* При `TelegramBot__VerificationRequired=true` в ответ добавляются
+  `requiresVerification: true`, `challengeId`, `botLink` и `expiresAt`; аккаунт создаётся
+  с `is_telegram_verified=false` и требует подтверждения (см.
+  [Telegram-верификация](#telegram-верификация)).
 
 **`POST /login`**
 
@@ -730,6 +768,8 @@ maintenance + глобальный обработчик):
 
 * Ответ `200`: `{success, userId, login, token, expiresIn}` (`expiresIn` = 2 592 000).
 * `401` — неверный логин/пароль; для забаненного — `403 ACCOUNT_BANNED` с причиной и сроком.
+* При `TelegramBot__VerificationRequired=true` и `is_telegram_verified=false` вместо JWT
+  возвращается `403 TELEGRAM_NOT_VERIFIED` с `challengeId`, `botLink` и `expiresAt`.
 * При успехе обновляются `ip` и `lastlogin`.
 
 ### Пользователь
@@ -740,10 +780,11 @@ maintenance + глобальный обработчик):
 | `GET` | `/api/v1.0/user_data/statistics` | авторизован | Статистика текущего пользователя |
 | `GET` | `/api/v1.0/{id}/public-key` | авторизован | Публичный ключ пользователя по id |
 | `PATCH` | `/api/v1.0/user/password` | авторизован | Смена своего пароля: `{currentPassword, newPassword}`; возвращает новый JWT |
+| `POST` | `/api/v1.0/user/telegram/link-start` | авторизован | Начать добровольную привязку Telegram |
 
 ```json
 // GET /user_data
-{ "username": "player", "realName": "Player", "uuid": "…" }
+{ "username": "player", "realName": "Player", "uuid": "…", "telegramLinked": false }
 
 // GET /user_data/statistics
 { "realName": "Player", "uuid": "…", "role": "user",
@@ -1059,6 +1100,190 @@ curl -X POST http://localhost:8080/api/v1.0/admin/users/42/ban \
 техработы и под лимит частоты запросов для `/api`. Если S3-хранилище недоступно,
 `/health` возвращает `503`, а `/health/ready` продолжает отвечать `200` — API может
 раздавать манифесты, пока хранилище недоступно.
+
+---
+
+## Telegram-верификация
+
+Опциональный режим привязки реального Telegram-аккаунта к игровому. Сам бот — отдельный
+Go-сервис; он **не** подключается к PostgreSQL и не принимает решений. API хранит challenge,
+хеши кода/токена, проверяет лимиты и выдаёт JWT после подтверждения.
+
+### Поток
+
+```text
+Лаунчер → POST /api/v1.0/register или /login
+API     → { challengeId, botLink: https://t.me/<bot>?start=link_<rawToken>, expiresAt }
+
+Игрок открывает botLink → /start link_<rawToken>
+Go-бот  → POST /api/internal/v1/telegram/issue-code
+           X-Internal-Token: <secret>
+           { linkToken, telegramId, telegramUsername? }
+API     → { code: "482915", expiresAt, username, realName, purpose }
+
+Бот отправляет код в Telegram
+Игрок вводит код в лаунчере
+
+Лаунчер → POST /api/v1.0/auth/telegram/confirm { challengeId, code }
+API     → привязывает telegram_id, ставит is_telegram_verified=true и выдаёт JWT
+```
+
+При `TelegramBot__VerificationRequired=false` регистрация и вход работают как раньше
+(`is_telegram_verified=true`). Добровольно привязать Telegram можно через
+`POST /api/v1.0/user/telegram/link-start`.
+
+### Публичные эндпоинты
+
+| Метод | Путь | Доступ | Описание |
+|---|---|---|---|
+| `POST` | `/api/v1.0/register` | анонимно | При включённой верификации создаёт аккаунт с `is_telegram_verified=false` и challenge |
+| `POST` | `/api/v1.0/login` | анонимно | Для неподтверждённого аккаунта возвращает `403 TELEGRAM_NOT_VERIFIED` + новый challenge вместо JWT |
+| `POST` | `/api/v1.0/auth/telegram/confirm` | анонимно | Проверяет 6-значный код, привязывает Telegram и выдаёт JWT |
+| `POST` | `/api/v1.0/auth/telegram/resend` | анонимно | Перевыпускает challenge после cooldown; старый `linkToken` перестаёт работать |
+| `POST` | `/api/v1.0/user/telegram/link-start` | авторизован | Добровольная привязка Telegram к текущему аккаунту |
+
+Ответ регистрации при включённой верификации:
+
+```json
+{
+  "success": true,
+  "message": "Registration created. Confirm your account via Telegram.",
+  "userId": 42,
+  "login": "player",
+  "requiresVerification": true,
+  "challengeId": "d290f1ee-6c54-4b01-90e6-d701748f0851",
+  "botLink": "https://t.me/UnderMineBot?start=link_...",
+  "expiresAt": "2026-12-03T13:35:00Z"
+}
+```
+
+Ответ входа до подтверждения:
+
+```json
+{
+  "status": 403,
+  "error": "TELEGRAM_NOT_VERIFIED",
+  "message": "Account requires Telegram verification.",
+  "challengeId": "d290f1ee-6c54-4b01-90e6-d701748f0851",
+  "botLink": "https://t.me/UnderMineBot?start=link_...",
+  "expiresAt": "2026-12-03T13:35:00Z",
+  "request_id": "..."
+}
+```
+
+Подтверждение:
+
+```json
+// POST /auth/telegram/confirm
+{ "challengeId": "d290f1ee-6c54-4b01-90e6-d701748f0851", "code": "482915" }
+
+// 200
+{ "success": true, "userId": 42, "login": "player", "token": "<jwt>", "expiresIn": 2592000 }
+```
+
+Ошибки подтверждения: `404 CHALLENGE_NOT_FOUND`, `409 CHALLENGE_ALREADY_USED`,
+`410 CHALLENGE_EXPIRED`, `410 CODE_EXPIRED`, `400 CODE_NOT_ISSUED`,
+`400 INVALID_CODE` (+ `remainingAttempts`), `429 TOO_MANY_ATTEMPTS`,
+`403 ACCOUNT_BANNED`, `409 TELEGRAM_ALREADY_LINKED`, `409 ACCOUNT_ALREADY_LINKED`.
+
+### Внутренний API бота
+
+Все запросы требуют `X-Internal-Token`; при неверном/отсутствующем токене — `401 UNAUTHORIZED`,
+при `TelegramBot__Enabled=false` — `503 TELEGRAM_BOT_DISABLED`. Пользовательский JWT не нужен.
+
+| Метод | Путь | Описание |
+|---|---|---|
+| `POST` | `/api/internal/v1/telegram/issue-code` | Проверяет deep-link, генерирует 6-значный код и сохраняет его HMAC |
+| `GET` | `/api/internal/v1/telegram/users/{telegramId}` | Профиль, статистика и активный бан для будущих команд бота |
+
+```json
+// POST /api/internal/v1/telegram/issue-code
+{
+  "linkToken": "link_<rawToken>",
+  "telegramId": 123456789,
+  "telegramUsername": "skuf"
+}
+
+// 200
+{
+  "code": "482915",
+  "expiresAt": "2026-12-03T13:30:00Z",
+  "expiresInSeconds": 600,
+  "username": "player",
+  "realName": "Player",
+  "purpose": "register"
+}
+```
+
+`linkToken` принимается как полный `/start` payload (`link_...`), так и сырой токен без префикса.
+Коды ошибок: `404 CHALLENGE_NOT_FOUND`, `409 CHALLENGE_ALREADY_USED`,
+`410 CHALLENGE_EXPIRED`, `409 TELEGRAM_ALREADY_LINKED`, `409 ACCOUNT_ALREADY_LINKED`.
+
+`GET /users/{telegramId}` возвращает `userId`, `username`, `realName`, `uuid`, `role`,
+`isBanned`, `banReason`, `banExpiresAt`, `telegramLinkedAt` и `statistics`
+(`playTime`, `murders`, `deaths`); неизвестный Telegram ID — `404 USER_NOT_FOUND`.
+
+> **Сеть и maintenance.** Внутренние эндпоинты не проксируются наружу: в `nginx.conf` и
+> `nginx.tls.conf.example` стоит `location ^~ /api/internal/ { return 404; }`. Они доступны
+> только из Docker-сети `backend` (loopback при запуске без Docker). Поскольку путь начинается
+> с `/api`, обе внутренние ручки подчиняются maintenance mode и возвращают
+> `503 MAINTENANCE`; admin-JWT сюда не применяется. Для бота выделена отдельная rate-limit
+> политика `internal-bot` с общим ключом, чтобы контейнер не упирался в лимит по IP.
+
+### Деплой бота через Ansible
+
+Бот лежит в `telegram-bot/` этого же репозитория. Общий CI собирает два образа с
+одинаковым тегом `sha-<commit>`:
+
+* `ghcr.io/skufiks/undermine-api:sha-<commit>`;
+* `ghcr.io/skufiks/undermine-tg-bot:sha-<commit>`.
+
+Deploy-workflow передают оба тега в Ansible, поэтому бот и API всегда разворачиваются
+из одного коммита. Ansible-роль `app` поднимает `tg-bot` в том же compose-проекте,
+что и API.
+
+Vault-ключи:
+
+* `undermine-api/config` → `vars.tg_bot_image` — необязательный override immutable-образа
+  бота (`:sha-...` или `@sha256:...`; `:latest` запрещён). Обычно не нужен: deploy-workflow
+  передаёт `tg_bot_image` через `-e`;
+* `undermine-api/app` и `undermine-api/app-staging` → `TelegramBot__Enabled=true`,
+  `TelegramBot__Username`, `TelegramBot__InternalToken` (32+ символа) — API-часть;
+* там же опционально: `BOT_TOKEN`, `API_INTERNAL_TOKEN` и `API_BASE_URL` для Go-бота.
+  Ansible предпочитает их значениям из `undermine-api/tokens`;
+* `undermine-api/tokens` → `telegram_bot_token` / `telegram_bot_staging_token` —
+  fallback-токены, если `BOT_TOKEN` не задан в app bundle. Production и staging
+  используют разные токены: один токен нельзя одновременно использовать двумя
+  long-polling процессами.
+
+Бот запускается с `network_mode: host`, поэтому Ansible принудительно задаёт
+`API_BASE_URL=http://127.0.0.1:5000`; значение `API_BASE_URL` из app bundle (например,
+`http://api:8080`) для бота игнорируется. Роль создаёт `/srv/undermine/.env.bot`
+(для staging — в каталоге staging), где `API_INTERNAL_TOKEN` берётся из
+`API_INTERNAL_TOKEN` или `TelegramBot__InternalToken` соответствующего окружения.
+
+Сервис `tg-bot` запускается вместе с `api`, ждёт его healthcheck и имеет собственный
+health endpoint на `127.0.0.1:9090/healthz`. На standby/DR бот входит в профиль
+`failover-only` и поднимается вместе с API только при активации узла. Перед миграциями
+Ansible останавливает и API, и бота; при остановке staging перед failover бот staging
+также останавливается. Для ручного compose-запуска есть `deploy/.env.bot.example`.
+
+### Данные, сроки и безопасность
+
+* `telegram_verifications` хранит `SHA-256` от deep-link токена и `HMAC-SHA256` от кода;
+  сырые токен и код в БД и логи не попадают.
+* Один аккаунт — один Telegram; `telegram_id` защищён частичным unique-индексом
+  (`WHERE telegram_id IS NOT NULL`), совместимым с SQLite в тестах.
+* Код живёт `CodeTtlMinutes`, challenge — `ChallengeTtlMinutes`; новый challenge инвалидирует
+  предыдущий. Не более `MaxCodeAttempts` неверных попыток на challenge.
+* `ResendCooldownSeconds` ограничивает перевыпуск deep-link; `resend` возвращает
+  `429 RESEND_COOLDOWN` и `retry_after`.
+* Фоновая очистка удаляет старые challenge (24 часа после истечения/использования) и, при
+  `VerificationRequired=true`, аккаунты с `is_telegram_verified=false`, `telegram_id IS NULL`,
+  ролью `user`, созданные раньше `UnverifiedAccountRetentionHours`.
+* Миграция `AddTelegramVerification` добавляет поля и делает backfill
+  `UPDATE user_accounts SET is_telegram_verified = TRUE` для существующих игроков; создаваемый
+  `AdminBootstrapService` администратор всегда подтверждён.
 
 ---
 
@@ -1435,7 +1660,8 @@ CORS-заголовками для лаунчера. URL собираются н
 
 | Таблица | Назначение | Ключевые поля |
 |---|---|---|
-| `user_accounts` | Аккаунты | `id`, `player_uuid`, `username` (unique, lower-case), `realname`, `hash_password`, `user_role` (`admin`/`moderator`/`user`, по умолчанию `user`), `regdate`, `lastlogin`, `ip`, `regip`, `email`, `device_id`, `PublicKey`, `token_version` |
+| `user_accounts` | Аккаунты | `id`, `player_uuid`, `username` (unique, lower-case), `realname`, `hash_password`, `user_role` (`admin`/`moderator`/`user`, по умолчанию `user`), `regdate`, `lastlogin`, `ip`, `regip`, `email`, `device_id`, `PublicKey`, `token_version`, `telegram_id` (unique when present), `telegram_username`, `telegram_linked_at`, `is_telegram_verified` |
+| `telegram_verifications` | Challenges привязки Telegram | `challenge_id` (uuid, unique), `user_id` (FK, cascade), `purpose` (`register`/`link`), `link_token_hash` (SHA-256, unique), `code_hash` (HMAC-SHA256), `pending_telegram_id`, `pending_telegram_username`, `attempts`, `expires_at`, `code_expires_at`, `consumed_at`, `created_at`, `created_ip` |
 | `user_data` | Статистика игроков | `user_id` (PK и FK), `play_time`, `murders`, `deaths` |
 | `user_ip_history` | История IP | `user_id` (FK), `ip`, `first_seen`, `last_seen`, `seen_count`; до 50 адресов на пользователя |
 | `user_bans` | Баны | `user_id` (FK), `reason` (10–2000 символов), `banned_by`, `created_at`, `expires_at` (NULL — навсегда), `is_active` |
@@ -1459,6 +1685,7 @@ CORS-заголовками для лаунчера. URL собираются н
 user_accounts  1─1  user_data            (каскадное удаление)
 user_accounts  1─N  user_bans            (каскадное удаление)
 user_accounts  1─N  user_ip_history      (каскадное удаление)
+user_accounts  1─N  telegram_verifications (каскадное удаление)
 user_accounts  1─N  client_reports       (SetNull: отчёт остаётся после удаления аккаунта)
 user_bans      1─N  user_ban_evidence    (каскадное удаление)
 client_reports 1─N  client_report_files  (каскадное удаление)
@@ -1602,6 +1829,7 @@ health-проверок `endpoint` содержит путь. `code` — точ�
 | `undermine_ban_evidence_uploaded_total` | counter | Загруженные файлы доказательств |
 | `undermine_ban_evidence_uploaded_bytes_total` | counter | Размер загруженных доказательств |
 | `undermine_admin_actions_total{action}` | counter | Аудированные действия администраторов (`ban_user`, `update_server`, `import_modpack`, …) |
+| `undermine_telegram_verification_total{action,result}` | counter | Telegram: `action` = `start`/`issue_code`/`confirm`/`resend`; `result` = `success`, `invalid_code`, `expired`, `not_found`, `already_linked`, `too_many_attempts`, `cooldown`, `error` |
 | `undermine_build_events_total{event,type}` | counter | `created`, `started`, `completed`, `failed`, `retried`, `recovered`, `interrupted`, `deleted`; `type` = `standard` / `modpack` |
 | `undermine_build_duration_seconds{type,result}` | histogram | Время сборки до `completed`/`failed` |
 | `undermine_build_files{type}` | histogram | Количество файлов в завершённой сборке |
@@ -1612,6 +1840,7 @@ health-проверок `endpoint` содержит путь. `code` — точ�
 | Метрика | Описание |
 |---|---|
 | `undermine_users{role}` | Аккаунты по ролям (`admin`, `moderator`, `user`) |
+| `undermine_users_telegram_linked` | Аккаунты с привязанным `telegram_id` |
 | `undermine_users_banned` | Уникальные пользователи с активным баном |
 | `undermine_users_active_24h` | Успешные входы за 24 часа |
 | `undermine_registrations_24h` | Регистрации за 24 часа |
@@ -1680,11 +1909,12 @@ sum by (result) (rate(undermine_auth_login_total{result!="success"}[5m]))
 | CORS | Только явный allow-list; в Production без него cross-origin запрещён |
 | Security headers | CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS при HTTPS |
 | IP за прокси | `X-Forwarded-*` принимаются только от доверенной сети nginx |
-| Rate limiting | Раздельные политики `api`/`admin`/`auth`/`register`/`static`, ключ — пользователь или подсеть, `Retry-After` + JSON при 429 |
+| Rate limiting | Раздельные политики `api`/`admin`/`auth`/`register`/`internal-bot`/`static`, ключ — пользователь, подсеть или общий ключ бота, `Retry-After` + JSON при 429 |
 | Техработы | Блокировка публичного API, админы остаются доступны |
 | Ошибки | Наружу не отдаются внутренние детали, попадает `request_id` |
 | Аудит | Действия админов пишутся в `admin_audits` и доступны на странице Activity (`activity.view`) |
 | Краш-репорты | Только с согласием; файлы в PostgreSQL; доступ через `reports.view`; автоочистка по retention |
+| Telegram | Только хеши deep-link токена и 6-значного кода; TTL, лимит попыток, cooldown, один Telegram на аккаунт; внутренний API закрыт `X-Internal-Token` и nginx |
 | Регистрация | Лимиты на устройство и IP, валидация deviceID, хеширование пароля |
 | Смена пароля | Пользователь — сам через `PATCH /user/password` (с текущим паролем), админ — через админку; старые сессии отзываются |
 
@@ -1748,6 +1978,7 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 | `20261122150102_AddAdminAuditActivityIndex` | Индекс `admin_audits.created_at` для Activity |
 | `20261122151511_AddBanEvidence` | Доказательства бана в `user_ban_evidence` |
 | `20261123092735_AddClientReports` | Краш-репорты, вложения и права `reports.view/manage` |
+| `20261203133337_AddTelegramVerification` | Telegram-верификация: поля `user_accounts`, таблица `telegram_verifications`, backfill существующих аккаунтов |
 
 > Миграции применяются автоматически при старте с ретраями
 > (`Database__MigrateRetries` / `Database__MigrateRetryDelaySeconds`). Если все попытки
@@ -1880,15 +2111,16 @@ Ansible-деплой запускается из GitHub Environments `staging` �
 | `UnderMineApi` | Основное веб-приложение |
 | `ManifestGenerator` | CLI-утилита: строит манифест из готовой папки сборки |
 | `UnderMineApi.Tests` | xUnit-тесты (unit/harness) |
+| `telegram-bot` | Go-сервис Telegram-бота (отдельный Go-модуль) |
 
 Перед коммитом выполните сборку и тесты; CI дополнительно проверяет синтаксис
-админского JavaScript и собирает Docker-образ.
+админского JavaScript, `go vet`/`go test -race` для бота и собирает оба Docker-образа.
 
 ### Тесты
 
-В решении **113 тестов** (xUnit + in-memory SQLite): auth, безопасность, статистика,
-удаление аккаунтов, баны с доказательствами, права ролей, краш-репорты, редактор
-сборок, аудит и инфраструктурные проверки.
+В решении **134 теста** (xUnit + in-memory SQLite): auth, безопасность, статистика,
+удаление аккаунтов, баны с доказательствами, права ролей, краш-репорты, Telegram-
+верификация, редактор сборок, аудит и инфраструктурные проверки.
 
 Полный прогон одной командой (restore → build → test, выход с ошибкой при первом сбое):
 
@@ -1913,6 +2145,14 @@ Ansible-деплой запускается из GitHub Environments `staging` �
 ```bash
 dotnet build UnderMineApi.sln
 dotnet test UnderMineApi.sln
+```
+
+Тесты Go-бота:
+
+```bash
+cd telegram-bot
+go vet ./...
+go test -v -race ./...
 ```
 
 ### ManifestGenerator

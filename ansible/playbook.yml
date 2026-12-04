@@ -65,7 +65,7 @@
         docker compose --project-name
         {{ (hostvars['staging-1'] | default({})).get('app_project_name', 'undermine-staging') }}
         -f {{ (hostvars['staging-1'] | default({})).get('app_dir', '/srv/undermine/staging') }}/docker-compose.yml
-        stop api
+        stop api tg-bot
       become: false
       register: staging_stop
       changed_when: >-

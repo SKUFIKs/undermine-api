@@ -18,6 +18,7 @@ minio_image.tar
 **/deploy
 **/UnderMineApi.Tests
 **/ManifestGenerator
+telegram-bot
 plan.md
 TASK.md
 SECURITY.md

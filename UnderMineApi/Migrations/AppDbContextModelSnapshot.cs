@@ -398,6 +398,91 @@ namespace UnderMineApi.Migrations
                         });
                 });
 
+            modelBuilder.Entity("UnderMineApi.Domain.Entities.TelegramVerification", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<Guid>("ChallengeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("challenge_id");
+
+                    b.Property<DateTime?>("CodeExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("code_expires_at");
+
+                    b.Property<string>("CodeHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("code_hash");
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("consumed_at");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedIp")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("created_ip");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<string>("LinkTokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("link_token_hash");
+
+                    b.Property<long?>("PendingTelegramId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("pending_telegram_id");
+
+                    b.Property<string>("PendingTelegramUsername")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("pending_telegram_username");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("purpose");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChallengeId")
+                        .IsUnique();
+
+                    b.HasIndex("LinkTokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("PendingTelegramId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("UserId", "CreatedAt");
+
+                    b.ToTable("telegram_verifications", (string)null);
+                });
+
             modelBuilder.Entity("UnderMineApi.Domain.Entities.UserAccount", b =>
                 {
                     b.Property<long>("Id")
@@ -424,6 +509,12 @@ namespace UnderMineApi.Migrations
                     b.Property<string>("Ip")
                         .HasColumnType("text")
                         .HasColumnName("ip");
+
+                    b.Property<bool>("IsTelegramVerified")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_telegram_verified");
 
                     b.Property<long?>("LastLogin")
                         .HasColumnType("bigint")
@@ -457,6 +548,19 @@ namespace UnderMineApi.Migrations
                         .HasDefaultValue("user")
                         .HasColumnName("user_role");
 
+                    b.Property<long?>("TelegramId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("telegram_id");
+
+                    b.Property<long?>("TelegramLinkedAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("telegram_linked_at");
+
+                    b.Property<string>("TelegramUsername")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("telegram_username");
+
                     b.Property<int>("TokenVersion")
                         .HasColumnType("integer")
                         .HasColumnName("token_version");
@@ -478,6 +582,10 @@ namespace UnderMineApi.Migrations
                     b.HasIndex("RegIp");
 
                     b.HasIndex("RegIpPrefix");
+
+                    b.HasIndex("TelegramId")
+                        .IsUnique()
+                        .HasFilter("telegram_id IS NOT NULL");
 
                     b.HasIndex("Username")
                         .IsUnique();
@@ -985,6 +1093,17 @@ namespace UnderMineApi.Migrations
                         .IsRequired();
 
                     b.Navigation("BuildPreset");
+                });
+
+            modelBuilder.Entity("UnderMineApi.Domain.Entities.TelegramVerification", b =>
+                {
+                    b.HasOne("UnderMineApi.Domain.Entities.UserAccount", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("UnderMineApi.Domain.Entities.UserIpHistory", b =>

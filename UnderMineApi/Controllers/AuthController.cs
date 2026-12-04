@@ -10,12 +10,14 @@ using UnderMineApi.Domain.Entities;
 using UnderMineApi.DTOs;
 using UnderMineApi.Extensions;
 using UnderMineApi.Models;
+using UnderMineApi.Options;
 using UnderMineApi.Services;
 using UnderMineApi.Services.Interfaces;
 using UnderMineApi.Metrics;
 using UnderMineApi.Services.PasswordHasher;
 using UnderMineApi.Services.Registration;
 using UnderMineApi.Services.Security;
+using UnderMineApi.Services.Telegram;
 
 namespace UnderMineApi.Controllers;
 
@@ -32,6 +34,8 @@ public class AuthController : ControllerBase
     private readonly IUserService _userService;
     private readonly IOptions<RegistrationOptions> _registrationOptions;
     private readonly IPasswordHasher _passwordHasher;
+    private readonly ITelegramVerificationService _telegram;
+    private readonly IOptions<TelegramBotOptions> _telegramOptions;
 
     // Real BCrypt hash used to keep the "unknown user" path as slow as a real login attempt,
     // so user enumeration by response time is not practical.
@@ -45,7 +49,9 @@ public class AuthController : ControllerBase
         IUserAccessService access,
         IUserService userService,
         IOptions<RegistrationOptions> registrationOptions,
-        IPasswordHasher passwordHasher)
+        IPasswordHasher passwordHasher,
+        ITelegramVerificationService telegram,
+        IOptions<TelegramBotOptions> telegramOptions)
     {
         _context = context;
         _logger = logger;
@@ -54,6 +60,8 @@ public class AuthController : ControllerBase
         _userService = userService;
         _registrationOptions = registrationOptions;
         _passwordHasher = passwordHasher;
+        _telegram = telegram;
+        _telegramOptions = telegramOptions;
     }
 
     [HttpPost("register")]
@@ -132,14 +140,20 @@ public class AuthController : ControllerBase
                 // Serialize registrations that share a device or a subnet. Without this two
                 // concurrent requests could both pass the count check and exceed the limit.
                 await using var transaction = await _context.Database.BeginTransactionAsync(ct);
-                await _context.Database.ExecuteSqlRawAsync(
-                    "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
-                    new object[] { "registration:device:" + deviceId },
-                    ct);
-                await _context.Database.ExecuteSqlRawAsync(
-                    "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
-                    new object[] { "registration:ip:" + ipPrefix },
-                    ct);
+
+                // PostgreSQL advisory locks serialize concurrent registrations that share a
+                // device/subnet. Other providers (SQLite in tests) have no equivalent.
+                if (_context.Database.IsNpgsql())
+                {
+                    await _context.Database.ExecuteSqlRawAsync(
+                        "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
+                        new object[] { "registration:device:" + deviceId },
+                        ct);
+                    await _context.Database.ExecuteSqlRawAsync(
+                        "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
+                        new object[] { "registration:ip:" + ipPrefix },
+                        ct);
+                }
 
                 var deviceAccounts = await _context.McAuthAccounts
                     .AsNoTracking()
@@ -183,6 +197,7 @@ public class AuthController : ControllerBase
                 }
 
                 var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var verificationRequired = _telegramOptions.Value.VerificationRequired;
 
                 var user = new UnderMineApi.Domain.Entities.UserAccount
                 {
@@ -194,6 +209,7 @@ public class AuthController : ControllerBase
                     RegIpPrefix = ipPrefix,
                     DeviceId = deviceId,
                     RegDate = now,
+                    IsTelegramVerified = !verificationRequired,
                     Stats = new UnderMineApi.Models.UserData
                     {
                         PlayTime = 0,
@@ -203,6 +219,7 @@ public class AuthController : ControllerBase
                 };
 
                 _context.McAuthAccounts.Add(user);
+                TelegramChallengeResult? challenge = null;
 
                 try
                 {
@@ -212,6 +229,12 @@ public class AuthController : ControllerBase
                     // row now has its generated ID.
                     if (!string.IsNullOrEmpty(ip))
                         await _userService.RecordIpAsync(user.Id, ip, now, ct);
+
+                    if (verificationRequired)
+                    {
+                        challenge = await _telegram.CreateChallengeAsync(
+                            user, TelegramPurposes.Register, ip, ct);
+                    }
 
                     await transaction.CommitAsync(ct);
                 }
@@ -237,9 +260,15 @@ public class AuthController : ControllerBase
                 return Ok(new AuthResponseDto
                 {
                     Success = true,
-                    Message = "Registration successful!",
+                    Message = verificationRequired
+                        ? "Registration created. Confirm your account via Telegram."
+                        : "Registration successful!",
                     UserId = user.Id,
-                    Login = user.Username
+                    Login = user.Username,
+                    RequiresVerification = verificationRequired,
+                    ChallengeId = challenge?.ChallengeId,
+                    BotLink = challenge?.BotLink,
+                    ExpiresAt = challenge?.ExpiresAt
                 });
             }
             catch (Exception ex)
@@ -253,7 +282,9 @@ public class AuthController : ControllerBase
     }
 
     private static bool IsUniqueViolation(DbUpdateException ex) =>
-        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
+        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } ||
+        (ex.InnerException?.GetType().Name == "SqliteException" &&
+         ex.InnerException.Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase));
 
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LogRequestDto request)
@@ -343,6 +374,29 @@ public class AuthController : ControllerBase
                     }
                 }
 
+                if (_telegramOptions.Value.VerificationRequired && !dbUser.IsTelegramVerified)
+                {
+                    var challenge = await _telegram.CreateChallengeAsync(
+                        dbUser, TelegramPurposes.Link, ip, HttpContext.RequestAborted);
+
+                    _logger.LogWarning(
+                        "Login blocked: user {Username} (ID: {UserId}) requires Telegram verification",
+                        LogSanitizer.Clean(lowerName),
+                        LogSanitizer.Clean(dbUser.Id));
+
+                    AppMetrics.Login("telegram_verification_required");
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        status = 403,
+                        error = "TELEGRAM_NOT_VERIFIED",
+                        message = "Account requires Telegram verification.",
+                        challengeId = challenge.ChallengeId,
+                        botLink = challenge.BotLink,
+                        expiresAt = challenge.ExpiresAt,
+                        request_id = requestId
+                    });
+                }
+
                 var loginAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 await _userService.RecordLoginAsync(dbUser, ip, loginAt, HttpContext.RequestAborted);
 
@@ -373,6 +427,197 @@ public class AuthController : ControllerBase
             }
         }
     }
+
+    [HttpPost("auth/telegram/confirm")]
+    public async Task<IActionResult> ConfirmTelegram(
+        [FromBody] TelegramConfirmRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;
+        using (_logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId }))
+        {
+            if (!_telegramOptions.Value.Enabled)
+                return TelegramBotDisabled();
+
+            if (request.ChallengeId == Guid.Empty || string.IsNullOrWhiteSpace(request.Code))
+            {
+                return BadRequest(new
+                {
+                    status = 400,
+                    error = "INVALID_REQUEST",
+                    message = "challengeId and code are required."
+                });
+            }
+
+            try
+            {
+                var ip = RegistrationIp.Normalize(HttpContext.Connection.RemoteIpAddress)?.ToString()
+                         ?? string.Empty;
+
+                var result = await _telegram.ConfirmAsync(
+                    request.ChallengeId, request.Code, ip, cancellationToken);
+
+                if (!result.Success)
+                {
+                    _logger.LogWarning(
+                        "Telegram confirmation failed for challenge {ChallengeId}: {Error}",
+                        request.ChallengeId, result.Error);
+
+                    if (result.Error == "ACCOUNT_BANNED" && result.Ban is { IsBanned: true } ban)
+                    {
+                        return StatusCode(StatusCodes.Status403Forbidden, new
+                        {
+                            status = 403,
+                            error = "ACCOUNT_BANNED",
+                            message = "This account is banned.",
+                            reason = ban.Reason,
+                            expires_at = ban.ExpiresAt
+                        });
+                    }
+
+                    var status = result.Error switch
+                    {
+                        "CHALLENGE_NOT_FOUND" => StatusCodes.Status404NotFound,
+                        "USER_NOT_FOUND" => StatusCodes.Status404NotFound,
+                        "CHALLENGE_EXPIRED" => StatusCodes.Status410Gone,
+                        "CODE_EXPIRED" => StatusCodes.Status410Gone,
+                        "CHALLENGE_ALREADY_USED" => StatusCodes.Status409Conflict,
+                        "TELEGRAM_ALREADY_LINKED" => StatusCodes.Status409Conflict,
+                        "ACCOUNT_ALREADY_LINKED" => StatusCodes.Status409Conflict,
+                        "CODE_NOT_ISSUED" => StatusCodes.Status400BadRequest,
+                        "INVALID_CODE" => StatusCodes.Status400BadRequest,
+                        "INVALID_REQUEST" => StatusCodes.Status400BadRequest,
+                        "TOO_MANY_ATTEMPTS" => StatusCodes.Status429TooManyRequests,
+                        "TELEGRAM_BOT_DISABLED" => StatusCodes.Status503ServiceUnavailable,
+                        _ => StatusCodes.Status500InternalServerError
+                    };
+
+                    return StatusCode(status, new
+                    {
+                        status,
+                        error = result.Error ?? "INTERNAL_ERROR",
+                        message = result.Message ?? "Could not confirm the Telegram account.",
+                        remainingAttempts = result.RemainingAttempts
+                    });
+                }
+
+                var user = result.User!;
+                var token = _jwtService.GenerateToken(user);
+                _access.Invalidate(user.Id);
+
+                _logger.LogInformation(
+                    "Telegram verification completed for user {UserId} ({Username})",
+                    user.Id, user.Username);
+
+                return Ok(new
+                {
+                    success = true,
+                    userId = user.Id,
+                    login = user.Username,
+                    token,
+                    expiresIn = (int)TimeSpan.FromDays(30).TotalSeconds
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Telegram confirmation failed: {ErrorMessage}",
+                    LogSanitizer.Clean(ex.Message));
+                return StatusCode(500, new
+                {
+                    status = 500,
+                    error = "INTERNAL_ERROR",
+                    message = "Server unavailable"
+                });
+            }
+        }
+    }
+
+    [HttpPost("auth/telegram/resend")]
+    public async Task<IActionResult> ResendTelegram(
+        [FromBody] TelegramResendRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;
+        using (_logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId }))
+        {
+            if (!_telegramOptions.Value.Enabled)
+                return TelegramBotDisabled();
+
+            if (request.ChallengeId == Guid.Empty)
+            {
+                return BadRequest(new
+                {
+                    status = 400,
+                    error = "INVALID_REQUEST",
+                    message = "challengeId is required."
+                });
+            }
+
+            try
+            {
+                var ip = RegistrationIp.Normalize(HttpContext.Connection.RemoteIpAddress)?.ToString()
+                         ?? string.Empty;
+
+                var result = await _telegram.ResendAsync(request.ChallengeId, ip, cancellationToken);
+
+                if (!result.Success)
+                {
+                    if (result.RetryAfterSeconds is > 0)
+                        Response.Headers.RetryAfter = result.RetryAfterSeconds.Value.ToString();
+
+                    var status = result.Error switch
+                    {
+                        "CHALLENGE_NOT_FOUND" => StatusCodes.Status404NotFound,
+                        "USER_NOT_FOUND" => StatusCodes.Status404NotFound,
+                        "CHALLENGE_ALREADY_USED" => StatusCodes.Status409Conflict,
+                        "TELEGRAM_ALREADY_LINKED" => StatusCodes.Status409Conflict,
+                        "ACCOUNT_ALREADY_LINKED" => StatusCodes.Status409Conflict,
+                        "RESEND_COOLDOWN" => StatusCodes.Status429TooManyRequests,
+                        "TELEGRAM_BOT_DISABLED" => StatusCodes.Status503ServiceUnavailable,
+                        _ => StatusCodes.Status500InternalServerError
+                    };
+
+                    return StatusCode(status, new
+                    {
+                        status,
+                        error = result.Error ?? "INTERNAL_ERROR",
+                        message = result.Message ?? "Could not resend the Telegram verification link.",
+                        retry_after = result.RetryAfterSeconds
+                    });
+                }
+
+                var challenge = result.Challenge!;
+                return Ok(new TelegramChallengeResponseDto
+                {
+                    ChallengeId = challenge.ChallengeId,
+                    BotLink = challenge.BotLink,
+                    ExpiresAt = challenge.ExpiresAt
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Telegram resend failed: {ErrorMessage}",
+                    LogSanitizer.Clean(ex.Message));
+                return StatusCode(500, new
+                {
+                    status = 500,
+                    error = "INTERNAL_ERROR",
+                    message = "Server unavailable"
+                });
+            }
+        }
+    }
+
+    private static IActionResult TelegramBotDisabled() =>
+        new ObjectResult(new
+        {
+            status = StatusCodes.Status503ServiceUnavailable,
+            error = "TELEGRAM_BOT_DISABLED",
+            message = "Telegram bot integration is disabled."
+        })
+        {
+            StatusCode = StatusCodes.Status503ServiceUnavailable
+        };
 
     [HttpPost("validate-token")]
     public async Task<IActionResult> ValidateToken([FromHeader(Name = "Authorization")] string authorization)

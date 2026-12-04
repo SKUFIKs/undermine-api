@@ -44,6 +44,36 @@ app_data_dirs:
   - /srv/undermine/builds
   - /srv/undermine/java
 
+# Telegram bot deployed in the same compose project as the API. The image is
+# built by this repository's CI from telegram-bot/ and passed by the deploy
+# workflows; tg_bot_image in Vault remains an optional override.
+tg_bot_image: ""
+
+# Bot tokens come from the Vault tokens secret. Production and staging use
+# different bots because Telegram allows only one long-polling consumer per token.
+telegram_bot_token: ""
+telegram_bot_staging_token: ""
+
+app_bot_token: >-
+  {{ telegram_bot_staging_token
+     if inventory_hostname in (groups['staging'] | default([]))
+     else telegram_bot_token }}
+
+app_bot_env_file: .env.bot
+app_bot_env_dest: "{{ app_dir }}/{{ app_bot_env_file }}"
+app_bot_api_base_url: "http://127.0.0.1:5000"
+app_bot_api_timeout: "10s"
+app_bot_metrics_enabled: true
+app_bot_metrics_addr: "127.0.0.1:9090"
+app_bot_log_level: "info"
+app_bot_log_format: "json"
+app_bot_rate_limit_per_minute: 20
+app_bot_env_extra: {}
+
+app_bot_health_url: "http://127.0.0.1:9090/healthz"
+app_bot_health_retries: 30
+app_bot_health_delay: 2
+
 # Optional GHCR credentials for a private package. Leave empty if the image is public
 # or the deploy user is already logged in on the host.
 ghcr_username: ""

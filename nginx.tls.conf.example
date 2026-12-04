@@ -23,6 +23,11 @@ http {
             return 200 'OK';
         }
 
+        # Never expose the bot API even over the HTTP redirect.
+        location ^~ /api/internal/ {
+            return 404;
+        }
+
         location / {
             return 308 https://$host$request_uri;
         }
@@ -49,6 +54,11 @@ http {
 
         location /health {
             return 200 'OK';
+        }
+
+        # Private API for the Telegram bot. Only the Docker backend network may reach it.
+        location ^~ /api/internal/ {
+            return 404;
         }
 
         location /api/ {

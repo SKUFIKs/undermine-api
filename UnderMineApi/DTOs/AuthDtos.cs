@@ -33,6 +33,19 @@ public class AuthResponseDto
     public string Message { get; set; } = string.Empty;
     public long UserId { get; set; } 
     public string Login { get; set; } = string.Empty;
+
+    /// <summary>True when the account was created but still needs Telegram confirmation.</summary>
+    public bool RequiresVerification { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ChallengeId { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BotLink { get; set; }
+
+    /// <summary>UTC expiry of the deep-link challenge.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? ExpiresAt { get; set; }
 }
 
 

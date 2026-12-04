@@ -52,6 +52,7 @@ UnderMineApi/
 ├── Services/                   бизнес-логика
 │   ├── Metrics/                определения Prometheus-метрик
 │   ├── Security/               permission-политики и JWT
+│   ├── Telegram/               challenge/код, очистка, HMAC-хеши
 │   └── Interfaces/             контракты сервисов
 ├── Middleware/                 request id, ошибки, баны, maintenance, метрики
 ├── Domain/Entities/            EF-сущности
@@ -206,7 +207,19 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 Основные таблицы описаны в [корневом README](../README.md#база-данных):
 `user_accounts`, `user_data`, `user_bans`, `role_permissions`, `server_manifests`,
 `build_instances`, `build_files`, `build_logs`, `client_reports`,
-`client_report_files`, `admin_audits`.
+`client_report_files`, `admin_audits`, `telegram_verifications`.
+
+## Telegram-верификация
+
+Go-бот лежит в [`telegram-bot/`](../telegram-bot/README.md) корня репозитория и
+ходит только в `/api/internal/v1/telegram/*` с заголовком `X-Internal-Token`.
+Бизнес-логика (challenge, хеши кода/токена, TTL, лимиты, привязка `telegram_id`,
+очистка брошенных аккаунтов) реализована в
+`Services/Telegram/TelegramVerificationService.cs`; бот не имеет доступа к БД.
+Внутренние эндпоинты закрыты от внешнего мира в nginx и подчиняются maintenance
+mode. Публичные ручки: `POST /auth/telegram/confirm`, `POST /auth/telegram/resend`,
+`POST /user/telegram/link-start`. Полная схема и конфигурация — в
+[корневом README](../README.md#telegram-верификация).
 
 ## Метрики
 
@@ -224,9 +237,9 @@ dotnet test UnderMineApi.sln
 ./run-tests.sh
 ```
 
-Сейчас **113 тестов**: auth, security, bans/evidence, role permissions, audit,
-build editor, crash reports, metrics/infrastructure. Тесты используют in-memory
-SQLite и не требуют PostgreSQL/S3.
+Сейчас **134 теста**: auth, security, bans/evidence, role permissions, audit,
+build editor, crash reports, Telegram verification, metrics/infrastructure. Тесты
+используют in-memory SQLite и не требуют PostgreSQL/S3.
 
 ## Разработка
 
