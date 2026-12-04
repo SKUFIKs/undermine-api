@@ -132,10 +132,39 @@ func TestStartUnlinkedAccount(t *testing.T) {
 	handler.Start(context.Background(), nil, updateWithText("/start"))
 
 	message := lastSent(t, messenger)
-	if !strings.Contains(message.text, "не привязан") || !strings.Contains(message.text, "Launcher") {
+	if !strings.Contains(message.text, "не привязан") ||
+		!strings.Contains(message.text, "Launcher") ||
+		!strings.Contains(message.text, "/start link_") {
 		t.Fatalf("unexpected unlinked message: %s", message.text)
 	}
 	if len(observer.events) != 1 || observer.events[0] != (observedCommand{"start", "user_error"}) {
+		t.Fatalf("events = %+v", observer.events)
+	}
+}
+
+func TestDefaultAcceptsBareLinkToken(t *testing.T) {
+	t.Parallel()
+
+	handler, apiClient, messenger, observer := newTestHandler()
+	apiClient.issueResponse = &api.IssueCodeResponse{
+		Code:             "123456",
+		ExpiresInSeconds: 600,
+		RealName:         "Player",
+		Username:         "player",
+		Purpose:          "register",
+	}
+
+	handler.Default(context.Background(), nil, updateWithText("link_raw-token"))
+
+	if apiClient.lastIssue.LinkToken != "raw-token" ||
+		apiClient.lastIssue.TelegramID != 123 {
+		t.Fatalf("unexpected issue request: %+v", apiClient.lastIssue)
+	}
+
+	if !strings.Contains(lastSent(t, messenger).text, "<code>123456</code>") {
+		t.Fatalf("unexpected message: %s", lastSent(t, messenger).text)
+	}
+	if len(observer.events) != 1 || observer.events[0] != (observedCommand{"start", "success"}) {
 		t.Fatalf("events = %+v", observer.events)
 	}
 }
