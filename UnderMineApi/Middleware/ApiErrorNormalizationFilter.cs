@@ -18,6 +18,10 @@ public sealed class ApiErrorNormalizationFilter : IAlwaysRunResultFilter
 {
     public void OnResultExecuting(ResultExecutingContext context)
     {
+        // Never try to rewrite a response that is already on the wire.
+        if (context.HttpContext.Response.HasStarted)
+            return;
+
         var statusCode = ResolveStatusCode(context);
         if (statusCode < StatusCodes.Status400BadRequest)
             return;
@@ -90,6 +94,13 @@ public sealed class ApiErrorNormalizationFilter : IAlwaysRunResultFilter
             if (element.ValueKind != JsonValueKind.Object)
                 return envelope;
 
+            // Known envelope keys are normalized above. Everything else (challengeId,
+            // botLink, expiresAt, retry_after, ...) is preserved so clients can act on it.
+            var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "status", "error", "message", "request_id", "requestid", "errors"
+            };
+
             foreach (var property in element.EnumerateObject())
             {
                 switch (property.Name.ToLowerInvariant())
@@ -112,6 +123,11 @@ public sealed class ApiErrorNormalizationFilter : IAlwaysRunResultFilter
 
                     case "errors":
                         envelope["errors"] = property.Value.Clone();
+                        break;
+
+                    default:
+                        if (!reserved.Contains(property.Name))
+                            envelope[property.Name] = property.Value.Clone();
                         break;
                 }
             }

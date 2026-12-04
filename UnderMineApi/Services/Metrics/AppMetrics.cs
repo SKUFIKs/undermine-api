@@ -42,6 +42,11 @@ public static class AppMetrics
         "Audited administrative actions grouped by action code.",
         new[] { "action" });
 
+    private static readonly Counter TelegramVerificationCounter = PromMetrics.CreateCounter(
+        "undermine_telegram_verification_total",
+        "Telegram verification flow events grouped by action and result.",
+        new[] { "action", "result" });
+
     private static readonly Counter BuildEventCounter = PromMetrics.CreateCounter(
         "undermine_build_events_total",
         "Build lifecycle events grouped by event and build type.",
@@ -78,6 +83,10 @@ public static class AppMetrics
         "undermine_users",
         "Current number of accounts by role.",
         new[] { "role" });
+
+    private static readonly Gauge TelegramLinkedUsersGauge = PromMetrics.CreateGauge(
+        "undermine_users_telegram_linked",
+        "Current number of accounts with a linked Telegram account.");
 
     private static readonly Gauge BannedUsersGauge = PromMetrics.CreateGauge(
         "undermine_users_banned",
@@ -180,6 +189,9 @@ public static class AppMetrics
 
     public static void AdminAction(string action) => AdminActionCounter.WithLabels(action).Inc();
 
+    public static void TelegramVerification(string action, string result) =>
+        TelegramVerificationCounter.WithLabels(action, result).Inc();
+
     public static void BuildEvent(string eventName, string type) =>
         BuildEventCounter.WithLabels(eventName, type).Inc();
 
@@ -228,6 +240,8 @@ public static class AppMetrics
         foreach (var role in new[] { "admin", "moderator", "user" })
             UsersGauge.WithLabels(role).Set(counts.TryGetValue(role, out var count) ? count : 0);
     }
+
+    public static void SetTelegramLinkedUsers(long count) => TelegramLinkedUsersGauge.Set(count);
 
     public static void SetBannedUsers(int count) => BannedUsersGauge.Set(count);
 

@@ -59,6 +59,26 @@ public sealed class BootstrapAdminOptions
     public string? Password { get; set; }
 }
 
+public sealed class TelegramBotOptions
+{
+    public bool Enabled { get; set; }
+    public bool VerificationRequired { get; set; }
+    public string Username { get; set; } = string.Empty;
+    public string InternalToken { get; set; } = string.Empty;
+    public int ChallengeTtlMinutes { get; set; } = 15;
+    public int CodeTtlMinutes { get; set; } = 10;
+    public int MaxCodeAttempts { get; set; } = 5;
+    public int ResendCooldownSeconds { get; set; } = 60;
+    public int UnverifiedAccountRetentionHours { get; set; } = 24;
+    public int CleanupIntervalMinutes { get; set; } = 60;
+
+    /// <summary>Bot username without the leading <c>@</c>.</summary>
+    public string NormalizedUsername => Username.Trim().TrimStart('@');
+
+    public bool CanCreateChallenges =>
+        Enabled && !string.IsNullOrWhiteSpace(NormalizedUsername);
+}
+
 public sealed class JavaRuntimeOptions
 {
     public string RootPath { get; set; } = "java";
@@ -111,6 +131,28 @@ public static class StartupOptionsExtensions
 
         services.AddOptions<BootstrapAdminOptions>()
             .Bind(configuration.GetSection("BootstrapAdmin"))
+            .ValidateOnStart();
+
+        services.AddOptions<TelegramBotOptions>()
+            .Bind(configuration.GetSection("TelegramBot"))
+            .Validate(o => !o.VerificationRequired || o.Enabled,
+                "TelegramBot:VerificationRequired=true requires TelegramBot:Enabled=true.")
+            .Validate(o => !o.VerificationRequired || !string.IsNullOrWhiteSpace(o.NormalizedUsername),
+                "TelegramBot:Username is required when TelegramBot:VerificationRequired=true.")
+            .Validate(o => !o.Enabled || (!string.IsNullOrWhiteSpace(o.InternalToken) && o.InternalToken.Length >= 32),
+                "TelegramBot:InternalToken must be at least 32 characters when TelegramBot:Enabled=true.")
+            .Validate(o => o.ChallengeTtlMinutes > 0,
+                "TelegramBot:ChallengeTtlMinutes must be greater than zero.")
+            .Validate(o => o.CodeTtlMinutes > 0,
+                "TelegramBot:CodeTtlMinutes must be greater than zero.")
+            .Validate(o => o.MaxCodeAttempts > 0,
+                "TelegramBot:MaxCodeAttempts must be greater than zero.")
+            .Validate(o => o.ResendCooldownSeconds >= 0,
+                "TelegramBot:ResendCooldownSeconds cannot be negative.")
+            .Validate(o => o.UnverifiedAccountRetentionHours >= 0,
+                "TelegramBot:UnverifiedAccountRetentionHours cannot be negative.")
+            .Validate(o => o.CleanupIntervalMinutes > 0,
+                "TelegramBot:CleanupIntervalMinutes must be greater than zero.")
             .ValidateOnStart();
 
         services.AddOptions<JavaRuntimeOptions>()

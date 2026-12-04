@@ -11,6 +11,8 @@ hashicorp_vault_mount_point: secret
 # Non-secret variables and per-host app settings.
 hashicorp_vault_config_path: undermine-api/config
 # ghcr_token, cloudflare_token, garage_rpc_secret.
+# telegram_bot_token / telegram_bot_staging_token are optional fallbacks when
+# BOT_TOKEN is not supplied through the app environment bundle.
 hashicorp_vault_tokens_path: undermine-api/tokens
 # app_pass, repl_pass, staging_pass.
 hashicorp_vault_database_path: undermine-api/database

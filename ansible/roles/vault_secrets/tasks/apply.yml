@@ -35,6 +35,8 @@
     fail_msg: >-
       Vault path {{ hashicorp_vault_tokens_path }} must contain
       ghcr_token, cloudflare_token and garage_rpc_secret.
+      telegram_bot_token / telegram_bot_staging_token are optional when the
+      bot token is supplied through the app environment bundle instead.
 
 - name: Require password keys in the database secret
   ansible.builtin.assert:
@@ -72,6 +74,8 @@
     vault_repl_pass: "{{ hashicorp_vault_database.repl_pass }}"
     vault_staging_pass: "{{ hashicorp_vault_database.staging_pass }}"
     vault_staging_basic_auth: "{{ hashicorp_vault_tokens.staging_basic_auth | default('') }}"
+    telegram_bot_token: "{{ hashicorp_vault_tokens.telegram_bot_token | default('') }}"
+    telegram_bot_staging_token: "{{ hashicorp_vault_tokens.telegram_bot_staging_token | default('') }}"
     app_env_vars: "{{ hashicorp_vault_app }}"
   no_log: true
 

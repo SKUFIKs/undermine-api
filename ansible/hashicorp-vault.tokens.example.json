@@ -2,5 +2,7 @@
   "ghcr_token": "",
   "cloudflare_token": "CHANGE_ME_CLOUDFLARE_API_TOKEN",
   "garage_rpc_secret": "CHANGE_ME_64_HEX_CHARS",
-  "staging_basic_auth": ""
+  "staging_basic_auth": "",
+  "telegram_bot_token": "CHANGE_ME_PROD_BOT_TOKEN",
+  "telegram_bot_staging_token": "CHANGE_ME_STAGING_BOT_TOKEN"
 }

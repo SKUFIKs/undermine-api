@@ -1,0 +1,270 @@
+# undermine-tg-bot
+
+Telegram-бот платформы **UnderMine**. Это отдельный Go-модуль в каталоге
+`telegram-bot/` монорепозитория `undermine-api`. Работает в паре с `UnderMineApi`
+(ASP.NET Core 9) и является тонким адаптером к Telegram: **не подключается к
+PostgreSQL** и не хранит игровые данные. Все решения, коды, лимиты и привязка
+аккаунта остаются в API.
+
+## Возможности
+
+- Привязка Telegram к игровому аккаунту через Deep Link:
+  `https://t.me/<bot>?start=link_<token>`.
+- Выдача одноразового 6-значного кода для подтверждения регистрации/входа в лаунчере.
+- `/profile` — карточка игрока: ник, роль, время в игре, убийства, смерти, дата привязки,
+  статус аккаунта и бан.
+- `/help` и понятный ответ на неизвестные команды.
+- Работа только в личных сообщениях: коды никогда не отправляются в группы и каналы.
+- In-memory rate limit по `telegram_id`, защита от паник, структурные логи без секретов.
+- Prometheus-метрики и `/healthz` для healthcheck.
+
+## Архитектура
+
+```text
+Telegram ──long polling──▶ undermine-tg-bot
+                              │
+                              │ HTTP + X-Internal-Token
+                              ▼
+                       UnderMineApi
+                              │
+                              ▼
+                         PostgreSQL
+```
+
+Бот не знает, существует ли игрок, не проверяет коды и не хранит токены. Он вызывает
+только два внутренних эндпоинта API:
+
+- `POST /api/internal/v1/telegram/issue-code`
+- `GET /api/internal/v1/telegram/users/{telegramId}`
+
+Во внешнюю сеть бот не публикует порты. В Docker он должен находиться в сети `backend`
+вместе с API. Nginx в `UnderMineApi` закрывает `/api/internal/` снаружи.
+
+## Команды
+
+| Команда | Что делает |
+|---|---|
+| `/start` | Приветствие. Если Telegram уже привязан — показывает ник и доступные команды; если нет — объясняет, как начать привязку в лаунчере |
+| `/start link_<token>` | Проверяет deep-link и отправляет 6-значный код для лаунчера |
+| `/profile` | Показывает профиль игрока и статус аккаунта |
+| `/help` | Краткая справка |
+
+Команды работают только в приватных чатах. Сообщения из групп, супергрупп и каналов
+игнорируются. Меню команд (`/profile`, `/help`) регистрируется через `SetMyCommands`
+при старте; ошибка регистрации не останавливает бота.
+
+## Поток подтверждения
+
+1. Лаунчер вызывает UnderMineApi и получает `botLink` вида
+   `https://t.me/UnderMineBot?start=link_<rawToken>`.
+2. Игрок открывает ссылку и нажимает **Start**.
+3. Бот отправляет в API `linkToken`, `telegramId`, `telegramUsername`.
+4. API проверяет challenge, уникальность Telegram и возвращает 6-значный код.
+5. Бот отправляет код игроку.
+6. Игрок вводит код в лаунчере; API привязывает `telegram_id` и выдаёт JWT.
+
+## Конфигурация
+
+Настройки читаются из переменных окружения. При локальном запуске дополнительно
+загружается `.env`, если файл существует; его отсутствие не является ошибкой.
+
+| Переменная | Обязательна | По умолчанию | Описание |
+|---|---|---|---|
+| `BOT_TOKEN` | да | — | Токен Telegram-бота от `@BotFather` |
+| `API_BASE_URL` | да | — | Базовый URL API без `/api` и без дополнительного path: `http://127.0.0.1:5000` локально или `http://api:8080` в Docker |
+| `API_INTERNAL_TOKEN` | да | — | Секрет для `X-Internal-Token`, минимум 32 символа. Должен совпадать с `TelegramBot__InternalToken` в API |
+| `API_TIMEOUT` | нет | `10s` | Таймаут HTTP-запросов к API |
+| `METRICS_ENABLED` | нет | `true` | Поднимать HTTP-сервер `/healthz` и `/metrics` |
+| `METRICS_ADDR` | нет | `127.0.0.1:9090` | Адрес HTTP-сервера метрик |
+| `LOG_LEVEL` | нет | `info` | `debug`, `info`, `warn`, `error` |
+| `LOG_FORMAT` | нет | `text` | `text` или `json` |
+| `RATE_LIMIT_PER_MINUTE` | нет | `20` | Лимит обращений одного `telegram_id` в минуту |
+
+При невалидной конфигурации процесс завершается сразу с понятной ошибкой.
+
+## Подготовка бота
+
+1. Создайте бота через `@BotFather` (`/newbot`).
+2. Положите токен в `BOT_TOKEN`.
+3. Имя бота без `@` должно совпадать с `TelegramBot__Username` в UnderMineApi:
+   именно из него API строит deep link.
+
+## Локальный запуск
+
+Требуется Go 1.23+.
+
+```bash
+cp .env.example .env       # Linux/macOS
+# copy .env.example .env   # Windows
+
+# заполнить BOT_TOKEN и API_INTERNAL_TOKEN
+go run ./cmd/bot
+```
+
+Для проверки API без Telegram можно поднять только тесты и сборку:
+
+```bash
+go vet ./...
+go test -v -race ./...
+```
+
+## Интеграция с UnderMineApi
+
+В `.env` API должны быть включены внутренние эндпоинты и verification:
+
+```env
+TelegramBot__Enabled=true
+TelegramBot__VerificationRequired=true
+TelegramBot__Username=UnderMineBot
+TelegramBot__InternalToken=тот-же-секрет-минимум-32-символа
+```
+
+`BOT_TOKEN` в API **не нужен** — он хранится только у Go-бота. Nginx API уже
+возвращает `404` для `/api/internal/`, поэтому бот должен обращаться к API напрямую
+по внутренней Docker-сети или loopback.
+
+## Docker
+
+Общий CI корневого репозитория проверяет `go vet`/`go test -race` и публикует
+immutable-образ в GHCR на push в `master`:
+
+```text
+ghcr.io/skufiks/undermine-tg-bot:sha-<commit>
+ghcr.io/skufiks/undermine-tg-bot:latest
+```
+
+Deploy-workflow передаёт этот образ в Ansible вместе с API; отдельный compose-файл
+для production не нужен.
+
+Локальная сборка из каталога `telegram-bot`:
+
+```bash
+docker build -t undermine-tg-bot .
+docker run --rm --env-file .env undermine-tg-bot
+```
+
+Если нужен доступ к `/metrics` с хоста, переопределите адрес и опубликуйте порт:
+
+```bash
+docker run --rm --env-file .env \
+  -e METRICS_ADDR=0.0.0.0:9090 \
+  -p 127.0.0.1:9090:9090 \
+  undermine-tg-bot
+```
+
+Образ собирается multi-stage, работает от непривилегированного `appuser` и содержит
+`wget` для `HEALTHCHECK` на `http://127.0.0.1:9090/healthz`. Если меняете `METRICS_ADDR`,
+обновите `HEALTHCHECK` в Dockerfile.
+
+### Docker Compose рядом с UnderMineApi
+
+Если compose-файл лежит в корне репозитория `undermine-api`:
+
+```yaml
+services:
+  tg-bot:
+    build:
+      context: ./telegram-bot
+    environment:
+      BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      API_BASE_URL: http://api:8080
+      API_INTERNAL_TOKEN: ${TelegramBot__InternalToken}
+      METRICS_ENABLED: "true"
+      METRICS_ADDR: 0.0.0.0:9090
+      LOG_FORMAT: json
+    networks:
+      - backend
+    restart: unless-stopped
+```
+
+`backend` — сеть API из `docker-compose.yml` UnderMineApi. Порты бота наружу не
+публикуются. `METRICS_ADDR=0.0.0.0:9090` нужен, если Prometheus работает в другой
+Docker-сети; для одного healthcheck достаточно `127.0.0.1:9090`. Если
+`METRICS_ENABLED=false`, HTTP-сервер не поднимается и Docker healthcheck будет
+неуспешным — оставляйте метрики включёнными в контейнере.
+
+В production Ansible запускает бота с `network_mode: host`, поэтому
+`API_BASE_URL` принудительно равен `http://127.0.0.1:5000`, а не `http://api:8080`.
+
+## HTTP-контракт с API
+
+Все запросы содержат:
+
+```http
+X-Internal-Token: <API_INTERNAL_TOKEN>
+User-Agent: UnderMineTgBot/1.0
+Accept: application/json
+```
+
+Для POST дополнительно `Content-Type: application/json`.
+
+### `POST /api/internal/v1/telegram/issue-code`
+
+```json
+{
+  "linkToken": "raw-url-safe-token",
+  "telegramId": 123456789,
+  "telegramUsername": "skuf"
+}
+```
+
+`telegramUsername` необязателен: у части пользователей Telegram нет username.
+
+### `GET /api/internal/v1/telegram/users/{telegramId}`
+
+Возвращает профиль, статистику и активный бан. `404 USER_NOT_FOUND` означает, что
+Telegram ещё не привязан к игровому аккаунту.
+
+Ошибки API приходят в едином конверте:
+
+```json
+{
+  "status": 409,
+  "error": "TELEGRAM_ALREADY_LINKED",
+  "message": "This Telegram account is already linked to another user.",
+  "request_id": "..."
+}
+```
+
+Клиент превращает любой ответ `>= 400` в `*api.APIError`, даже если тело не JSON.
+
+## Метрики Prometheus
+
+| Метрика | Тип | Labels |
+|---|---|---|
+| `undermine_tg_bot_commands_total` | counter | `command`, `result` (`success`, `user_error`, `api_error`, `rate_limited`) |
+| `undermine_tg_bot_api_requests_total` | counter | `endpoint` (`issue_code`, `get_user`), `status` |
+| `undermine_tg_bot_api_duration_seconds` | histogram | `endpoint` |
+| `undermine_tg_bot_panics_total` | counter | — |
+
+`GET /healthz` возвращает `200 OK`, `GET /metrics` — стандартный Prometheus exposition.
+HTTP-сервер корректно вызывает `Shutdown` при отмене корневого контекста.
+
+## Безопасность
+
+- Бот не подключается к БД и не хранит игровые данные.
+- `X-Internal-Token` не попадает в логи; ошибки Telegram SDK редактируются перед записью.
+- `linkToken` и 6-значный код никогда не логируются; для `/start` в логах пишется
+  `/start [redacted]`.
+- Команды выполняются только в приватных чатах.
+- Все динамические поля из API проходят через `html.EscapeString`.
+- Пользовательский текст не эхо-возвращается.
+- per-user rate limit защищает от спама и не растёт бесконечно: старые записи очищаются.
+- Recovery middleware перехватывает паники и увеличивает `undermine_tg_bot_panics_total`.
+
+## Структура
+
+```text
+cmd/bot/                 точка входа, DI, errgroup, graceful shutdown
+internal/config/         env/.env, валидация
+internal/api/            HTTP-клиент UnderMineApi, DTO, APIError
+internal/telegram/       SDK-бот, middleware, rate limiter
+internal/telegram/handlers/  /start, /profile, /help, fallback
+internal/metrics/        Prometheus-метрики и health HTTP-сервер
+```
+
+## Graceful shutdown
+
+`main` использует `signal.NotifyContext` для `SIGINT`/`SIGTERM`, запускает long polling
+и HTTP-сервер метрик через `errgroup.WithContext`. При сигнале контекст отменяется,
+бот завершает обработку, HTTP-сервер вызывает `Shutdown`, после чего процесс выходит.

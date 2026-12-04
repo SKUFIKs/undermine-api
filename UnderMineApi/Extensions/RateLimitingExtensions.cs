@@ -23,6 +23,7 @@ public static class RateLimitingExtensions
     public const string AuthPolicy = "auth";
     public const string RegisterPolicy = "register";
     public const string ReportsPolicy = "reports";
+    public const string InternalBotPolicy = "internal-bot";
 
     public static IServiceCollection AddConfiguredRateLimiting(
         this IServiceCollection services,
@@ -52,6 +53,11 @@ public static class RateLimitingExtensions
         // small; authenticated users get their own bucket through the user-id partition.
         var reportsPermit = Math.Max(1, configuration.GetValue("RateLimiting:Reports:PermitLimit", 10));
         var reportsWindow = Seconds(configuration.GetValue("RateLimiting:Reports:WindowSeconds", 600));
+
+        // The bot is a single internal caller; keep its budget separate from anonymous API
+        // traffic and do not partition it by the bot container IP.
+        var internalBotPermit = Math.Max(1, configuration.GetValue("RateLimiting:InternalBot:PermitLimit", 600));
+        var internalBotWindow = Seconds(configuration.GetValue("RateLimiting:InternalBot:WindowSeconds", 60));
 
         var ipv4Prefix = Math.Clamp(configuration.GetValue("Registration:Ipv4PrefixLength", 32), 1, 32);
         var ipv6Prefix = Math.Clamp(configuration.GetValue("Registration:Ipv6PrefixLength", 64), 1, 128);
@@ -107,6 +113,11 @@ public static class RateLimitingExtensions
                 RateLimitPartition.GetFixedWindowLimiter(
                     partitionKey: PartitionKey(httpContext, ipv4Prefix, ipv6Prefix, preferUser: true),
                     factory: _ => FixedWindow(reportsPermit, reportsWindow)));
+
+            options.AddPolicy(InternalBotPolicy, _ =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: "internal-bot",
+                    factory: _ => FixedWindow(internalBotPermit, internalBotWindow)));
 
             options.OnRejected = async (context, token) =>
             {

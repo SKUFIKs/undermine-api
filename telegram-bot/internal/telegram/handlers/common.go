@@ -1,0 +1,168 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"strings"
+	"time"
+
+	"github.com/go-telegram/bot/models"
+
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
+)
+
+const (
+	commandStart   = "start"
+	commandProfile = "profile"
+	commandHelp    = "help"
+	commandUnknown = "unknown"
+)
+
+func userMessage(update *models.Update) (*models.Message, bool) {
+	if update == nil || update.Message == nil || update.Message.From == nil {
+		return nil, false
+	}
+
+	return update.Message, true
+}
+
+// parseCommand splits "/start@BotName payload" into "/start" and "payload".
+func parseCommand(text string) (string, string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", ""
+	}
+
+	command := text
+	payload := ""
+
+	if index := strings.IndexAny(text, " \t\r\n"); index >= 0 {
+		command = text[:index]
+		payload = strings.TrimSpace(text[index+1:])
+	}
+
+	command = strings.SplitN(command, "@", 2)[0]
+
+	return command, payload
+}
+
+func (h *Handler) send(ctx context.Context, chatID int64, text, command, result string) {
+	if err := h.messenger.SendMessage(ctx, chatID, text); err != nil {
+		h.logger.ErrorContext(ctx, "failed to send telegram message",
+			"command", command,
+			"error", err,
+		)
+		h.observe(command, "api_error")
+		return
+	}
+
+	h.observe(command, result)
+}
+
+func (h *Handler) observe(command, result string) {
+	if h.observer != nil {
+		h.observer.Command(command, result)
+	}
+}
+
+func (h *Handler) logAPIError(ctx context.Context, command string, err error) {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) {
+		h.logger.WarnContext(ctx, "under mine api request failed",
+			"command", command,
+			"status", apiErr.StatusCode,
+			"code", apiErr.Code,
+			"request_id", apiErr.RequestID,
+		)
+		return
+	}
+
+	h.logger.ErrorContext(ctx, "under mine api request failed",
+		"command", command,
+		"error", err,
+	)
+}
+
+func apiErrorCode(err error) string {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Code
+	}
+	return ""
+}
+
+func isAPIErrorCode(err error, code string) bool {
+	return apiErrorCode(err) == code
+}
+
+func isMaintenance(err error) bool {
+	code := apiErrorCode(err)
+	return code == "MAINTENANCE" || code == "TELEGRAM_BOT_DISABLED"
+}
+
+func displayName(realName, username string) string {
+	if strings.TrimSpace(realName) != "" {
+		return realName
+	}
+	if strings.TrimSpace(username) != "" {
+		return username
+	}
+	return "игрок"
+}
+
+func escapedName(realName, username string) string {
+	return html.EscapeString(displayName(realName, username))
+}
+
+func minutesUntilExpiry(seconds int) int {
+	if seconds <= 0 {
+		return 1
+	}
+
+	minutes := (seconds + 59) / 60
+	if minutes < 1 {
+		return 1
+	}
+	return minutes
+}
+
+func roleLabel(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "admin":
+		return "администратор"
+	case "moderator":
+		return "модератор"
+	default:
+		return "игрок"
+	}
+}
+
+func formatPlayTime(seconds int64) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+
+	hours := seconds / 3600
+	minutes := (seconds % 3600) / 60
+
+	switch {
+	case hours > 0 && minutes > 0:
+		return fmt.Sprintf("%d ч %d мин", hours, minutes)
+	case hours > 0:
+		return fmt.Sprintf("%d ч", hours)
+	case minutes > 0:
+		return fmt.Sprintf("%d мин", minutes)
+	default:
+		return fmt.Sprintf("%d сек", seconds)
+	}
+}
+
+func formatDate(value *time.Time) string {
+	if value == nil {
+		return "неизвестно"
+	}
+
+	return value.UTC().Format("02.01.2006 15:04 UTC")
+}

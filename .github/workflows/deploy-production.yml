@@ -139,7 +139,8 @@ jobs:
         run: |
           ansible-playbook -i inventory.ini playbook.yml \
             --tags app \
-            -e "api_image=ghcr.io/skufiks/undermine-api:${IMAGE_TAG}"
+            -e "api_image=ghcr.io/skufiks/undermine-api:${IMAGE_TAG}" \
+            -e "tg_bot_image=ghcr.io/skufiks/undermine-tg-bot:${IMAGE_TAG}"
 
       - name: Health check
         env:

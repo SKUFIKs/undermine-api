@@ -5,12 +5,17 @@
 `.github/workflows/ci.yml`:
 
 - запускается на `pull_request`, `push` в `master` и вручную;
-- на PR: `dotnet restore/build/test`, `node --check`, Docker build **без push**;
-- на `master`: то же плюс push образа в GHCR;
-- теги образа:
+- на PR: `dotnet restore/build/test` (134 теста), `node --check` для админского
+  `app.js`, `go vet`/`go test -race` для `telegram-bot/`, Docker build **без push**;
+- на `master`: то же плюс push двух образов в GHCR;
+- `dev` — рабочая ветка без публикации образов и деплоя; изменения должны попасть в
+  `master` до staging/production;
+- теги образов:
   - `ghcr.io/skufiks/undermine-api:sha-<full-git-sha>`
   - `ghcr.io/skufiks/undermine-api:latest`
-- NuGet-кэш и Docker layer cache (`type=gha`);
+  - `ghcr.io/skufiks/undermine-tg-bot:sha-<full-git-sha>`
+  - `ghcr.io/skufiks/undermine-tg-bot:latest`
+- NuGet-кэш, Go-кэш и Docker layer cache (`type=gha`);
 - образы из PR никогда не публикуются.
 
 `.github/workflows/deploy-staging.yml`:
@@ -18,6 +23,7 @@
 - запускается после успешного `CI` в `master` или вручную;
 - environment `staging`;
 - использует `vars.STAGING_URL` для healthcheck;
+- разворачивает API и Telegram-бота с одним тегом `sha-<commit>`;
 - принимает `image_tag` и необязательный `git_ref` для ручного запуска/отката.
 
 `.github/workflows/deploy-production.yml`:
@@ -27,6 +33,7 @@
 - требует `confirm=deploy`;
 - делает pgBackRest diff backup перед деплоем;
 - использует `vars.API_URL` для healthcheck;
+- разворачивает API и Telegram-бота с одним тегом `sha-<commit>`;
 - принимает `image_tag` и необязательный `git_ref`.
 
 Деплой-воркфлоу должны использовать **полный** `sha-<github.sha>`, а не
@@ -230,7 +237,7 @@ Environment: `staging`.
 2. проверяет `confirm` и `image_tag`;
 3. ставит Ansible, пишет SSH-ключ, inventory и `group_vars/all/main.yml`;
 4. делает `ansible-playbook -i inventory.ini backup.yml`
-   (pgBackRest diff backup на prod-3, от имени postgres);
+   (`backup.yml` запускает pgBackRest diff backup на prod-3 от имени postgres);
 5. выполняет:
    ```bash
    ansible-playbook -i inventory.ini playbook.yml \

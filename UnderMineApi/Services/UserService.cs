@@ -246,6 +246,10 @@ namespace UnderMineApi.Services
                     .Where(h => h.UserId == id)
                     .ExecuteDeleteAsync(cancellationToken);
 
+                await _context.TelegramVerifications
+                    .Where(v => v.UserId == id)
+                    .ExecuteDeleteAsync(cancellationToken);
+
                 await _context.UserData
                     .Where(s => s.AccountId == id)
                     .ExecuteDeleteAsync(cancellationToken);

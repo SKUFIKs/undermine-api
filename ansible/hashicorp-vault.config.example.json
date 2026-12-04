@@ -31,6 +31,7 @@
     "repl_user": "undermine_repl",
 
     "api_image": "",
+    "tg_bot_image": "ghcr.io/skufiks/undermine-tg-bot:sha-0000000000000000000000000000000000000000",
     "ghcr_username": "",
 
     "mc_version": "RELEASE.2025-08-13T08-35-41Z"

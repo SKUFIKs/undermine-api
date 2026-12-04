@@ -64,6 +64,29 @@ namespace UnderMineApi.Domain.Entities
         [Column("token_version")]
         public int TokenVersion { get; set; }
 
+        /// <summary>
+        /// Telegram user id linked to this account. Null until the player completes the
+        /// deep-link verification flow. Unique when present (partial index).
+        /// </summary>
+        [Column("telegram_id")]
+        public long? TelegramId { get; set; }
+
+        [Column("telegram_username")]
+        [MaxLength(64)]
+        public string? TelegramUsername { get; set; }
+
+        /// <summary>Unix timestamp (UTC) when Telegram was linked; null when not linked.</summary>
+        [Column("telegram_linked_at")]
+        public long? TelegramLinkedAt { get; set; }
+
+        /// <summary>
+        /// True for accounts that may sign in without Telegram verification. Existing accounts
+        /// are backfilled to true by the migration; new registrations are false when
+        /// TelegramBot:VerificationRequired is enabled.
+        /// </summary>
+        [Column("is_telegram_verified")]
+        public bool IsTelegramVerified { get; set; }
+
         [Required]
         [Column("user_role")]
         public string Role { get; set; } = "user";

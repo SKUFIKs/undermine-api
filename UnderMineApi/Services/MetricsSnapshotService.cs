@@ -69,6 +69,10 @@ public sealed class MetricsSnapshotService : BackgroundService
                 .GroupBy(x => x.Role.ToLowerInvariant())
                 .ToDictionary(g => g.Key, g => g.Sum(x => x.Count)));
 
+            AppMetrics.SetTelegramLinkedUsers(await db.McAuthAccounts
+                .AsNoTracking()
+                .CountAsync(u => u.TelegramId != null, ct));
+
             AppMetrics.SetBannedUsers(await db.UserBans
                 .AsNoTracking()
                 .Where(b => b.IsActive && (b.ExpiresAt == null || b.ExpiresAt > now))

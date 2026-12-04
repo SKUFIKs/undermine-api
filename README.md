@@ -2,7 +2,12 @@
 
 Бэкенд игровой платформы **UnderMine**: аутентификация игроков, каталог игровых серверов,
 админ-панель и **система автоматической сборки клиентов Minecraft** с раздачей файлов
-через S3/MinIO/CDN.
+через S3-совместимое хранилище (MinIO локально, Garage в production) и CDN.
+
+Клиентская часть — отдельный проект
+[`undermine-launcher`](https://github.com/SKUFIKs/undermine-launcher): он входит по JWT,
+получает манифест и синхронизирует клиент, но все решения о доступе, сборках и файлах
+принимает этот API.
 
 Помимо обычного CRUD, проект умеет **сам собирать готовый игровой клиент**: скачать
 ванильный Minecraft, поставить Forge/NeoForge/Fabric, наложить пресет с модами или импортировать
@@ -23,6 +28,7 @@
 - [Структура проекта](#структура-проекта)
 - [API: общие правила](#api-общие-правила)
 - [API: эндпоинты](#api-эндпоинты)
+- [Telegram-верификация](#telegram-верификация)
 - [Сервисы](#сервисы)
 - [Система сборок](#система-сборок)
 - [Импорт модпаков](#импорт-модпаков)
@@ -38,6 +44,7 @@
 - [Разработка](#разработка)
 - [Тесты](#тесты)
 - [Известные ограничения](#известные-ограничения)
+- [Лицензия](#лицензия)
 
 ---
 
@@ -48,6 +55,8 @@
 - Регистрация игровых аккаунтов с настраиваемыми лимитами на устройство и подсеть (по умолчанию 2 и 4).
 - Вход с выдачей **JWT** (HS256, срок 30 дней) и проверкой бана перед выдачей токена.
 - Пароли хранятся только в виде **BCrypt**-хешей.
+- Опциональная привязка Telegram через внешнего Go-бота: deep link, одноразовый 6-значный код,
+  подтверждение регистрации/входа и чтение профиля ботом без доступа к PostgreSQL.
 - Роли `admin` / `moderator` / `user` и настраиваемые права для неадминистративных ролей.
   Роль попадает в токен, проверяется на админ-эндпоинтах и инвалидирует старый JWT при смене.
 - Хранение статистики игрока: время игры, убийства, смерти, offline-UUID.
@@ -66,14 +75,14 @@
   загруженных вручную файлов.
 - **Импорт модпаков** форматов Modrinth (`.mrpack`) и CurseForge (`.zip`).
 - Фоновая обработка очередью с живым прогрессом, логами и автоповторами.
-- Хеширование SHA-256, дедупликация и выгрузка в S3/MinIO, генерация клиентского манифеста.
+- Хеширование SHA-256, дедупликация и выгрузка в S3 (MinIO/Garage), генерация клиентского манифеста.
 - Привязка готовой сборки к серверу: автоматически (по версиям) или жёстко (по `buildId`).
 
 ### Администрирование
 
-- Веб-панель (SPA) на `/admin/`: дашборд, серверы, сборки, пресеты, пользователи,
-  **Activity** и настройки.
-- Роли и права: `admin` всегда имеет все права; для `moderator` и `user` набор из 9 прав
+- Веб-панель (SPA) на `/admin/`: дашборд, серверы, сборки, пресеты, **Reports**,
+  пользователи, **Activity** и настройки.
+- Роли и права: `admin` всегда имеет все права; для `moderator` и `user` набор из 11 прав
   настраивается в **Settings → Roles & access**. Интерфейс скрывает недоступные разделы
   и действия.
 - Управление пользователями: бан/разбан, смена роли и пароля, удаление аккаунта.
@@ -84,6 +93,8 @@
 - **Reports** — краш-репорты лаунчера и Minecraft: фильтры по игроку/устройству/статусу,
   просмотр метаданных, скачивание логов, статусы (`new` / `investigating` / `resolved`)
   и заметки администратора. Отчёт принимается только с согласия игрока.
+- **Файловый редактор сборок** — создание/удаление каталогов, редактирование текстовых
+  файлов, загрузка и drag-and-drop нескольких файлов из проводника.
 - **Activity** — журнал действий администраторов: фильтры по администратору, действию,
   периоду и тексту, пагинация, сводка и топ действий/администраторов.
 - Режим технических работ с блокировкой публичного API.
@@ -94,15 +105,16 @@
 ## Архитектура
 
 ```
-                          ┌──────────────────────────────────┐
-   Лаунчер / Игрок ──────▶│  nginx  :8080  (CDN + CORS)     │
-       (файлы)           │  проксирует /builds/* → MinIO   │
-                          └────────────────┬─────────────────┘
-                                           │ s3://minecraft-builds/builds/{buildId}/...
+                          ┌──────────────────────────────────────┐
+   Лаунчер / Игрок ──────▶│  nginx / CDN  (CORS, Range, cache)   │
+       (файлы)           │  /builds/* → S3 / s3_web             │
+                          └────────────────┬─────────────────────┘
+                                           │ builds/{buildId}/...
                                            ▼
-                          ┌──────────────────────────────────┐
-                          │  MinIO  :9000  (S3-совместимое) │
-                          └──────────────────────────────────┘
+                          ┌──────────────────────────────────────┐
+                          │  S3-хранилище                        │
+                          │  MinIO (локально) / Garage (prod)    │
+                          └──────────────────────────────────────┘
 
    Клиент ──HTTP──▶ ┌────────────────────────────────────────────┐
    Админка ──HTTP──▶│  API  ASP.NET Core 9   :5000               │
@@ -119,6 +131,10 @@
                     └────────────────────────────────────────────┘
 ```
 
+> В локальном `docker-compose.yml` используется MinIO. Production-стек
+> (`ansible/`) использует **Garage** с S3 API на `127.0.0.1:3900` и `s3_web` для
+> публичной раздачи файлов; для API это то же S3-совместимое хранилище.
+
 **Путь запроса:** `SerilogRequestLogging` → `RequestLoggingMiddleware` →
 `ExceptionHandler` → `/health` → `ForwardedHeaders` → `CORS` → `Authentication` →
 `RateLimiter` → `ApiLockMiddleware` (maintenance) → `Authorization` → `Controllers` →
@@ -126,7 +142,7 @@
 
 Поток сборки: админ создаёт `build_instances` со статусом `pending` → фоновый
 `BuildWorkerService` забирает её → готовит движок и контент → хеширует и выкладывает в
-MinIO → сохраняет `manifest_json` и переводит статус в `completed`.
+S3 → сохраняет `manifest_json` и переводит статус в `completed`.
 
 ---
 
@@ -137,7 +153,7 @@ MinIO → сохраняет `manifest_json` и переводит статус 
 | Фреймворк | **.NET 9 / ASP.NET Core 9** |
 | ORM | **Entity Framework Core 9** + Npgsql (PostgreSQL) |
 | БД | **PostgreSQL** |
-| Файловое хранилище | **MinIO** (S3-совместимое) через `Minio` 6.0.3 |
+| Файловое хранилище | **S3-совместимое**: MinIO (локально) или Garage (production), клиент `Minio` 6.0.3 |
 | CDN | **nginx** (кеш, CORS, стриминг `Range`) |
 | Аутентификация | **JWT Bearer** (HS256), BCrypt.Net-Next |
 | Кеш | **Redis** (опционально, StackExchange.Redis) |
@@ -146,6 +162,7 @@ MinIO → сохраняет `manifest_json` и переводит статус 
 | Версионирование API | `Asp.Versioning.Mvc` |
 | Конфигурация | `DotNetEnv` (`.env`) + переменные окружения |
 | Health checks | `AspNetCore.HealthChecks.NpgSql` |
+| Telegram bot | **Go 1.23**, `go-telegram/bot`, `prometheus/client_golang` |
 
 ---
 
@@ -164,8 +181,8 @@ MinIO → сохраняет `manifest_json` и переводит статус 
 ### Вариант 1 — Docker Compose (рекомендуется)
 
 ```bash
-git clone https://github.com/SKUFIKs/apiundermine.git
-cd apiundermine
+git clone https://github.com/SKUFIKs/undermine-api.git
+cd undermine-api
 
 # Создать .env из шаблона и заполнить значения
 copy .env.example .env      # Windows
@@ -180,7 +197,7 @@ docker compose up -d --build
 |---|---|---|---|
 | nginx (CDN + API) | `8080` | публичный | REST API, админ-панель, файлы сборок |
 | API | `5000` | только `127.0.0.1` | прямой доступ для отладки |
-| MinIO API | `9000` | только `127.0.0.1` | S3-совместимое хранилище |
+| MinIO API | `9000` | только `127.0.0.1` | S3-хранилище локального compose |
 | MinIO Console | `9001` | только `127.0.0.1` | Веб-консоль MinIO |
 | PostgreSQL | `5432` | только `127.0.0.1` | База данных |
 
@@ -189,7 +206,7 @@ docker compose up -d --build
 ```bash
 curl http://localhost:8080/health          # OK  (nginx)
 curl http://localhost:5000/health/ready    # Healthy (API + PostgreSQL, только с хоста)
-curl http://localhost:5000/health          # Healthy (API + PostgreSQL + MinIO)
+curl http://localhost:5000/health          # Healthy (API + PostgreSQL + S3/MinIO)
 curl http://localhost:8080/api/v1.0/servers   # API через nginx (нужен Bearer-токен)
 ```
 
@@ -304,6 +321,7 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `POSTGRES_USER` | — | Пользователь | — |
 | `Database__MigrateRetries` | `Database:MigrateRetries` | Попыток применить миграции при старте | `10` |
 | `Database__MigrateRetryDelaySeconds` | `Database:MigrateRetryDelaySeconds` | Пауза между попытками (сек) | `2` |
+| `Database__MigrateOnStartup` | `Database:MigrateOnStartup` | Применять миграции при старте; на standby/DR репликах — `false` | `true` |
 | `POSTGRES_PASSWORD` | — | Пароль | — |
 | — | `ConnectionStrings__PostgreConnection` | Строка подключения (собирается из перечисленных) | — |
 
@@ -315,7 +333,7 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `Jwt__Issuer` | Издатель токена | `ApiUnderMine` |
 | `Jwt__Audience` | Аудитория токена | `ApiUnderMine` |
 
-### Хранилище файлов (S3 / MinIO)
+### Хранилище файлов (S3 / MinIO / Garage)
 
 | В `.env` | Описание | Пример |
 |---|---|---|
@@ -325,14 +343,25 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `S3__Bucket` | Имя бакета | `minecraft-builds` |
 | `S3__UseSsl` | Использовать HTTPS к хранилищу | `false` |
 | `S3__CdnBaseUrl` | Публичный базовый URL CDN **без имени бакета** (URL файлов: `<cdn>/builds/<buildId>/...`) | `http://localhost:8080` |
-| `S3__PublicRead` | Публичное чтение объектов (бакет делается read-only для всех) | `true` |
-| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | Учётные данные сервиса MinIO | `minioadmin` |
+| `S3__PublicRead` | Публичное чтение объектов (для MinIO API выставляет read-only policy; для Garage обычно `false`, раздачей занимается `s3_web`) | `true` |
+| `S3__ManageBucket` | Создавать бакет и policy из API. Для Garage — `false` (бакет/ключ создаёт Ansible) | `false` |
+| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | Учётные данные сервиса MinIO (только локальный compose) | `minioadmin` |
+
+> **Production и Garage.** В production-контуре API работает с Garage S3
+> (`S3__Endpoint=127.0.0.1:3900`, `S3__Bucket=undermine-builds` или
+> `undermine-staging-builds`, `S3__ManageBucket=false`). Публичные файлы раздаёт
+> `garage s3_web` через nginx/CDN; `S3__CdnBaseUrl` указывает на публичный CDN.
+> Локальный `docker-compose.yml` использует MinIO — схемы ключей и политики
+> синхронизации одинаковые. Для локального MinIO создайте бакет вручную или
+> выставьте `S3__ManageBucket=true`; для Garage оставьте `false`.
 
 ### Сборки и модпаки
 
 | Параметр | Описание | По умолчанию |
 |---|---|---|
 | `Build__RootPath` | Рабочая директория сборок внутри контейнера | `/app/builds` |
+| `Build__WorkerEnabled` | Запускать фоновый обработчик очереди на этой реплике (primary — `true`, standby/DR — `false`) | `true` |
+| `Build__InstallerMaxHeapMb` | `-Xmx` для headless-установщиков Forge/NeoForge | `1024` |
 | `Build__LogRetentionDays` | Удалять логи сборок старше N дней (`0` — не удалять) | `30` |
 | `Build__LogRetentionIntervalHours` | Интервал фоновой очистки логов | `24` |
 | `Build__LogRetentionMaxPerBuild` | Максимум строк лога на сборку (`0` — без лимита) | `0` |
@@ -369,6 +398,31 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `Registration__Ipv6PrefixLength` | Длина префикса IPv6 | `64` |
 | `Registration__DeviceIdMinLength` / `MaxLength` | Допустимая длина `deviceID` | `16` / `128` |
 
+### Telegram-бот
+
+Внешний Go-бот общается с API только по внутренним эндпоинтам `/api/internal/v1/telegram/*`.
+Доступа к PostgreSQL у бота нет: коды, лимиты и привязка аккаунта хранятся и проверяются здесь.
+
+| Параметр | Описание | По умолчанию |
+|---|---|---|
+| `TelegramBot__Enabled` | Включить внутренний API бота и заголовок `X-Internal-Token` | `false` |
+| `TelegramBot__VerificationRequired` | Требовать Telegram для новых регистраций и неподтверждённых входов. Нельзя включить при `Enabled=false` | `false` |
+| `TelegramBot__Username` | Имя бота без `@`, из него собирается `https://t.me/<name>?start=link_<token>`. Обязательно при `VerificationRequired=true` | — |
+| `TelegramBot__InternalToken` | Общий секрет с ботом для `X-Internal-Token`. **Минимум 32 символа** при `Enabled=true`, иначе API не стартует | — |
+| `TelegramBot__ChallengeTtlMinutes` | Срок жизни deep-link/challenge | `15` |
+| `TelegramBot__CodeTtlMinutes` | Срок жизни 6-значного кода | `10` |
+| `TelegramBot__MaxCodeAttempts` | Неверных попыток на один challenge | `5` |
+| `TelegramBot__ResendCooldownSeconds` | Минимальный интервал перевыпуска challenge | `60` |
+| `TelegramBot__UnverifiedAccountRetentionHours` | Удалять брошенные неподтверждённые аккаунты через N часов (`0` — не удалять). Работает только при `VerificationRequired=true` | `24` |
+| `TelegramBot__CleanupIntervalMinutes` | Интервал фоновой очистки challenge/аккаунтов | `60` |
+
+При `TelegramBot__Enabled=false` публичные эндпоинты `/auth/telegram/confirm`,
+`/auth/telegram/resend` и `/user/telegram/link-start` отвечают
+`503 TELEGRAM_BOT_DISABLED`. Внутренние `/api/internal/v1/*` тоже закрыты.
+
+Токен самого бота из BotFather API **не нужен** — он хранится только в Go-сервисе.
+API и бот обмениваются отдельным `TelegramBot__InternalToken`.
+
 ### Rate limiting
 
 | Параметр | Описание | По умолчанию |
@@ -378,6 +432,7 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `RateLimiting__Auth__PermitLimit` / `WindowSeconds` | Login и validate-token | `20` / `60` |
 | `RateLimiting__Register__PermitLimit` / `WindowSeconds` | Создание аккаунта | `10` / `600` |
 | `RateLimiting__Reports__PermitLimit` / `WindowSeconds` | Загрузка краш-репортов | `10` / `600` |
+| `RateLimiting__InternalBot__PermitLimit` / `WindowSeconds` | Внутренний API Telegram-бота (общий ключ `internal-bot`) | `600` / `60` |
 | `Reports__RetentionDays` | Хранить краш-репорты N дней (`0` — не удалять) | `90` |
 | `Reports__RetentionIntervalHours` | Интервал фоновой очистки отчётов | `24` |
 | `RateLimiting__Static__PermitLimit` / `WindowSeconds` | Статика и `/health` | `1000` / `10` |
@@ -397,7 +452,8 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `ForwardedHeaders__KnownNetworks` | CIDR прокси через запятую (например `172.28.0.0/24`) | loopback |
 | `PROXY_SUBNET` | Подсеть `frontend`-сети compose; она же попадает в `KnownNetworks` | `172.28.0.0/24` |
 | `ASPNETCORE_ENVIRONMENT` | `Development` / `Production` | `Production` |
-| `ASPNETCORE_HTTP_PORTS` / `ASPNETCORE_HTTPS_PORTS` | Порты приложения | `8080` / `8081` |
+| `ASPNETCORE_URLS` | Адреса Kestrel; локальный compose использует `http://+:8080` | — |
+| `ASPNETCORE_HTTP_PORTS` / `ASPNETCORE_HTTPS_PORTS` | Порты приложения (альтернатива `URLS`) | `8080` / `8081` |
 | `Logging__LogLevel__Default` | Уровень логирования | `Information` |
 
 ---
@@ -405,17 +461,19 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 ## Структура проекта
 
 ```
-apiundermine/
+undermine-api/
 ├── docker-compose.yml              # postgres + minio + nginx + api
 ├── docker-compose.tls.yml          # опциональный HTTPS-профиль
-├── nginx.conf                      # CDN-прокси на MinIO с кешем и CORS
+├── nginx.conf                      # CDN-прокси на S3/MinIO с кешем и CORS
 ├── nginx.tls.conf.example          # шаблон nginx с TLS
 ├── Dockerfile                      # multi-stage образ + temurin-21-jre
+├── telegram-bot/                   # Go-бот: deep link, коды, /profile, /help
 ├── .env / .env.example             # конфигурация (в .gitignore)
 │
 ├── BUILD_SERVICE.md                # подробно про систему сборок
 ├── CLIENT_SYNC.md                  # подробно про синхронизацию клиента
 ├── manifest.example.json           # пример клиентского манифеста
+├── ansible/                        # production/staging deploy, Vault, Garage, PostgreSQL
 │
 ├── UnderMineApi/                   # основной проект (ASP.NET Core 9)
 │   ├── Program.cs                  # точка входа, DI, middleware-пайплайн
@@ -435,6 +493,9 @@ apiundermine/
 │   │   ├── AdminModsController.cs          # моды пресетов, поиск в Modrinth
 │   │   ├── AdminPresetsController.cs       # CRUD пресетов сборок
 │   │   ├── AdminModpackController.cs       # импорт модпаков (.mrpack / CurseForge)
+│   │   ├── AdminReportsController.cs       # краш-репорты, статусы и вложения
+│   │   ├── ClientReportsController.cs      # публичная загрузка краш-репортов
+│   │   ├── JavaController.cs               # метаданные и скачивание JRE
 │   │   └── DebugController.cs              # диагностика IP/заголовков (admin)
 │   │
 │   ├── Services/                   # бизнес-логика
@@ -458,12 +519,18 @@ apiundermine/
 │   │   ├── BuildManifestService.cs        # хеширование, S3, манифест
 │   │   ├── BuildProgressReporter.cs       # живой прогресс и логи
 │   │   ├── EngineDownloadService.cs       # Minecraft + Forge/NeoForge/Fabric
-│   │   ├── S3StorageService.cs            # S3/MinIO с дедупликацией
+│   │   ├── S3StorageService.cs            # S3 (MinIO/Garage) с дедупликацией
 │   │   ├── ModpackImportService.cs        # разбор .mrpack и CurseForge manifest
 │   │   ├── ModrinthService.cs             # поиск и скачивание модов
 │   │   ├── CurseForgeService.cs           # резолв projectID/fileID через CF API
 │   │   ├── CustomArtifactService.cs       # загрузка своих jar/zip
 │   │   ├── BuildLinkService.cs            # привязка сборок к серверам
+│   │   ├── BuildPathSafety.cs             # проверка путей редактора сборок
+│   │   ├── ClientReportService.cs         # валидация и хранение краш-репортов
+│   │   ├── ClientReportRetentionService.cs # фоновая очистка старых отчётов
+│   │   ├── Telegram/                      # challenge, HMAC-коды, очистка
+│   │   ├── JavaRuntimeCatalog.cs          # каталог/кэш JRE по версиям
+│   │   ├── LogSanitizer.cs                # очистка логов от чувствительных данных
 │   │   ├── VersionCatalogService.cs       # версии Minecraft и загрузчиков
 │   │   └── Interfaces/                    # IUserService, IServerService
 │   │
@@ -491,6 +558,7 @@ apiundermine/
 │   │   ├── ServerConfigDetails.cs           # server_configs
 │   │   ├── GlobalSettings.cs                # global_settings
 │   │   ├── AdminAudit.cs                    # admin_audits
+│   │   ├── ClientReport.cs                  # client_reports + client_report_files
 │   │   └── NewsPart.cs
 │   │
 │   ├── DTOs/                        # контракты запросов/ответов
@@ -499,7 +567,10 @@ apiundermine/
 │   │   ├── AdminActivityDto.cs       # журнал Activity и сводка
 │   │   ├── ServerDTO.cs              # публичный список серверов
 │   │   ├── BuildDto.cs               # сборки, логи, клиентский манифест
+│   │   ├── BuildEditorDto.cs         # файловый редактор сборок
 │   │   ├── BuildManifestDto.cs       # манифест сервера + политики синхронизации
+│   │   ├── ClientReportDtos.cs       # формы и ответы краш-репортов
+│   │   ├── JavaRuntimeDto.cs         # дескриптор JRE для лаунчера
 │   │   ├── ModpackDto.cs             # дескрипторы импорта модпаков
 │   │   ├── ModrinthDto.cs            # ответы Modrinth API
 │   │   ├── ModsDto.cs                # моды пресетов
@@ -661,6 +732,8 @@ maintenance + глобальный обработчик):
 |---|---|---|---|
 | `POST` | `/api/v1.0/register` | анонимно | Регистрация аккаунта |
 | `POST` | `/api/v1.0/login` | анонимно | Вход, выдача JWT |
+| `POST` | `/api/v1.0/auth/telegram/confirm` | анонимно | Подтверждение 6-значного кода и выдача JWT |
+| `POST` | `/api/v1.0/auth/telegram/resend` | анонимно | Перевыпуск Telegram challenge |
 | `POST` | `/api/v1.0/validate-token` | анонимно | Проверка Bearer-токена |
 
 **`POST /register`**
@@ -682,6 +755,10 @@ maintenance + глобальный обработчик):
   (`RateLimiting__Register__PermitLimit` за `RateLimiting__Register__WindowSeconds`).
 * Ответы: `200` `{success, message, userId, login}`, `409 USERNAME_TAKEN` — логин занят,
   `429 DEVICE_LIMIT` / `429 IP_LIMIT` — превышен лимит, `400 INVALID_DEVICE_ID` — некорректный device ID.
+* При `TelegramBot__VerificationRequired=true` в ответ добавляются
+  `requiresVerification: true`, `challengeId`, `botLink` и `expiresAt`; аккаунт создаётся
+  с `is_telegram_verified=false` и требует подтверждения (см.
+  [Telegram-верификация](#telegram-верификация)).
 
 **`POST /login`**
 
@@ -691,6 +768,8 @@ maintenance + глобальный обработчик):
 
 * Ответ `200`: `{success, userId, login, token, expiresIn}` (`expiresIn` = 2 592 000).
 * `401` — неверный логин/пароль; для забаненного — `403 ACCOUNT_BANNED` с причиной и сроком.
+* При `TelegramBot__VerificationRequired=true` и `is_telegram_verified=false` вместо JWT
+  возвращается `403 TELEGRAM_NOT_VERIFIED` с `challengeId`, `botLink` и `expiresAt`.
 * При успехе обновляются `ip` и `lastlogin`.
 
 ### Пользователь
@@ -701,10 +780,11 @@ maintenance + глобальный обработчик):
 | `GET` | `/api/v1.0/user_data/statistics` | авторизован | Статистика текущего пользователя |
 | `GET` | `/api/v1.0/{id}/public-key` | авторизован | Публичный ключ пользователя по id |
 | `PATCH` | `/api/v1.0/user/password` | авторизован | Смена своего пароля: `{currentPassword, newPassword}`; возвращает новый JWT |
+| `POST` | `/api/v1.0/user/telegram/link-start` | авторизован | Начать добровольную привязку Telegram |
 
 ```json
 // GET /user_data
-{ "username": "player", "realName": "Player", "uuid": "…" }
+{ "username": "player", "realName": "Player", "uuid": "…", "telegramLinked": false }
 
 // GET /user_data/statistics
 { "realName": "Player", "uuid": "…", "role": "user",
@@ -735,6 +815,16 @@ maintenance + глобальный обработчик):
 Для `launcher` обязателен `launcherLog`; для `minecraft` — `launcherLog` и хотя бы один
 Minecraft-файл. Файлы хранятся в PostgreSQL и доступны только через админский эндпоинт.
 Перед отправкой лаунчер вырезает из текста JWT, `--accessToken`, `Bearer`-токены и пароли.
+
+Дополнительно:
+
+- анонимный отчёт обязан передать `deviceId`; авторизованный привязывается к аккаунту;
+- на устройство/IP/аккаунт действует лимит 10 отчётов за 24 часа;
+- статусы `new` / `investigating` / `resolved`, заметка администратора и дата решения
+  хранятся в `client_reports`;
+- старые отчёты удаляются фоновой службой через `Reports__RetentionDays` (по умолчанию
+  через 90 дней; `0` — не удалять);
+- вложения лежат в `client_report_files` в PostgreSQL и не попадают в публичный S3/CDN.
 
 ### Серверы
 
@@ -807,13 +897,18 @@ Minecraft-файл. Файлы хранятся в PostgreSQL и доступн�
   создание каталогов, загрузка в текущую папку, создание файла, действия `…` для
   редактирования/скачивания/переименования/удаления. Текстовый редактор — UTF-8, до 2 МБ;
   загрузка — до 256 МБ; бинарные файлы доступны только для скачивания/замены.
+* **Drag-and-drop**: один или несколько файлов можно перетащить из проводника прямо в
+  открытую папку. Показывается overlay с путём назначения, поддерживается мультивыбор,
+  повторный drop во время загрузки блокируется. Загруженные файлы сразу попадают в
+  S3, `build_files` и манифест; отдельная пересборка не нужна.
 * **Manifest** — просмотр актуального клиентского манифеста и его скачивание.
 
 После каждого изменения API обновляет S3-объект, строку `build_files` и `manifest_json`,
 поэтому лаунчер видит правку без полной пересборки. Пустые каталоги хранятся как
-S3-маркеры с ключом, оканчивающимся на `/`. Пути проверяются `BuildPathSafety`
-(без `..`, абсолютных путей и недопустимых символов). Все эндпоинты редактора требуют
-право `builds.upload`.
+S3-маркеры с ключом, оканчивающимся на `/`. При листинге API декодирует
+`CommonPrefixes` (Minio SDK запрашивает `encoding-type=url`), поэтому пустые каталоги
+отображаются стабильно. Пути проверяются `BuildPathSafety` (без `..`, абсолютных путей
+и недопустимых символов). Все эндпоинты редактора требуют право `builds.upload`.
 
 Большие сборки (4000+ файлов) открываются быстро: сборка и список файлов читаются
 двумя отдельными запросами, а S3 листается только на один уровень каталога.
@@ -999,12 +1094,196 @@ curl -X POST http://localhost:8080/api/v1.0/admin/users/42/ban \
 | `GET` | `/api/v1.0/ip` | admin | IP клиента и все заголовки (отладка прокси) |
 | `GET` | `/health/live` | анонимно | Liveness: процесс жив, внешние зависимости не проверяются |
 | `GET` | `/health/ready` | анонимно | Readiness: доступен PostgreSQL (используется Docker healthcheck) |
-| `GET` | `/health` | анонимно | Полная проверка: PostgreSQL + MinIO/S3 |
+| `GET` | `/health` | анонимно | Полная проверка: PostgreSQL + S3-хранилище (MinIO/Garage) |
 
 В ответе `/health` есть заголовок `api-supported-versions`. Эндпоинты не попадают под
-техработы и под лимит частоты запросов для `/api`. Если MinIO недоступен, `/health`
-возвращает `503`, а `/health/ready` продолжает отвечать `200` — API может раздавать
-манифесты, пока хранилище недоступно.
+техработы и под лимит частоты запросов для `/api`. Если S3-хранилище недоступно,
+`/health` возвращает `503`, а `/health/ready` продолжает отвечать `200` — API может
+раздавать манифесты, пока хранилище недоступно.
+
+---
+
+## Telegram-верификация
+
+Опциональный режим привязки реального Telegram-аккаунта к игровому. Сам бот — отдельный
+Go-сервис; он **не** подключается к PostgreSQL и не принимает решений. API хранит challenge,
+хеши кода/токена, проверяет лимиты и выдаёт JWT после подтверждения.
+
+### Поток
+
+```text
+Лаунчер → POST /api/v1.0/register или /login
+API     → { challengeId, botLink: https://t.me/<bot>?start=link_<rawToken>, expiresAt }
+
+Игрок открывает botLink → /start link_<rawToken>
+Go-бот  → POST /api/internal/v1/telegram/issue-code
+           X-Internal-Token: <secret>
+           { linkToken, telegramId, telegramUsername? }
+API     → { code: "482915", expiresAt, username, realName, purpose }
+
+Бот отправляет код в Telegram
+Игрок вводит код в лаунчере
+
+Лаунчер → POST /api/v1.0/auth/telegram/confirm { challengeId, code }
+API     → привязывает telegram_id, ставит is_telegram_verified=true и выдаёт JWT
+```
+
+При `TelegramBot__VerificationRequired=false` регистрация и вход работают как раньше
+(`is_telegram_verified=true`). Добровольно привязать Telegram можно через
+`POST /api/v1.0/user/telegram/link-start`.
+
+### Публичные эндпоинты
+
+| Метод | Путь | Доступ | Описание |
+|---|---|---|---|
+| `POST` | `/api/v1.0/register` | анонимно | При включённой верификации создаёт аккаунт с `is_telegram_verified=false` и challenge |
+| `POST` | `/api/v1.0/login` | анонимно | Для неподтверждённого аккаунта возвращает `403 TELEGRAM_NOT_VERIFIED` + новый challenge вместо JWT |
+| `POST` | `/api/v1.0/auth/telegram/confirm` | анонимно | Проверяет 6-значный код, привязывает Telegram и выдаёт JWT |
+| `POST` | `/api/v1.0/auth/telegram/resend` | анонимно | Перевыпускает challenge после cooldown; старый `linkToken` перестаёт работать |
+| `POST` | `/api/v1.0/user/telegram/link-start` | авторизован | Добровольная привязка Telegram к текущему аккаунту |
+
+Ответ регистрации при включённой верификации:
+
+```json
+{
+  "success": true,
+  "message": "Registration created. Confirm your account via Telegram.",
+  "userId": 42,
+  "login": "player",
+  "requiresVerification": true,
+  "challengeId": "d290f1ee-6c54-4b01-90e6-d701748f0851",
+  "botLink": "https://t.me/UnderMineBot?start=link_...",
+  "expiresAt": "2026-12-03T13:35:00Z"
+}
+```
+
+Ответ входа до подтверждения:
+
+```json
+{
+  "status": 403,
+  "error": "TELEGRAM_NOT_VERIFIED",
+  "message": "Account requires Telegram verification.",
+  "challengeId": "d290f1ee-6c54-4b01-90e6-d701748f0851",
+  "botLink": "https://t.me/UnderMineBot?start=link_...",
+  "expiresAt": "2026-12-03T13:35:00Z",
+  "request_id": "..."
+}
+```
+
+Подтверждение:
+
+```json
+// POST /auth/telegram/confirm
+{ "challengeId": "d290f1ee-6c54-4b01-90e6-d701748f0851", "code": "482915" }
+
+// 200
+{ "success": true, "userId": 42, "login": "player", "token": "<jwt>", "expiresIn": 2592000 }
+```
+
+Ошибки подтверждения: `404 CHALLENGE_NOT_FOUND`, `409 CHALLENGE_ALREADY_USED`,
+`410 CHALLENGE_EXPIRED`, `410 CODE_EXPIRED`, `400 CODE_NOT_ISSUED`,
+`400 INVALID_CODE` (+ `remainingAttempts`), `429 TOO_MANY_ATTEMPTS`,
+`403 ACCOUNT_BANNED`, `409 TELEGRAM_ALREADY_LINKED`, `409 ACCOUNT_ALREADY_LINKED`.
+
+### Внутренний API бота
+
+Все запросы требуют `X-Internal-Token`; при неверном/отсутствующем токене — `401 UNAUTHORIZED`,
+при `TelegramBot__Enabled=false` — `503 TELEGRAM_BOT_DISABLED`. Пользовательский JWT не нужен.
+
+| Метод | Путь | Описание |
+|---|---|---|
+| `POST` | `/api/internal/v1/telegram/issue-code` | Проверяет deep-link, генерирует 6-значный код и сохраняет его HMAC |
+| `GET` | `/api/internal/v1/telegram/users/{telegramId}` | Профиль, статистика и активный бан для будущих команд бота |
+
+```json
+// POST /api/internal/v1/telegram/issue-code
+{
+  "linkToken": "link_<rawToken>",
+  "telegramId": 123456789,
+  "telegramUsername": "skuf"
+}
+
+// 200
+{
+  "code": "482915",
+  "expiresAt": "2026-12-03T13:30:00Z",
+  "expiresInSeconds": 600,
+  "username": "player",
+  "realName": "Player",
+  "purpose": "register"
+}
+```
+
+`linkToken` принимается как полный `/start` payload (`link_...`), так и сырой токен без префикса.
+Коды ошибок: `404 CHALLENGE_NOT_FOUND`, `409 CHALLENGE_ALREADY_USED`,
+`410 CHALLENGE_EXPIRED`, `409 TELEGRAM_ALREADY_LINKED`, `409 ACCOUNT_ALREADY_LINKED`.
+
+`GET /users/{telegramId}` возвращает `userId`, `username`, `realName`, `uuid`, `role`,
+`isBanned`, `banReason`, `banExpiresAt`, `telegramLinkedAt` и `statistics`
+(`playTime`, `murders`, `deaths`); неизвестный Telegram ID — `404 USER_NOT_FOUND`.
+
+> **Сеть и maintenance.** Внутренние эндпоинты не проксируются наружу: в `nginx.conf` и
+> `nginx.tls.conf.example` стоит `location ^~ /api/internal/ { return 404; }`. Они доступны
+> только из Docker-сети `backend` (loopback при запуске без Docker). Поскольку путь начинается
+> с `/api`, обе внутренние ручки подчиняются maintenance mode и возвращают
+> `503 MAINTENANCE`; admin-JWT сюда не применяется. Для бота выделена отдельная rate-limit
+> политика `internal-bot` с общим ключом, чтобы контейнер не упирался в лимит по IP.
+
+### Деплой бота через Ansible
+
+Бот лежит в `telegram-bot/` этого же репозитория. Общий CI собирает два образа с
+одинаковым тегом `sha-<commit>`:
+
+* `ghcr.io/skufiks/undermine-api:sha-<commit>`;
+* `ghcr.io/skufiks/undermine-tg-bot:sha-<commit>`.
+
+Deploy-workflow передают оба тега в Ansible, поэтому бот и API всегда разворачиваются
+из одного коммита. Ansible-роль `app` поднимает `tg-bot` в том же compose-проекте,
+что и API.
+
+Vault-ключи:
+
+* `undermine-api/config` → `vars.tg_bot_image` — необязательный override immutable-образа
+  бота (`:sha-...` или `@sha256:...`; `:latest` запрещён). Обычно не нужен: deploy-workflow
+  передаёт `tg_bot_image` через `-e`;
+* `undermine-api/app` и `undermine-api/app-staging` → `TelegramBot__Enabled=true`,
+  `TelegramBot__Username`, `TelegramBot__InternalToken` (32+ символа) — API-часть;
+* там же опционально: `BOT_TOKEN`, `API_INTERNAL_TOKEN` и `API_BASE_URL` для Go-бота.
+  Ansible предпочитает их значениям из `undermine-api/tokens`;
+* `undermine-api/tokens` → `telegram_bot_token` / `telegram_bot_staging_token` —
+  fallback-токены, если `BOT_TOKEN` не задан в app bundle. Production и staging
+  используют разные токены: один токен нельзя одновременно использовать двумя
+  long-polling процессами.
+
+Бот запускается с `network_mode: host`, поэтому Ansible принудительно задаёт
+`API_BASE_URL=http://127.0.0.1:5000`; значение `API_BASE_URL` из app bundle (например,
+`http://api:8080`) для бота игнорируется. Роль создаёт `/srv/undermine/.env.bot`
+(для staging — в каталоге staging), где `API_INTERNAL_TOKEN` берётся из
+`API_INTERNAL_TOKEN` или `TelegramBot__InternalToken` соответствующего окружения.
+
+Сервис `tg-bot` запускается вместе с `api`, ждёт его healthcheck и имеет собственный
+health endpoint на `127.0.0.1:9090/healthz`. На standby/DR бот входит в профиль
+`failover-only` и поднимается вместе с API только при активации узла. Перед миграциями
+Ansible останавливает и API, и бота; при остановке staging перед failover бот staging
+также останавливается. Для ручного compose-запуска есть `deploy/.env.bot.example`.
+
+### Данные, сроки и безопасность
+
+* `telegram_verifications` хранит `SHA-256` от deep-link токена и `HMAC-SHA256` от кода;
+  сырые токен и код в БД и логи не попадают.
+* Один аккаунт — один Telegram; `telegram_id` защищён частичным unique-индексом
+  (`WHERE telegram_id IS NOT NULL`), совместимым с SQLite в тестах.
+* Код живёт `CodeTtlMinutes`, challenge — `ChallengeTtlMinutes`; новый challenge инвалидирует
+  предыдущий. Не более `MaxCodeAttempts` неверных попыток на challenge.
+* `ResendCooldownSeconds` ограничивает перевыпуск deep-link; `resend` возвращает
+  `429 RESEND_COOLDOWN` и `retry_after`.
+* Фоновая очистка удаляет старые challenge (24 часа после истечения/использования) и, при
+  `VerificationRequired=true`, аккаунты с `is_telegram_verified=false`, `telegram_id IS NULL`,
+  ролью `user`, созданные раньше `UnverifiedAccountRetentionHours`.
+* Миграция `AddTelegramVerification` добавляет поля и делает backfill
+  `UPDATE user_accounts SET is_telegram_verified = TRUE` для существующих игроков; создаваемый
+  `AdminBootstrapService` администратор всегда подтверждён.
 
 ---
 
@@ -1023,6 +1302,8 @@ curl -X POST http://localhost:8080/api/v1.0/admin/users/42/ban \
 | `ConfigCacheService` | Кеш активных серверов и флага maintenance (+ зеркало в Redis) |
 | `ConfigUpdateService` | Фоновое обновление кеша раз в минуту и рассылка в Redis |
 | `AdminAuditService` | Запись действий админов; лента для Activity; ошибки аудита не ломают запрос |
+| `ClientReportService` | Валидация краш-репортов, согласие, лимиты файлов, хранение в PostgreSQL |
+| `ClientReportRetentionService` | Фоновая очистка старых краш-репортов (`Reports__RetentionDays`) |
 | `MetricsSnapshotService` | Обновляет Prometheus gauges из PostgreSQL/S3/Redis раз в N секунд |
 | `VersionCatalogService` | Версии Minecraft и загрузчиков из Mojang/Fabric/Forge/NeoForge |
 | `BuildWorkerService` | Фоновая очередь сборок, статусы, ретраи, восстановление зависших сборок |
@@ -1030,12 +1311,15 @@ curl -X POST http://localhost:8080/api/v1.0/admin/users/42/ban \
 | `BuildLogRetentionService` | Фоновая очистка `build_logs` по возрасту и опциональному лимиту на сборку |
 | `BuildManifestService` | Хеширование, классификация политик, выгрузка в S3, манифест |
 | `EngineDownloadService` | Ванильный клиент + Fabric/Forge/NeoForge |
-| `S3StorageService` | S3/MinIO: бакет, политика, дедупликация по SHA-256 |
+| `S3StorageService` | S3 (MinIO/Garage): бакет, политика, дедупликация по SHA-256, маркеры каталогов |
 | `ModpackImportService` | Разбор `.mrpack` и CurseForge-архива, скачивание, overrides |
 | `ModrinthService` | Поиск и скачивание модов с проверкой SHA-256 |
 | `CurseForgeService` | Резолв `projectID`/`fileID` через CurseForge API |
 | `CustomArtifactService` | Загрузка своих jar/zip в S3 с дедупликацией по хешу |
 | `BuildLinkService` | Определение сборки, которую отдаёт сервер |
+| `BuildPathSafety` | Проверка путей файлового редактора и S3-ключей |
+| `JavaRuntimeCatalog` | Каталог/кэш JRE и проверка метаданных |
+| `LogSanitizer` | Очистка логов от токенов и управляющих символов |
 | `GetUuid` | Offline-UUID по логину (MD5 от `OfflinePlayer:<login>`) |
 | `BcryptPasswordHasher` | BCrypt-хеширование паролей |
 
@@ -1320,8 +1604,9 @@ Content-Type: multipart/form-data
 
 ### Раздача файлов
 
-Файлы лежат в MinIO по ключу `builds/{buildId}/{путь}`. nginx срезает имя бакета и отдаёт
-их как `http://localhost:8080/builds/{buildId}/...` с кешированием, поддержкой `Range` и
+Файлы лежат в S3 (MinIO/Garage) по ключу `builds/{buildId}/{путь}`. Публичная раздача
+идёт через nginx `s3_web`/CDN; локально nginx срезает имя бакета и отдаёт файлы как
+`http://localhost:8080/builds/{buildId}/...` с кешированием, поддержкой `Range` и
 CORS-заголовками для лаунчера. URL собираются на сервере из `S3__CdnBaseUrl` **без бакета**
 (`<cdnBaseUrl>/builds/...`). Старые манифесты с `/minecraft-builds/builds/...` продолжают
 работать через общий `location /` в nginx.
@@ -1345,8 +1630,9 @@ CORS-заголовками для лаунчера. URL собираются н
 |---|---|
 | **Dashboard** | Сводка: пользователи, активные серверы, сборки, режим техработ |
 | **Servers** | Создание, редактирование, удаление серверов; привязка сборки; вкл/выкл |
-| **Builds** | Создание сборки, импорт модпаков (Modrinth и CurseForge), прогресс-бар, живой журнал, удаление |
+| **Builds** | Создание сборки, импорт модпаков (Modrinth и CurseForge), прогресс-бар, живой журнал, файловый редактор с drag-and-drop, удаление |
 | **Presets** | Пресеты сборок и их моды (поиск в Modrinth, загрузка своих файлов) |
+| **Reports** | Краш-репорты лаунчера/Minecraft: фильтры, статусы, заметки, просмотр и скачивание логов |
 | **Users** | Список, поиск, статистика, бан/разбан с причиной и доказательствами, история банов, смена роли и пароля, удаление |
 | **Activity** | Журнал действий администраторов: фильтры, сводка, топ действий и администраторов |
 | **Settings** | Maintenance mode и **Roles & access** — права ролей `moderator` и `user` |
@@ -1374,7 +1660,8 @@ CORS-заголовками для лаунчера. URL собираются н
 
 | Таблица | Назначение | Ключевые поля |
 |---|---|---|
-| `user_accounts` | Аккаунты | `id`, `player_uuid`, `username` (unique, lower-case), `realname`, `hash_password`, `user_role` (`admin`/`moderator`/`user`, по умолчанию `user`), `regdate`, `lastlogin`, `ip`, `regip`, `email`, `device_id`, `PublicKey`, `token_version` |
+| `user_accounts` | Аккаунты | `id`, `player_uuid`, `username` (unique, lower-case), `realname`, `hash_password`, `user_role` (`admin`/`moderator`/`user`, по умолчанию `user`), `regdate`, `lastlogin`, `ip`, `regip`, `email`, `device_id`, `PublicKey`, `token_version`, `telegram_id` (unique when present), `telegram_username`, `telegram_linked_at`, `is_telegram_verified` |
+| `telegram_verifications` | Challenges привязки Telegram | `challenge_id` (uuid, unique), `user_id` (FK, cascade), `purpose` (`register`/`link`), `link_token_hash` (SHA-256, unique), `code_hash` (HMAC-SHA256), `pending_telegram_id`, `pending_telegram_username`, `attempts`, `expires_at`, `code_expires_at`, `consumed_at`, `created_at`, `created_ip` |
 | `user_data` | Статистика игроков | `user_id` (PK и FK), `play_time`, `murders`, `deaths` |
 | `user_ip_history` | История IP | `user_id` (FK), `ip`, `first_seen`, `last_seen`, `seen_count`; до 50 адресов на пользователя |
 | `user_bans` | Баны | `user_id` (FK), `reason` (10–2000 символов), `banned_by`, `created_at`, `expires_at` (NULL — навсегда), `is_active` |
@@ -1384,6 +1671,8 @@ CORS-заголовками для лаунчера. URL собираются н
 | `server_configs` | Настройки сервера | `server_id` (PK и FK), `type_version` (версия загрузчика), `config_hash_sum` |
 | `global_settings` | Глобальные настройки | `setting_key` (PK), `setting_value` (в том числе `Maintenance`) |
 | `admin_audits` | Аудит действий админов | `actor`, `action`, `target_type`, `target_id`, `details`, `created_at` (индекс для Activity) |
+| `client_reports` | Краш-репорты лаунчера/Minecraft | `user_id` (FK, nullable), `device_id`, `kind`, `title`, `summary`, версии/ОС, `status`, `admin_note`, `consent_version`, `created_at`, `resolved_at`, `resolved_by`, `ip` |
+| `client_report_files` | Вложения краш-репортов | `report_id` (FK), `kind` (`launcher_log`/`minecraft_*`), `file_name`, `content_type`, `size`, `sha256`, `data` (bytea) |
 | `build_instances` | Сборки | `id`, `name`, `mc_version`, `loader_type`, `loader_version`, `status`, `build_id` (unique, максимум 100), `manifest_json` (text), `error_message` (`попытка\|ошибка`), `build_preset_id`, `modpack_import` + колонки живого прогресса |
 | `build_files` | Файлы сборки | `build_id` (FK), `path` (максимум 500), `sha256` (индексирован — дедупликация), `size`, `policy`, `s3_key` |
 | `build_logs` | Журналы сборок | `build_instance_id` (FK, индексирован), `level`, `message`, `created_at` |
@@ -1396,7 +1685,10 @@ CORS-заголовками для лаунчера. URL собираются н
 user_accounts  1─1  user_data            (каскадное удаление)
 user_accounts  1─N  user_bans            (каскадное удаление)
 user_accounts  1─N  user_ip_history      (каскадное удаление)
+user_accounts  1─N  telegram_verifications (каскадное удаление)
+user_accounts  1─N  client_reports       (SetNull: отчёт остаётся после удаления аккаунта)
 user_bans      1─N  user_ban_evidence    (каскадное удаление)
+client_reports 1─N  client_report_files  (каскадное удаление)
 server_manifests 1─1 server_configs      (каскадное удаление)
 build_presets  1─N  build_preset_mods    (каскадное удаление)
 build_instances 1─N  build_files          (каскадное удаление)
@@ -1537,6 +1829,7 @@ health-проверок `endpoint` содержит путь. `code` — точ�
 | `undermine_ban_evidence_uploaded_total` | counter | Загруженные файлы доказательств |
 | `undermine_ban_evidence_uploaded_bytes_total` | counter | Размер загруженных доказательств |
 | `undermine_admin_actions_total{action}` | counter | Аудированные действия администраторов (`ban_user`, `update_server`, `import_modpack`, …) |
+| `undermine_telegram_verification_total{action,result}` | counter | Telegram: `action` = `start`/`issue_code`/`confirm`/`resend`; `result` = `success`, `invalid_code`, `expired`, `not_found`, `already_linked`, `too_many_attempts`, `cooldown`, `error` |
 | `undermine_build_events_total{event,type}` | counter | `created`, `started`, `completed`, `failed`, `retried`, `recovered`, `interrupted`, `deleted`; `type` = `standard` / `modpack` |
 | `undermine_build_duration_seconds{type,result}` | histogram | Время сборки до `completed`/`failed` |
 | `undermine_build_files{type}` | histogram | Количество файлов в завершённой сборке |
@@ -1547,6 +1840,7 @@ health-проверок `endpoint` содержит путь. `code` — точ�
 | Метрика | Описание |
 |---|---|
 | `undermine_users{role}` | Аккаунты по ролям (`admin`, `moderator`, `user`) |
+| `undermine_users_telegram_linked` | Аккаунты с привязанным `telegram_id` |
 | `undermine_users_banned` | Уникальные пользователи с активным баном |
 | `undermine_users_active_24h` | Успешные входы за 24 часа |
 | `undermine_registrations_24h` | Регистрации за 24 часа |
@@ -1561,7 +1855,7 @@ health-проверок `endpoint` содержит путь. `code` — точ�
 | `undermine_role_permissions{role}` | Количество прав у роли |
 | `undermine_maintenance_mode` | `1`, если включён maintenance mode |
 | `undermine_database_up` | `1`, если последний snapshot PostgreSQL успешен |
-| `undermine_storage_up` | `1`, если S3/MinIO health probe успешен |
+| `undermine_storage_up` | `1`, если health probe S3-хранилища (MinIO/Garage) успешен |
 | `undermine_redis_up` | `1`, если Redis подключён (при наличии) |
 | `undermine_build_worker_up` | `1`, пока background build worker запущен |
 | `undermine_build_worker_last_iteration_timestamp_seconds` | Unix-время последнего цикла worker |
@@ -1615,10 +1909,12 @@ sum by (result) (rate(undermine_auth_login_total{result!="success"}[5m]))
 | CORS | Только явный allow-list; в Production без него cross-origin запрещён |
 | Security headers | CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, HSTS при HTTPS |
 | IP за прокси | `X-Forwarded-*` принимаются только от доверенной сети nginx |
-| Rate limiting | Раздельные политики `api`/`admin`/`auth`/`register`/`static`, ключ — пользователь или подсеть, `Retry-After` + JSON при 429 |
+| Rate limiting | Раздельные политики `api`/`admin`/`auth`/`register`/`internal-bot`/`static`, ключ — пользователь, подсеть или общий ключ бота, `Retry-After` + JSON при 429 |
 | Техработы | Блокировка публичного API, админы остаются доступны |
 | Ошибки | Наружу не отдаются внутренние детали, попадает `request_id` |
 | Аудит | Действия админов пишутся в `admin_audits` и доступны на странице Activity (`activity.view`) |
+| Краш-репорты | Только с согласием; файлы в PostgreSQL; доступ через `reports.view`; автоочистка по retention |
+| Telegram | Только хеши deep-link токена и 6-значного кода; TTL, лимит попыток, cooldown, один Telegram на аккаунт; внутренний API закрыт `X-Internal-Token` и nginx |
 | Регистрация | Лимиты на устройство и IP, валидация deviceID, хеширование пароля |
 | Смена пароля | Пользователь — сам через `PATCH /user/password` (с текущим паролем), админ — через админку; старые сессии отзываются |
 
@@ -1627,8 +1923,8 @@ sum by (result) (rate(undermine_auth_login_total{result!="success"}[5m]))
 1. **Только HTTPS**: используйте `docker-compose.tls.yml` + `nginx.tls.conf.example` (см. раздел Docker).
 2. **CORS**: в Production без `CORS__AllowedOrigins` cross-origin закрыт; при необходимости перечислите домены явно.
 3. **Длинный `Jwt__Key`** — 64+ символов, генерировать случайно.
-4. **Сменить пароли MinIO** с `minioadmin`.
-5. **Регулярные бэкапы** PostgreSQL и бакета MinIO.
+4. **Сменить пароли S3/MinIO/Garage** с дефолтных; ключи хранить в Vault.
+5. **Регулярные бэкапы** PostgreSQL и S3-бакета (MinIO/Garage).
 6. **Сбор логов** в централизованную систему.
 7. **Проверка зависимостей**: `dotnet list package --vulnerable`.
 
@@ -1681,6 +1977,8 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 | `20261122144821_AddRolePermissions` | Права ролей `moderator`/`user` и дефолты модератора |
 | `20261122150102_AddAdminAuditActivityIndex` | Индекс `admin_audits.created_at` для Activity |
 | `20261122151511_AddBanEvidence` | Доказательства бана в `user_ban_evidence` |
+| `20261123092735_AddClientReports` | Краш-репорты, вложения и права `reports.view/manage` |
+| `20261203133337_AddTelegramVerification` | Telegram-верификация: поля `user_accounts`, таблица `telegram_verifications`, backfill существующих аккаунтов |
 
 > Миграции применяются автоматически при старте с ретраями
 > (`Database__MigrateRetries` / `Database__MigrateRetryDelaySeconds`). Если все попытки
@@ -1703,6 +2001,11 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 зафиксируйте MinIO по digest (см. комментарий в `.env.example`).
 
 Тома: `postgres_data`, `minio_data`, `builds_data`.
+
+> Этот compose описывает **локальный/standalone** стек с MinIO. Production и staging
+> разворачиваются из `ansible/`: там PostgreSQL — primary/standby/DR, файлы хранит
+> **Garage** (`s3_web` + CDN), а nginx/сертификаты управляются отдельно. Схема
+> API и S3-ключей при этом не меняется.
 
 ### Healthchecks
 
@@ -1773,6 +2076,8 @@ docker compose down -v              # остановить и удалить д�
 - На `push` в `master`: то же плюс публикация в GHCR.
 - Теги: `ghcr.io/skufiks/undermine-api:sha-<full-sha>` и `latest`.
 - Образы из PR никогда не публикуются.
+- `dev` — рабочая ветка; staging/production деплоятся из `master`, поэтому изменения
+  должны быть смержены туда до выкладки.
 
 Дополнительно:
 
@@ -1806,10 +2111,16 @@ Ansible-деплой запускается из GitHub Environments `staging` �
 | `UnderMineApi` | Основное веб-приложение |
 | `ManifestGenerator` | CLI-утилита: строит манифест из готовой папки сборки |
 | `UnderMineApi.Tests` | xUnit-тесты (unit/harness) |
+| `telegram-bot` | Go-сервис Telegram-бота (отдельный Go-модуль) |
 
-Проверка изменений:
+Перед коммитом выполните сборку и тесты; CI дополнительно проверяет синтаксис
+админского JavaScript, `go vet`/`go test -race` для бота и собирает оба Docker-образа.
 
 ### Тесты
+
+В решении **134 теста** (xUnit + in-memory SQLite): auth, безопасность, статистика,
+удаление аккаунтов, баны с доказательствами, права ролей, краш-репорты, Telegram-
+верификация, редактор сборок, аудит и инфраструктурные проверки.
 
 Полный прогон одной командой (restore → build → test, выход с ошибкой при первом сбое):
 
@@ -1834,6 +2145,14 @@ Ansible-деплой запускается из GitHub Environments `staging` �
 ```bash
 dotnet build UnderMineApi.sln
 dotnet test UnderMineApi.sln
+```
+
+Тесты Go-бота:
+
+```bash
+cd telegram-bot
+go vet ./...
+go test -v -race ./...
 ```
 
 ### ManifestGenerator
@@ -1880,6 +2199,10 @@ dotnet list package --vulnerable
   ведётся в этом файле.
 - **Доказательства бана хранятся в PostgreSQL** (до 40 МБ на бан). Это защищает скриншоты
   от публичного CDN, но увеличивает размер БД и бэкапов.
+- **Краш-репорты тоже хранятся в PostgreSQL** (до 30 МБ на отчёт, до 4 файлов).
+  Включайте `Reports__RetentionDays` и следите за размером БД.
+- **Drag-and-drop в файловом редакторе принимает только файлы, не папки.** Мультивыбор
+  поддерживается, но структура вложенных папок из проводника не сохраняется.
 - **Форматы ошибок исторически различаются** между эндпоинтами: `{Error, Message}`,
   `{status, message}` или просто текст; новые админские эндпоинты используют единый конверт.
 - **Файлы модов пресетов** ограничены лимитом Kestrel (~128 МБ) по умолчанию, хотя
@@ -1891,3 +2214,12 @@ dotnet list package --vulnerable
   отдельно.
 - **Импорт по ссылке CurseForge** (по `projectID`/`slug`) не реализован — только загрузка
   готового архива.
+- **Локальный compose и production различаются хранилищем:** compose использует MinIO,
+  production — Garage. При переносе бакета проверяйте `S3__Endpoint`, `S3__Bucket`,
+  `S3__ManageBucket` и публичный `S3__CdnBaseUrl`.
+
+---
+
+## Лицензия
+
+Проект распространяется по лицензии **MIT**. См. [`LICENSE`](LICENSE).
