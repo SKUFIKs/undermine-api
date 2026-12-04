@@ -56,7 +56,7 @@ func TestParseDefaultsAndNormalization(t *testing.T) {
 	if !cfg.MetricsEnabled {
 		t.Fatal("MetricsEnabled = false, want true by default")
 	}
-	if cfg.MetricsAddr != "127.0.0.1:9090" {
+	if cfg.MetricsAddr != "127.0.0.1:9091" {
 		t.Fatalf("MetricsAddr = %q", cfg.MetricsAddr)
 	}
 	if cfg.LogLevel != "info" || cfg.LogFormat != "text" {

@@ -20,7 +20,7 @@ type Config struct {
 	APIInternalToken   string        `env:"API_INTERNAL_TOKEN,required"`
 	APITimeout         time.Duration `env:"API_TIMEOUT" envDefault:"10s"`
 	MetricsEnabled     bool          `env:"METRICS_ENABLED" envDefault:"true"`
-	MetricsAddr        string        `env:"METRICS_ADDR" envDefault:"127.0.0.1:9090"`
+	MetricsAddr        string        `env:"METRICS_ADDR" envDefault:"127.0.0.1:9091"`
 	LogLevel           string        `env:"LOG_LEVEL" envDefault:"info"`
 	LogFormat          string        `env:"LOG_FORMAT" envDefault:"text"`
 	RateLimitPerMinute int           `env:"RATE_LIMIT_PER_MINUTE" envDefault:"20"`

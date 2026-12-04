@@ -75,7 +75,7 @@ Telegram ──long polling──▶ undermine-tg-bot
 | `API_INTERNAL_TOKEN` | да | — | Секрет для `X-Internal-Token`, минимум 32 символа. Должен совпадать с `TelegramBot__InternalToken` в API |
 | `API_TIMEOUT` | нет | `10s` | Таймаут HTTP-запросов к API |
 | `METRICS_ENABLED` | нет | `true` | Поднимать HTTP-сервер `/healthz` и `/metrics` |
-| `METRICS_ADDR` | нет | `127.0.0.1:9090` | Адрес HTTP-сервера метрик |
+| `METRICS_ADDR` | нет | `127.0.0.1:9091` | Адрес HTTP-сервера метрик |
 | `LOG_LEVEL` | нет | `info` | `debug`, `info`, `warn`, `error` |
 | `LOG_FORMAT` | нет | `text` | `text` или `json` |
 | `RATE_LIMIT_PER_MINUTE` | нет | `20` | Лимит обращений одного `telegram_id` в минуту |
@@ -147,14 +147,14 @@ docker run --rm --env-file .env undermine-tg-bot
 
 ```bash
 docker run --rm --env-file .env \
-  -e METRICS_ADDR=0.0.0.0:9090 \
-  -p 127.0.0.1:9090:9090 \
+  -e METRICS_ADDR=0.0.0.0:9091 \
+  -p 127.0.0.1:9091:9091 \
   undermine-tg-bot
 ```
 
 Образ собирается multi-stage, работает от непривилегированного `appuser` и содержит
-`wget` для `HEALTHCHECK` на `http://127.0.0.1:9090/healthz`. Если меняете `METRICS_ADDR`,
-обновите `HEALTHCHECK` в Dockerfile.
+`wget` для `HEALTHCHECK` на `http://127.0.0.1:9091/healthz`. Если меняете `METRICS_ADDR`,
+задайте соответствующий `HEALTHCHECK_URL` в окружении контейнера.
 
 ### Docker Compose рядом с UnderMineApi
 
@@ -170,7 +170,8 @@ services:
       API_BASE_URL: http://api:8080
       API_INTERNAL_TOKEN: ${TelegramBot__InternalToken}
       METRICS_ENABLED: "true"
-      METRICS_ADDR: 0.0.0.0:9090
+      METRICS_ADDR: 0.0.0.0:9091
+      HEALTHCHECK_URL: http://127.0.0.1:9091/healthz
       LOG_FORMAT: json
     networks:
       - backend
@@ -178,8 +179,8 @@ services:
 ```
 
 `backend` — сеть API из `docker-compose.yml` UnderMineApi. Порты бота наружу не
-публикуются. `METRICS_ADDR=0.0.0.0:9090` нужен, если Prometheus работает в другой
-Docker-сети; для одного healthcheck достаточно `127.0.0.1:9090`. Если
+публикуются. `METRICS_ADDR=0.0.0.0:9091` нужен, если Prometheus работает в другой
+Docker-сети; для одного healthcheck достаточно `127.0.0.1:9091`. Если
 `METRICS_ENABLED=false`, HTTP-сервер не поднимается и Docker healthcheck будет
 неуспешным — оставляйте метрики включёнными в контейнере.
 
