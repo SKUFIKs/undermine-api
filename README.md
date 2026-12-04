@@ -1263,7 +1263,7 @@ Vault-ключи:
 `API_INTERNAL_TOKEN` или `TelegramBot__InternalToken` соответствующего окружения.
 
 Сервис `tg-bot` запускается вместе с `api`, ждёт его healthcheck и имеет собственный
-health endpoint на `127.0.0.1:9090/healthz`. На standby/DR бот входит в профиль
+health endpoint на `127.0.0.1:9091/healthz`. На standby/DR бот входит в профиль
 `failover-only` и поднимается вместе с API только при активации узла. Перед миграциями
 Ansible останавливает и API, и бота; при остановке staging перед failover бот staging
 также останавливается. Для ручного compose-запуска есть `deploy/.env.bot.example`.

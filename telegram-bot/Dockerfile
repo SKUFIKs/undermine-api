@@ -23,9 +23,11 @@ COPY --from=build --chown=appuser:appuser /out/undermine-tg-bot /usr/local/bin/u
 
 USER appuser
 
-EXPOSE 9090
+EXPOSE 9091
+
+ENV HEALTHCHECK_URL=http://127.0.0.1:9091/healthz
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1:9090/healthz || exit 1
+    CMD wget -q -O /dev/null "$HEALTHCHECK_URL" || exit 1
 
 ENTRYPOINT ["/usr/local/bin/undermine-tg-bot"]
