@@ -79,6 +79,15 @@ public sealed class TelegramBotOptions
         Enabled && !string.IsNullOrWhiteSpace(NormalizedUsername);
 }
 
+public sealed class ServerStatsOptions
+{
+    public int TimeoutSeconds { get; set; } = 5;
+    public int MaxResponseBytes { get; set; } = 1024 * 1024;
+    public int RetentionDays { get; set; } = 14;
+    public int RetentionIntervalHours { get; set; } = 24;
+    public int MaxSeriesPoints { get; set; } = 400;
+}
+
 public sealed class JavaRuntimeOptions
 {
     public string RootPath { get; set; } = "java";
@@ -153,6 +162,20 @@ public static class StartupOptionsExtensions
                 "TelegramBot:UnverifiedAccountRetentionHours cannot be negative.")
             .Validate(o => o.CleanupIntervalMinutes > 0,
                 "TelegramBot:CleanupIntervalMinutes must be greater than zero.")
+            .ValidateOnStart();
+
+        services.AddOptions<ServerStatsOptions>()
+            .Bind(configuration.GetSection("ServerStats"))
+            .Validate(o => o.TimeoutSeconds is >= 1 and <= 30,
+                "ServerStats:TimeoutSeconds must be between 1 and 30.")
+            .Validate(o => o.MaxResponseBytes is >= 1024 and <= 8 * 1024 * 1024,
+                "ServerStats:MaxResponseBytes must be between 1024 and 8388608.")
+            .Validate(o => o.RetentionDays is >= 0 and <= 365,
+                "ServerStats:RetentionDays must be between 0 and 365.")
+            .Validate(o => o.RetentionIntervalHours is >= 1 and <= 168,
+                "ServerStats:RetentionIntervalHours must be between 1 and 168.")
+            .Validate(o => o.MaxSeriesPoints is >= 50 and <= 2000,
+                "ServerStats:MaxSeriesPoints must be between 50 and 2000.")
             .ValidateOnStart();
 
         services.AddOptions<JavaRuntimeOptions>()

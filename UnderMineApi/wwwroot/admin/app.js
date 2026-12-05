@@ -584,12 +584,8 @@ async function loadServers() {
                 <td>${buildBadge(s.buildId)}</td>
                 <td>${esc(s.ipAddress)}</td>
                 <td><span class="status ${s.isActive ? 'status-active' : 'status-inactive'}">${s.isActive ? 'Active' : 'Inactive'}</span></td>
-                <td>${serverPingBadge(s.status)}</td>
-                <td>${can('servers.edit')
-                    ? `<button class="btn btn-sm" data-action="ping-server" data-id="${s.id}">Ping</button>
-                       <button class="btn btn-sm" data-action="edit-server" data-id="${s.id}">Edit</button>
-                       <button class="btn btn-sm btn-danger" data-action="delete-server" data-id="${s.id}">Delete</button>`
-                    : '—'}</td>
+                <td>${serverPingBadge(s.status, s.averageOnline24h)}</td>
+                <td>${serverActions(s)}</td>
             </tr>
         `).join('');
     } catch (e) {
@@ -598,25 +594,56 @@ async function loadServers() {
     }
 }
 
-function serverPingBadge(status) {
+function serverPingBadge(status, averageOnline24h) {
     if (!status || !status.lastCheckedAt) {
         return '<span class="status status-inactive">Unknown</span>';
     }
 
     if (!status.isOnline) {
         const reason = status.lastError ? ` title="${esc(status.lastError)}"` : '';
-        return `<span class="status status-failed"${reason}>Offline</span>`;
+        const avg = averageOnline24h != null ? `avg 24h ${formatNumber(averageOnline24h, 1)}` : '';
+        return `<span class="status status-failed"${reason}>Offline</span>` +
+            (avg ? `<br><small>${esc(avg)}</small>` : '');
     }
 
     const players = status.playersOnline != null
         ? `${status.playersOnline}${status.playersMax != null ? '/' + status.playersMax : ''}`
         : '';
     const latency = status.latencyMs != null ? `${status.latencyMs} ms` : '';
-    const details = [players, latency].filter(Boolean).join(' · ');
+    const live = [players, latency].filter(Boolean).join(' · ');
+    const tps = status.tps != null ? `TPS ${formatNumber(status.tps, 1)}` : '';
+    const uptime = status.uptimeSeconds ?? status.apiUptimeSeconds;
+    const up = uptime != null ? `up ${fmtPlayTime(uptime)}` : '';
+    const metrics = [tps, up].filter(Boolean).join(' · ');
+    const avg = averageOnline24h != null ? `avg 24h ${formatNumber(averageOnline24h, 1)}` : '';
     const title = [status.versionName, status.motd].filter(Boolean).join(' — ');
+    const stale = status.metricsError
+        ? `<br><small class="stats-stale" title="${esc(status.metricsError)}">metrics stale</small>`
+        : '';
 
     return `<span class="status status-active"${title ? ` title="${esc(title)}"` : ''}>Online</span>` +
-        (details ? `<br><small>${esc(details)}</small>` : '');
+        (live ? `<br><small>${esc(live)}</small>` : '') +
+        (metrics ? `<br><small>${esc(metrics)}</small>` : '') +
+        (avg ? `<br><small>${esc(avg)}</small>` : '') +
+        stale;
+}
+
+function formatNumber(value, decimals) {
+    if (value === null || value === undefined || isNaN(Number(value))) return '—';
+    return Number(value).toFixed(decimals);
+}
+
+function serverActions(server) {
+    const buttons = [];
+    if (can('servers.view')) {
+        buttons.push(`<button class="btn btn-sm" data-action="server-stats" data-id="${server.id}">Stats</button>`);
+    }
+    if (can('servers.edit')) {
+        buttons.push(`<button class="btn btn-sm" data-action="ping-server" data-id="${server.id}">Ping</button>`);
+        buttons.push(`<button class="btn btn-sm" data-action="edit-server" data-id="${server.id}">Edit</button>`);
+        buttons.push(`<button class="btn btn-sm btn-danger" data-action="delete-server" data-id="${server.id}">Delete</button>`);
+    }
+    return buttons.length ? buttons.join(' ') : '—';
 }
 
 async function pingServer(id) {
@@ -626,7 +653,13 @@ async function pingServer(id) {
             const players = status.playersMax != null
                 ? `${status.playersOnline ?? '?'}/${status.playersMax}`
                 : `${status.playersOnline ?? '?'}`;
-            toast('success', `${status.serverName}: online, ${players} players, ${status.latencyMs ?? '?'} ms`);
+            const extras = [
+                status.tps != null ? `TPS ${formatNumber(status.tps, 1)}` : '',
+                (status.uptimeSeconds ?? status.apiUptimeSeconds) != null
+                    ? `up ${fmtUptime(status.uptimeSeconds ?? status.apiUptimeSeconds)}`
+                    : ''
+            ].filter(Boolean).join(', ');
+            toast('success', `${status.serverName}: online, ${players} players, ${status.latencyMs ?? '?'} ms${extras ? ', ' + extras : ''}`);
         } else {
             toast('error', `${status.serverName}: ${status.lastError || 'offline'}`);
         }
@@ -634,6 +667,237 @@ async function pingServer(id) {
     } catch (e) {
         toast('error', 'Ping failed: ' + e.message);
     }
+}
+
+function fmtUptime(seconds) {
+    if (seconds === null || seconds === undefined) return '—';
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    if (days > 0) return `${days}d ${hours}h`;
+    if (hours > 0) return `${hours}h ${minutes}m`;
+    if (minutes > 0) return `${minutes}m`;
+    return `${total}s`;
+}
+
+function statCard(label, value, hint) {
+    return `<div class="stat-card">
+        <h3>${esc(label)}</h3>
+        <p>${esc(value)}</p>
+        ${hint ? `<small class="stat-hint">${esc(hint)}</small>` : ''}
+    </div>`;
+}
+
+async function serverStats(id, hours) {
+    hours = Number(hours) || 24;
+    showModal('<h3>Server statistics</h3><p class="muted">Loading…</p>');
+    document.getElementById('modal').classList.add('wide');
+
+    try {
+        const stats = await api(`/admin/servers/${id}/stats?hours=${hours}`);
+        renderServerStats(stats, hours);
+    } catch (e) {
+        showModal(`<h3>Server statistics</h3>
+            <p class="stats-alert">${esc(e.message)}</p>
+            <div class="btn-group"><button class="btn" data-action="close-modal">Close</button></div>`);
+        document.getElementById('modal').classList.add('wide');
+    }
+}
+
+function renderServerStats(stats, hours) {
+    const summary = stats.summary || {};
+    const uptime = stats.uptimeSeconds ?? stats.apiUptimeSeconds;
+    const uptimeHint = stats.uptimeSeconds != null ? 'process uptime' : 'API-observed online time';
+    const windowLabel = hours === 168 ? '7 days' : `${hours} hour${hours === 1 ? '' : 's'}`;
+    const stateClass = stats.isOnline ? 'status-active' : 'status-failed';
+    const metricsNote = !stats.metricsConfigured
+        ? '<p class="hint">TPS and process uptime need a Prometheus exporter URL. Set it in <strong>Edit</strong>; players and latency are still collected over SLP.</p>'
+        : (stats.metricsError
+            ? `<p class="stats-alert">Metrics: ${esc(stats.metricsError)}</p>`
+            : '');
+
+    const html = `
+        <h3>${esc(stats.serverName)} <span class="status ${stateClass}">${stats.isOnline ? 'Online' : 'Offline'}</span></h3>
+        <p class="muted">${esc(stats.address)} · ${esc(windowLabel)} window · ${summary.sampleCount || 0} samples</p>
+        ${metricsNote}
+
+        <div class="stats-grid server-stats-cards">
+            ${statCard('Players', `${stats.playersOnline ?? '—'} / ${stats.playersMax ?? '—'}`, 'current')}
+            ${statCard('TPS', formatNumber(stats.tps, 1), 'current')}
+            ${statCard('MSPT', formatNumber(stats.mspt, 1), 'milliseconds per tick')}
+            ${statCard('Uptime', fmtUptime(uptime), uptimeHint)}
+            ${statCard('Average online', formatNumber(summary.averageOnline, 1), windowLabel)}
+            ${statCard('Peak online', summary.peakOnline ?? '—', windowLabel)}
+            ${statCard('Uptime', summary.uptimePercent != null ? `${formatNumber(summary.uptimePercent, 1)}%` : '—', `${windowLabel} online share`)}
+            ${statCard('Average TPS', formatNumber(summary.averageTps, 1), summary.minTps != null ? `min ${formatNumber(summary.minTps, 1)}` : windowLabel)}
+            ${statCard('Latency', stats.latencyMs != null ? `${stats.latencyMs} ms` : '—', 'last SLP check')}
+        </div>
+
+        <div class="stats-charts">
+            <div class="stats-chart"><h4>Players online</h4><div id="stats-chart-players"></div></div>
+            <div class="stats-chart"><h4>TPS</h4><div id="stats-chart-tps"></div></div>
+            <div class="stats-chart"><h4>Uptime</h4><div id="stats-chart-uptime"></div></div>
+            <div class="stats-chart"><h4>Latency</h4><div id="stats-chart-latency"></div></div>
+        </div>
+
+        <div class="detail-grid stats-details">
+            <div><span class="detail-label">Version</span>${esc(stats.versionName || '—')}</div>
+            <div><span class="detail-label">MOTD</span>${esc(stats.motd || '—')}</div>
+            <div><span class="detail-label">Online since</span>${stats.onlineSince ? fmtDate(stats.onlineSince) : '—'}</div>
+            <div><span class="detail-label">Last check</span>${fmtDate(stats.lastCheckedAt)}</div>
+            <div><span class="detail-label">Metrics checked</span>${fmtDate(stats.metricsCheckedAt)}</div>
+            <div><span class="detail-label">Metrics last success</span>${fmtDate(stats.metricsLastSuccessAt)}</div>
+            <div><span class="detail-label">Metrics URL</span>${esc(stats.metricsUrl || 'not configured')}</div>
+            <div><span class="detail-label">Metrics error</span>${esc(stats.metricsError || '—')}</div>
+        </div>
+
+        <div class="stats-window">
+            <span class="muted">Window:</span>
+            ${[[1, '1h'], [6, '6h'], [24, '24h'], [168, '7d']].map(([value, label]) =>
+                `<button class="btn btn-sm ${value === hours ? 'btn-primary' : ''}" data-action="server-stats-window" data-id="${stats.serverId}" data-hours="${value}">${label}</button>`
+            ).join('')}
+            <span class="spacer"></span>
+            ${can('servers.edit')
+                ? `<button class="btn btn-sm btn-primary" data-action="refresh-server-stats" data-id="${stats.serverId}" data-hours="${hours}">Refresh now</button>`
+                : ''}
+        </div>
+        <div class="btn-group">
+            <button class="btn" data-action="close-modal">Close</button>
+        </div>
+    `;
+
+    showModal(html);
+    document.getElementById('modal').classList.add('wide');
+
+    const maxPlayers = stats.playersMax && stats.playersMax > 0 ? stats.playersMax : null;
+    renderStatsChart('stats-chart-players', stats.series, p => p.playersOnline, {
+        color: '#C76029',
+        min: 0,
+        max: maxPlayers,
+        format: v => String(Math.round(v))
+    });
+    renderStatsChart('stats-chart-tps', stats.series, p => p.tps, {
+        color: '#4CAF50',
+        min: 0,
+        max: 20,
+        format: v => formatNumber(v, 1)
+    });
+    renderStatsChart('stats-chart-uptime', stats.series, p => {
+        const value = p.uptimeSeconds ?? p.apiUptimeSeconds;
+        return value != null ? value / 3600 : null;
+    }, {
+        color: '#5B9BD5',
+        min: 0,
+        format: v => `${formatNumber(v, 1)}h`
+    });
+    renderStatsChart('stats-chart-latency', stats.series, p => p.latencyMs, {
+        color: '#E0A800',
+        min: 0,
+        format: v => `${Math.round(v)} ms`
+    });
+}
+
+async function refreshServerStats(id, hours) {
+    const button = document.querySelector('#modal-body [data-action="refresh-server-stats"]');
+    if (button) {
+        button.disabled = true;
+        button.textContent = 'Refreshing…';
+    }
+
+    try {
+        const stats = await api(`/admin/servers/${id}/stats/refresh?hours=${hours}`, { method: 'POST' });
+        renderServerStats(stats, Number(hours) || 24);
+        await loadServers();
+        toast('success', 'Server statistics refreshed.');
+    } catch (e) {
+        toast('error', 'Stats refresh failed: ' + e.message);
+        if (button) {
+            button.disabled = false;
+            button.textContent = 'Refresh now';
+        }
+    }
+}
+
+function renderStatsChart(containerId, points, getValue, options) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+
+    const data = (points || [])
+        .map(p => ({ t: Number(p.timestamp) * 1000, v: getValue(p) }))
+        .filter(p => Number.isFinite(p.t));
+    const present = data.filter(p => p.v !== null && p.v !== undefined && Number.isFinite(Number(p.v)));
+    if (!present.length) {
+        el.innerHTML = '<div class="chart-empty">No samples yet</div>';
+        return;
+    }
+
+    const width = 680;
+    const height = 190;
+    const pad = { left: 46, right: 14, top: 12, bottom: 24 };
+    const minT = data[0].t;
+    const maxT = data[data.length - 1].t;
+    const values = present.map(p => Number(p.v));
+    let minV = options.min != null ? options.min : Math.min(...values);
+    let maxV = options.max != null ? options.max : Math.max(...values);
+    if (maxV <= minV) maxV = minV + 1;
+
+    if (options.min == null) {
+        const padV = (maxV - minV) * 0.08;
+        minV -= padV;
+        maxV += padV;
+    }
+
+    const plotW = width - pad.left - pad.right;
+    const plotH = height - pad.top - pad.bottom;
+    const x = t => pad.left + (maxT === minT ? plotW / 2 : ((t - minT) / (maxT - minT)) * plotW);
+    const y = v => pad.top + (1 - ((v - minV) / (maxV - minV))) * plotH;
+    const format = options.format || (v => formatNumber(v, 1));
+    const span = maxT - minT;
+
+    const grid = [0, 0.25, 0.5, 0.75, 1].map(ratio => {
+        const gy = pad.top + plotH * ratio;
+        const value = maxV - (maxV - minV) * ratio;
+        return `<line class="chart-grid" x1="${pad.left}" y1="${gy}" x2="${width - pad.right}" y2="${gy}"/>` +
+            `<text class="chart-axis" x="${pad.left - 6}" y="${gy + 3}" text-anchor="end">${esc(format(value))}</text>`;
+    }).join('');
+
+    let path = '';
+    let drawing = false;
+    for (const point of data) {
+        if (point.v === null || point.v === undefined || !Number.isFinite(Number(point.v))) {
+            drawing = false;
+            continue;
+        }
+
+        const px = x(point.t);
+        const py = y(Number(point.v));
+        path += `${drawing ? ' L' : ' M'}${px.toFixed(1)},${py.toFixed(1)}`;
+        drawing = true;
+    }
+
+    const last = present[present.length - 1];
+    const lastX = x(last.t);
+    const lastY = y(Number(last.v));
+    const timeLabel = value => fmtChartTime(value, span);
+
+    el.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="statistics chart" style="color: ${options.color || '#C76029'}">
+        ${grid}
+        <path d="${path}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+        <circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="3.5" fill="currentColor"/>
+        <text class="chart-last" x="${lastX.toFixed(1)}" y="${Math.max(12, lastY - 8).toFixed(1)}" text-anchor="end">${esc(format(Number(last.v)))}</text>
+        <text class="chart-axis" x="${pad.left}" y="${height - 5}" text-anchor="start">${esc(timeLabel(minT))}</text>
+        <text class="chart-axis" x="${width - pad.right}" y="${height - 5}" text-anchor="end">${esc(timeLabel(maxT))}</text>
+    </svg>`;
+}
+
+function fmtChartTime(value, spanMs) {
+    const date = new Date(value);
+    if (isNaN(date.getTime())) return '';
+    if (spanMs > 2 * 86400000) {
+        return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    }
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 // ---------- presets ----------
@@ -1111,6 +1375,15 @@ function serverModal(server, builds) {
             <label>IP / Host</label>
             <input type="text" id="server-ip" placeholder="play.example.com" value="${esc(s.ipAddress)}">
         </div>
+        <div class="form-group">
+            <label>Metrics URL (optional)</label>
+            <input type="text" id="server-metrics-url" placeholder="https://play.example.com:49155/metrics" value="${esc(s.metricsUrl || '')}">
+            <p class="hint">Prometheus exporter endpoint. Provides TPS, MSPT and process uptime; without it only Server List Ping data is collected.</p>
+        </div>
+        <div class="form-group check-row">
+            <input type="checkbox" id="server-metrics-insecure" ${s.metricsSkipTlsVerify ? 'checked' : ''}>
+            <label for="server-metrics-insecure" class="inline">Allow self-signed certificate</label>
+        </div>
         <div class="form-group check-row">
             <input type="checkbox" id="server-active" ${s.isActive === false ? '' : 'checked'}>
             <label for="server-active" class="inline">Visible to players</label>
@@ -1171,6 +1444,8 @@ async function saveServer(id) {
         appVersion: val('server-version'),
         loaderType: val('server-loader'),
         ipAddress: val('server-ip'),
+        metricsUrl: val('server-metrics-url'),
+        metricsSkipTlsVerify: document.getElementById('server-metrics-insecure').checked,
         typeVersion: val('server-loader-version'),
         isActive: document.getElementById('server-active').checked,
         // null -> auto (newest matching build), '' -> no manifest, buildId -> pinned build.
@@ -3561,6 +3836,9 @@ document.addEventListener('click', (event) => {
         case 'editor-row-menu': showEditorRowMenu(button); break;
         case 'edit-server': editServer(Number(button.dataset.id)); break;
         case 'ping-server': pingServer(Number(button.dataset.id)); break;
+        case 'server-stats': serverStats(Number(button.dataset.id)); break;
+        case 'server-stats-window': serverStats(Number(button.dataset.id), Number(button.dataset.hours)); break;
+        case 'refresh-server-stats': refreshServerStats(Number(button.dataset.id), Number(button.dataset.hours)); break;
         case 'delete-server': deleteServer(Number(button.dataset.id)); break;
         case 'edit-preset': editPreset(Number(button.dataset.id)); break;
         case 'manage-preset-mods': managePresetMods(Number(button.dataset.id)); break;

@@ -26,6 +26,7 @@
 - [Первый вход в админку](#первый-вход-в-админку)
 - [Конфигурация](#конфигурация)
 - [Мониторинг серверов (Server List Ping)](#мониторинг-серверов-server-list-ping)
+- [Статистика серверов (Prometheus exporter)](#статистика-серверов-prometheus-exporter)
 - [Структура проекта](#структура-проекта)
 - [API: общие правила](#api-общие-правила)
 - [API: эндпоинты](#api-эндпоинты)
@@ -68,9 +69,11 @@
 - Регистрация серверов с версией игры, загрузчиком и версией загрузчика.
 - Публичный манифест клиента для каждого сервера (см. [привязку сборок](#привязка-сборки-ксерверу)).
 - Кеширование каталога в памяти и (опционально) в Redis с автоматическим обновлением.
-- **Мониторинг доступности**: фоновый Minecraft Server List Ping получает online/offline,
-  число игроков, версию, MOTD и задержку; статус виден в админке, доступен через
-  `/api/v1.0/servers/status` и обновляется кнопкой **Ping**.
+- **Мониторинг доступности и статистики**: фоновый Minecraft Server List Ping получает
+  online/offline, число игроков, версию, MOTD и задержку; опциональный Prometheus exporter
+  добавляет TPS, MSPT и process uptime. API хранит историю сэмплов, считает средний/пиковый
+  онлайн и uptime %, а админка показывает карточки и графики. Статус доступен через
+  `/api/v1.0/servers/status` и обновляется кнопками **Ping** / **Stats → Refresh now**.
 
 ### Система сборок
 
@@ -399,6 +402,36 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 статус доступен и для скрытых серверов. На standby/DR репликах оставьте
 `ServerPing__WorkerEnabled=false`, чтобы не дублировать запросы.
 
+### Статистика серверов (Prometheus exporter)
+
+Каждому серверу можно указать **Metrics URL** — HTTP(S)-эндпоинт Prometheus-экспортёра.
+API сам scrape-ит его при каждом цикле и сохраняет сэмплы в `server_metric_samples`.
+Поддерживаются оба распространённых варианта:
+
+- мод `cpburnz/minecraft-prometheus-exporter` (`mc_player_list`,
+  `mc_server_tick_seconds_count/sum`, `process_start_time_seconds`);
+- Paper-плагин с `mc_tps{window="1m"}`, `mc_mspt_milliseconds`,
+  `mc_players_online` и `mc_players_max`.
+
+TPS считается из `mc_tps`, а при его отсутствии — из дельты
+`mc_server_tick_seconds_count/sum` между scrape-ами; первый scrape использует среднее
+за время жизни процесса. Uptime берётся из `process_start_time_seconds` /
+`mc_uptime_seconds`, а если экспортёра нет — показывается uptime, замеченный API.
+
+| Параметр | Описание | По умолчанию |
+|---|---|---|
+| `ServerStats__TimeoutSeconds` | Таймаут scrape-запроса к экспортёру (1–30) | `5` |
+| `ServerStats__MaxResponseBytes` | Максимальный размер ответа (1 КБ–8 МБ) | `1048576` |
+| `ServerStats__RetentionDays` | Сколько дней хранить сэмплы (`0` — не удалять) | `14` |
+| `ServerStats__RetentionIntervalHours` | Интервал очистки старых сэмплов (1–168) | `24` |
+| `ServerStats__MaxSeriesPoints` | Максимум точек в серии для графиков (50–2000) | `400` |
+
+Средний онлайн, пиковый онлайн и uptime % считаются по сэмплам за выбранное окно
+(1 ч / 6 ч / 24 ч / 7 дней). Если экспортёр закрыт self-signed TLS или allowlist’ом,
+включите **Allow self-signed certificate** в настройках сервера и разрешите IP API в
+allowlist reverse-proxy экспортёра. При недоступном Metrics URL SLP-статистика
+(игроки, latency, online/offline) продолжает собираться.
+
 ### Первый админ
 
 | Параметр | Описание | По умолчанию |
@@ -528,8 +561,12 @@ undermine-api/
 │   │   ├── ConfigCacheService.cs          # кеш серверов и флага maintenance
 │   │   ├── ConfigUpdateService.cs         # фоновое обновление кеша
 │   │   ├── MinecraftServerPingService.cs  # Minecraft Server List Ping
-│   │   ├── ServerStatusService.cs         # статусы серверов и upsert
+│   │   ├── MinecraftMetricsService.cs     # scrape Prometheus-экспортёра
+│   │   ├── MinecraftMetricsParser.cs      # разбор mc_* метрик
+│   │   ├── ServerStatusService.cs         # статусы, метрики и сэмплы
 │   │   ├── ServerStatusMonitorService.cs  # фоновый цикл мониторинга
+│   │   ├── ServerStatsService.cs          # агрегаты и серии для графиков
+│   │   ├── ServerStatsRetentionService.cs # очистка старых сэмплов
 │   │   ├── AdminAuditService.cs           # аудит действий и лента Activity
 │   │   ├── MetricsSnapshotService.cs      # gauges из БД/S3/Redis для Prometheus
 │   │   ├── Metrics/AppMetrics.cs          # определения counter/histogram/gauge
@@ -579,6 +616,7 @@ undermine-api/
 │   │   ├── ServerManifest.cs                # server_manifests
 │   │   ├── ServerConfigDetails.cs           # server_configs
 │   │   ├── ServerStatus.cs                  # server_statuses
+│   │   ├── ServerMetricSample.cs            # server_metric_samples
 │   │   ├── GlobalSettings.cs                # global_settings
 │   │   ├── AdminAudit.cs                    # admin_audits
 │   │   ├── ClientReport.cs                  # client_reports + client_report_files
@@ -589,7 +627,8 @@ undermine-api/
 │   │   ├── AdminDto.cs               # бан, серверы, статистика, роли
 │   │   ├── AdminActivityDto.cs       # журнал Activity и сводка
 │   │   ├── ServerDTO.cs              # публичный список серверов
-│   │   ├── ServerStatusDto.cs        # статус Server List Ping
+│   │   ├── ServerStatusDto.cs        # статус SLP и текущие метрики
+│   │   ├── ServerStatsDto.cs         # агрегаты и серия для графиков
 │   │   ├── BuildDto.cs               # сборки, логи, клиентский манифест
 │   │   ├── BuildEditorDto.cs         # файловый редактор сборок
 │   │   ├── BuildManifestDto.cs       # манифест сервера + политики синхронизации
@@ -856,7 +895,7 @@ Minecraft-файл. Файлы хранятся в PostgreSQL и доступн�
 |---|---|---|---|
 | `GET` | `/api/v1.0/servers` | авторизован | Список **активных** серверов |
 | `GET` | `/api/v1.0/servers/{id}` | авторизован | Детали сервера |
-| `GET` | `/api/v1.0/servers/status` | авторизован | Последний Server List Ping для активных серверов |
+| `GET` | `/api/v1.0/servers/status` | авторизован | Последний Server List Ping и текущие метрики активных серверов |
 | `GET` | `/api/v1.0/servers/{id}/manifest` | **анонимно** | Клиентский манифест сервера |
 
 ```json
@@ -868,11 +907,17 @@ Minecraft-файл. Файлы хранятся в PostgreSQL и доступн�
 [ { "serverId": 1, "serverName": "main", "address": "93.90.233.165:25565",
     "isOnline": true, "playersOnline": 7, "playersMax": 20,
     "versionName": "1.21.1", "motd": "UnderMine", "latencyMs": 42,
-    "lastCheckedAt": 1796400000, "lastSuccessAt": 1796400000, "lastError": null } ]
+    "lastCheckedAt": 1796400000, "lastSuccessAt": 1796400000, "lastError": null,
+    "metricsConfigured": true, "tps": 19.8, "mspt": 50.5,
+    "uptimeSeconds": 259200, "apiUptimeSeconds": 259200,
+    "onlineSince": 1796140800, "metricsCheckedAt": 1796400000,
+    "metricsLastSuccessAt": 1796400000, "metricsError": null } ]
 ```
 
 `servers/status` возвращает и серверы, которые ещё ни разу не проверялись:
-`isOnline=false`, `lastCheckedAt=null`, `lastError=null`.
+`isOnline=false`, `lastCheckedAt=null`, `lastError=null`. Если Metrics URL не задан,
+`metricsConfigured=false`, а `tps`/`uptimeSeconds` равны `null`; `apiUptimeSeconds`
+продолжает работать по данным SLP.
 
 ### Версии (для админ-панели)
 
@@ -1061,6 +1106,8 @@ curl -X POST http://localhost:8080/api/v1.0/admin/users/42/ban \
 | `POST` | `/api/v1.0/admin/servers` | Создать сервер |
 | `PUT` | `/api/v1.0/admin/servers/{id}` | Обновить сервер |
 | `POST` | `/api/v1.0/admin/servers/{id}/ping` | Принудительно пропинговать сервер и вернуть статус |
+| `GET` | `/api/v1.0/admin/servers/{id}/stats?hours=24` | Текущая статистика, агрегаты и серия для графиков |
+| `POST` | `/api/v1.0/admin/servers/{id}/stats/refresh?hours=24` | Пропинговать сервер, scrape-нуть метрики и вернуть статистику |
 | `DELETE` | `/api/v1.0/admin/servers/{id}` | Удалить сервер |
 | `POST` | `/api/v1.0/admin/status/maintenance?enabled=true` | Включить/выключить техработы |
 | `GET` | `/api/v1.0/admin/status/maintenance` | Текущее состояние |
@@ -1072,10 +1119,14 @@ curl -X POST http://localhost:8080/api/v1.0/admin/users/42/ban \
 
 ```json
 { "serverName": "Main", "appVersion": "1.21.1", "loaderType": "neoforge",
-  "typeVersion": "21.1.256", "ipAddress": "127.0.0.1", "isActive": true, "buildId": null }
+  "typeVersion": "21.1.256", "ipAddress": "127.0.0.1", "isActive": true,
+  "buildId": null, "metricsUrl": "https://93.90.233.165:49155/metrics",
+  "metricsSkipTlsVerify": true }
 ```
 
 Имя сервера уникально (без учёта регистра). Пустое `ipAddress` превращается в `127.0.0.1`.
+`metricsUrl` — необязательный абсолютный HTTP(S)-URL без credentials; при указании API
+начинает собирать TPS, MSPT и process uptime с Prometheus-экспортёра.
 
 ### Администрирование: пресеты сборок
 
@@ -1337,8 +1388,12 @@ Ansible останавливает и API, и бота; при остановк�
 | `ConfigCacheService` | Кеш активных серверов и флага maintenance (+ зеркало в Redis) |
 | `ConfigUpdateService` | Фоновое обновление кеша раз в минуту и рассылка в Redis |
 | `MinecraftServerPingService` | TCP Server List Ping (handshake, status request, JSON, VarInt) |
-| `ServerStatusService` | Пинг одного/всех серверов и upsert `server_statuses` |
+| `MinecraftMetricsService` | Scrape Prometheus-экспортёра: TPS, MSPT, uptime, игроки |
+| `MinecraftMetricsParser` | Разбор Prometheus text format (`mc_*`, `process_start_time_seconds`) |
+| `ServerStatusService` | Пинг, scrape метрик, upsert `server_statuses` и сэмплы |
 | `ServerStatusMonitorService` | Фоновый цикл мониторинга с интервалом и concurrency |
+| `ServerStatsService` | Агрегаты за окно и downsampling серий для графиков |
+| `ServerStatsRetentionService` | Очистка `server_metric_samples` по `ServerStats__RetentionDays` |
 | `AdminAuditService` | Запись действий админов; лента для Activity; ошибки аудита не ломают запрос |
 | `ClientReportService` | Валидация краш-репортов, согласие, лимиты файлов, хранение в PostgreSQL |
 | `ClientReportRetentionService` | Фоновая очистка старых краш-репортов (`Reports__RetentionDays`) |
@@ -1667,7 +1722,7 @@ CORS-заголовками для лаунчера. URL собираются н
 | Вкладка | Возможности |
 |---|---|
 | **Dashboard** | Сводка: пользователи, активные серверы, сборки, режим техработ |
-| **Servers** | Создание, редактирование, удаление серверов; привязка сборки; вкл/выкл; online/offline, игроки и latency из Server List Ping, кнопка **Ping** |
+| **Servers** | Создание, редактирование, удаление серверов; привязка сборки; вкл/выкл; Metrics URL; online/offline, игроки, latency, TPS и uptime из SLP/экспортёра; кнопки **Ping** и **Stats** с карточками (средний/пиковый онлайн, uptime %, MSPT) и графиками за 1 ч / 6 ч / 24 ч / 7 дней |
 | **Builds** | Создание сборки, импорт модпаков (Modrinth и CurseForge), прогресс-бар, живой журнал, файловый редактор с drag-and-drop, удаление |
 | **Presets** | Пресеты сборок и их моды (поиск в Modrinth, загрузка своих файлов) |
 | **Reports** | Краш-репорты лаунчера/Minecraft: фильтры, статусы, заметки, просмотр и скачивание логов |
@@ -1705,9 +1760,10 @@ CORS-заголовками для лаунчера. URL собираются н
 | `user_bans` | Баны | `user_id` (FK), `reason` (10–2000 символов), `banned_by`, `created_at`, `expires_at` (NULL — навсегда), `is_active` |
 | `user_ban_evidence` | Доказательства бана | `ban_id` (FK), `file_name`, `content_type`, `size`, `sha256`, `data` (bytea), `created_at` |
 | `role_permissions` | Права ролей | `(role, permission)` — PK; для `moderator` и `user` |
-| `server_manifests` | Игровые серверы | `id`, `name` (уникально), `type` (загрузчик), `app_version` (версия игры), `ip_address`, `is_active`, `build_manifest` (text), `build_id` (привязка сборки, максимум 64) |
+| `server_manifests` | Игровые серверы | `id`, `name` (уникально), `type` (загрузчик), `app_version` (версия игры), `ip_address`, `is_active`, `build_manifest` (text), `build_id` (привязка сборки, максимум 64), `metrics_url` (максимум 500), `metrics_skip_tls_verify` |
 | `server_configs` | Настройки сервера | `server_id` (PK и FK), `type_version` (версия загрузчика), `config_hash_sum` |
-| `server_statuses` | Последний Server List Ping | `server_id` (PK и FK), `is_online`, `players_online`, `players_max`, `version_name`, `motd`, `latency_ms`, `last_checked_at`, `last_success_at`, `last_error` |
+| `server_statuses` | Последний SLP и метрики | `server_id` (PK и FK), `is_online`, `players_online`, `players_max`, `version_name`, `motd`, `latency_ms`, `last_checked_at`, `last_success_at`, `last_error`, `tps`, `mspt`, `uptime_seconds`, `online_since`, `metrics_checked_at`, `metrics_last_success_at`, `metrics_error`, `tick_count`, `tick_sum` |
+| `server_metric_samples` | История метрик для графиков | `id`, `server_id` (FK), `recorded_at`, `is_online`, `players_online`, `players_max`, `tps`, `mspt`, `uptime_seconds`, `api_uptime_seconds`, `latency_ms`; индексы `(server_id, recorded_at)` и `recorded_at` |
 | `global_settings` | Глобальные настройки | `setting_key` (PK), `setting_value` (в том числе `Maintenance`) |
 | `admin_audits` | Аудит действий админов | `actor`, `action`, `target_type`, `target_id`, `details`, `created_at` (индекс для Activity) |
 | `client_reports` | Краш-репорты лаунчера/Minecraft | `user_id` (FK, nullable), `device_id`, `kind`, `title`, `summary`, версии/ОС, `status`, `admin_note`, `consent_version`, `created_at`, `resolved_at`, `resolved_by`, `ip` |
@@ -1730,6 +1786,7 @@ user_bans      1─N  user_ban_evidence    (каскадное удаление)
 client_reports 1─N  client_report_files  (каскадное удаление)
 server_manifests 1─1 server_configs      (каскадное удаление)
 server_manifests 1─1 server_statuses     (каскадное удаление)
+server_manifests 1─N server_metric_samples (каскадное удаление)
 build_presets  1─N  build_preset_mods    (каскадное удаление)
 build_instances 1─N  build_files          (каскадное удаление)
 build_instances 1─N  build_logs           (каскадное удаление)
@@ -2018,8 +2075,10 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 | `20261122150102_AddAdminAuditActivityIndex` | Индекс `admin_audits.created_at` для Activity |
 | `20261122151511_AddBanEvidence` | Доказательства бана в `user_ban_evidence` |
 | `20261123092735_AddClientReports` | Краш-репорты, вложения и права `reports.view/manage` |
-| `20261205070525_AddServerStatuses` | Статусы Server List Ping в `server_statuses` |
 | `20261203133337_AddTelegramVerification` | Telegram-верификация: поля `user_accounts`, таблица `telegram_verifications`, backfill существующих аккаунтов |
+| `20261205070525_AddServerStatuses` | Статусы Server List Ping в `server_statuses` |
+| `20261205072951_AddServerStatistics` | Метрики серверов: поля статуса, `metrics_url`, `server_metric_samples` |
+| `20261205073215_AddServerMetricSampleTimeIndex` | Индекс `server_metric_samples.recorded_at` для ретеншена и агрегатов |
 
 > Миграции применяются автоматически при старте с ретраями
 > (`Database__MigrateRetries` / `Database__MigrateRetryDelaySeconds`). Если все попытки
@@ -2159,9 +2218,10 @@ Ansible-деплой запускается из GitHub Environments `staging` �
 
 ### Тесты
 
-В решении **151 тест** (xUnit + in-memory SQLite): auth, безопасность, статистика,
+В решении **163 теста** (xUnit + in-memory SQLite): auth, безопасность, статистика,
 удаление аккаунтов, баны с доказательствами, права ролей, краш-репорты, Telegram-
-верификация, редактор сборок, статусы серверов, аудит и инфраструктурные проверки.
+верификация, редактор сборок, статусы и метрики серверов, аудит и инфраструктурные
+проверки.
 
 Полный прогон одной командой (restore → build → test, выход с ошибкой при первом сбое):
 
@@ -2260,8 +2320,14 @@ dotnet list package --vulnerable
   `S3__ManageBucket` и публичный `S3__CdnBaseUrl`.
 - **Server List Ping не резолвит SRV-записи** `_minecraft._tcp`. Если сервер использует
   SRV, укажите конечный хост и порт в `ip_address` явно (`host:port`).
-- **Хранится только последний статус сервера**, без истории uptime/игроков. Для
-  истории нужна отдельная таблица сэмплов или внешняя TSDB.
+- **TPS и process uptime доступны только при настроенном Metrics URL.** SLP не отдаёт
+  TPS; без экспортёра видны игроки, latency, online/offline и uptime, замеченный API.
+- **История метрик хранится сэмплами** с шагом цикла мониторинга (по умолчанию 30 с) и
+  ограничена `ServerStats__RetentionDays` (14 дней по умолчанию). Это не замена
+  Prometheus/TSDB для долгосрочной истории.
+- **Экспортёр может быть закрыт self-signed TLS и allowlist’ом.** Включите
+  **Allow self-signed certificate** и добавьте IP API в allowlist reverse-proxy
+  экспортёра, иначе scrape будет падать с TLS/HTTP ошибкой.
 
 ---
 

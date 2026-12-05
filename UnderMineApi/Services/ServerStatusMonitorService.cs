@@ -6,9 +6,10 @@ using Microsoft.Extensions.Logging;
 namespace UnderMineApi.Services;
 
 /// <summary>
-/// Periodically pings configured Minecraft servers and updates <c>server_statuses</c>.
-/// Only one API node should run the monitor; <c>ServerPing:WorkerEnabled</c> defaults
-/// to <c>Build:WorkerEnabled</c> so standby/DR replicas stay quiet.
+/// Periodically pings configured Minecraft servers, scrapes optional Prometheus exporter
+/// metrics and updates <c>server_statuses</c> plus <c>server_metric_samples</c>. Only one API
+/// node should run the monitor; <c>ServerPing:WorkerEnabled</c> defaults to
+/// <c>Build:WorkerEnabled</c> so standby/DR replicas stay quiet.
 /// </summary>
 public sealed class ServerStatusMonitorService : BackgroundService
 {

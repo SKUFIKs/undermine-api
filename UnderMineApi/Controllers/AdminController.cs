@@ -31,6 +31,7 @@ namespace UnderMineApi.Controllers
         private readonly AdminAuditService _audit;
         private readonly BanEvidenceService _banEvidence;
         private readonly ServerStatusService _serverStatus;
+        private readonly ServerStatsService _serverStats;
 
         public AdminController(ILogger<AdminController> logger,
                                ConfigCacheService cache,
@@ -39,7 +40,8 @@ namespace UnderMineApi.Controllers
                                IServerService serverService,
                                AdminAuditService audit,
                                BanEvidenceService banEvidence,
-                               ServerStatusService serverStatus)
+                               ServerStatusService serverStatus,
+                               ServerStatsService serverStats)
         {
             _logger = logger;
             _cache = cache;
@@ -49,6 +51,7 @@ namespace UnderMineApi.Controllers
             _audit = audit;
             _banEvidence = banEvidence;
             _serverStatus = serverStatus;
+            _serverStats = serverStats;
         }
 
         private string GetActor() => LogSanitizer.Clean(User?.Identity?.Name ?? User?.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value ?? "system");
@@ -498,6 +501,15 @@ namespace UnderMineApi.Controllers
                         return BadRequest(new { Error = error, Message = "The selected build does not exist or is not completed yet." });
                     }
 
+                    if (error == "INVALID_METRICS_URL")
+                    {
+                        return BadRequest(new
+                        {
+                            Error = error,
+                            Message = "Metrics URL must be an absolute HTTP or HTTPS URL without credentials."
+                        });
+                    }
+
                     _logger.LogError("Admin {Actor} failed to create server {ServerName}: {Error}", actor, LogSanitizer.Clean(dto.ServerName), LogSanitizer.Clean(error));
                     return StatusCode(500, new { Error = "INTERNAL_ERROR" });
                 }
@@ -546,6 +558,37 @@ namespace UnderMineApi.Controllers
             }
 
             return Ok(status);
+        }
+
+        [HttpGet("servers/{id:long}/stats")]
+        [Authorize(Policy = Permissions.ServersView)]
+        public async Task<IActionResult> GetServerStats(
+            long id,
+            [FromQuery] int hours = 24,
+            CancellationToken cancellationToken = default)
+        {
+            var stats = await _serverStats.GetStatsAsync(id, hours, cancellationToken);
+            if (stats == null)
+                return NotFound(new { Error = "SERVER_NOT_FOUND", Message = "Server not found." });
+
+            return Ok(stats);
+        }
+
+        [HttpPost("servers/{id:long}/stats/refresh")]
+        [Authorize(Policy = Permissions.ServersEdit)]
+        public async Task<IActionResult> RefreshServerStats(
+            long id,
+            [FromQuery] int hours = 24,
+            CancellationToken cancellationToken = default)
+        {
+            var status = await _serverStatus.PingServerAsync(id, cancellationToken);
+            if (status == null)
+                return NotFound(new { Error = "SERVER_NOT_FOUND", Message = "Server not found." });
+
+            var stats = await _serverStats.GetStatsAsync(id, hours, cancellationToken);
+            return stats == null
+                ? NotFound(new { Error = "SERVER_NOT_FOUND", Message = "Server not found." })
+                : Ok(stats);
         }
 
         [HttpDelete("servers/{id}")]

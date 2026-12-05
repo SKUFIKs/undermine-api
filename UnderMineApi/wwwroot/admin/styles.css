@@ -461,6 +461,115 @@ body {
     color: var(--ok);
 }
 
+/* Server statistics modal */
+
+.server-stats-cards {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+}
+
+.server-stats-cards .stat-card {
+    padding: 14px 16px;
+}
+
+.server-stats-cards .stat-card p {
+    font-size: 22px;
+}
+
+.stat-hint {
+    display: block;
+    margin-top: 6px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.stats-stale {
+    color: var(--warn, #E0A800);
+}
+
+.stats-charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 14px;
+    margin-top: 18px;
+}
+
+.stats-chart {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 14px;
+}
+
+.stats-chart h4 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.stats-chart svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.stats-chart svg .chart-grid {
+    stroke: var(--line);
+    stroke-width: 1;
+}
+
+.stats-chart svg .chart-axis {
+    fill: var(--muted);
+    font-size: 10px;
+}
+
+.stats-chart svg .chart-last {
+    fill: var(--text);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.chart-empty {
+    padding: 36px 0;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.stats-window {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 18px;
+}
+
+.stats-window .spacer {
+    flex: 1;
+}
+
+.stats-alert {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--err);
+    border-radius: 8px;
+    background: rgba(224, 82, 82, 0.08);
+    color: var(--err);
+    font-size: 13px;
+}
+
+.stats-details {
+    margin-top: 18px;
+}
+
+.stats-details > div {
+    overflow-wrap: anywhere;
+}
+
 /* ============================================================
    Activity
    ============================================================ */

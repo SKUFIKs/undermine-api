@@ -5,7 +5,7 @@
 `.github/workflows/ci.yml`:
 
 - запускается на `pull_request`, `push` в `master` и вручную;
-- на PR: `dotnet restore/build/test` (151 тест), `node --check` для админского
+- на PR: `dotnet restore/build/test` (163 теста), `node --check` для админского
   `app.js`, `go vet`/`go test -race` для `telegram-bot/`, Docker build **без push**;
 - на `master`: то же плюс push двух образов в GHCR;
 - `dev` — рабочая ветка без публикации образов и деплоя; изменения должны попасть в

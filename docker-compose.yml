@@ -154,6 +154,12 @@ services:
       ServerPing__TimeoutSeconds: "${ServerPing__TimeoutSeconds:-5}"
       ServerPing__Concurrency: "${ServerPing__Concurrency:-4}"
       ServerPing__MaxResponseBytes: "${ServerPing__MaxResponseBytes:-2097152}"
+      # Prometheus exporter scrapes for TPS/uptime and raw samples used by admin charts.
+      ServerStats__TimeoutSeconds: "${ServerStats__TimeoutSeconds:-5}"
+      ServerStats__MaxResponseBytes: "${ServerStats__MaxResponseBytes:-1048576}"
+      ServerStats__RetentionDays: "${ServerStats__RetentionDays:-14}"
+      ServerStats__RetentionIntervalHours: "${ServerStats__RetentionIntervalHours:-24}"
+      ServerStats__MaxSeriesPoints: "${ServerStats__MaxSeriesPoints:-400}"
       # Free API key from https://console.curseforge.com/ - required to import CurseForge
       # modpacks (their manifests reference files by projectID/fileID only).
       # Put CurseForgeApiKey into a .env next to docker-compose.yml.

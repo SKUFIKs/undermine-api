@@ -39,6 +39,19 @@ namespace UnderMineApi.Models
         [MaxLength(64)]
         public string? BuildId { get; set; }
 
+        /// <summary>
+        /// Optional Prometheus exporter endpoint for this server (for example
+        /// <c>https://host:49155/metrics</c>). When empty, only Server List Ping data is
+        /// collected and TPS / process uptime stay unavailable.
+        /// </summary>
+        [Column("metrics_url")]
+        [MaxLength(500)]
+        public string? MetricsUrl { get; set; }
+
+        /// <summary>Allow a self-signed certificate on <see cref="MetricsUrl"/>.</summary>
+        [Column("metrics_skip_tls_verify")]
+        public bool MetricsSkipTlsVerify { get; set; }
+
         public virtual ServerConfigDetails? Config { get; set; }
 
         /// <summary>Latest Server List Ping result, if the server has been checked.</summary>

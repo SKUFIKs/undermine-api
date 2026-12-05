@@ -14,6 +14,7 @@ namespace UnderMineApi.Data
         public DbSet<UnderMineApi.Domain.Entities.RolePermission> RolePermissions => Set<UnderMineApi.Domain.Entities.RolePermission>();
         public DbSet<ServerManifest> ServerManifests => Set<ServerManifest>();
         public DbSet<ServerStatus> ServerStatuses => Set<ServerStatus>();
+        public DbSet<ServerMetricSample> ServerMetricSamples => Set<ServerMetricSample>();
         public DbSet<UserBans> UserBans => Set<UserBans>();
         public DbSet<UserBanEvidence> UserBanEvidence => Set<UserBanEvidence>();
         public DbSet<UserData> UserData => Set<UserData>();
@@ -94,6 +95,7 @@ namespace UnderMineApi.Data
                 entity.ToTable("server_manifests");
                 entity.Property(e => e.ServerName).HasMaxLength(100);
                 entity.Property(e => e.BuildId).HasMaxLength(64);
+                entity.Property(e => e.MetricsUrl).HasMaxLength(500);
 
                 entity.HasOne(s => s.Config)
                       .WithOne(c => c.Server)
@@ -113,6 +115,20 @@ namespace UnderMineApi.Data
                 entity.Property(e => e.VersionName).HasMaxLength(100);
                 entity.Property(e => e.Motd).HasMaxLength(500);
                 entity.Property(e => e.LastError).HasMaxLength(500);
+                entity.Property(e => e.MetricsError).HasMaxLength(500);
+            });
+
+            modelBuilder.Entity<ServerMetricSample>(entity =>
+            {
+                entity.ToTable("server_metric_samples");
+                entity.HasKey(e => e.Id);
+                entity.HasIndex(e => new { e.ServerId, e.RecordedAt });
+                entity.HasIndex(e => e.RecordedAt);
+
+                entity.HasOne(s => s.Server)
+                      .WithMany()
+                      .HasForeignKey(s => s.ServerId)
+                      .OnDelete(DeleteBehavior.Cascade);
             });
 
             modelBuilder.Entity<UserBans>(entity =>

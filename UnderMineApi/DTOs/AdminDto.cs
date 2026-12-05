@@ -34,6 +34,16 @@ namespace UnderMineApi.DTOs
 
         public string IpAddress { get; set; } = string.Empty;
 
+        /// <summary>
+        /// Optional Prometheus exporter endpoint (for example
+        /// <c>https://host:49155/metrics</c>) used for TPS and process uptime.
+        /// </summary>
+        [MaxLength(500)]
+        public string? MetricsUrl { get; set; }
+
+        /// <summary>Allow a self-signed certificate on the metrics endpoint.</summary>
+        public bool MetricsSkipTlsVerify { get; set; }
+
         // Loader version - empty is legitimate (e.g. vanilla), only null must be avoided.
         public string? TypeVersion { get; set; } = string.Empty;
         public bool IsActive { get; set; }
@@ -167,9 +177,20 @@ namespace UnderMineApi.DTOs
         public bool IsActive { get; set; }
         public string? BuildManifest { get; set; }
         public string? BuildId { get; set; }
+        public string? MetricsUrl { get; set; }
+        public bool MetricsSkipTlsVerify { get; set; }
         public AdminServerConfigDto? Config { get; set; }
 
         /// <summary>Latest Server List Ping result; null until the first check.</summary>
         public ServerStatusDto? Status { get; set; }
+
+        /// <summary>Average online players over the last 24 hours (offline samples count as 0).</summary>
+        public double? AverageOnline24h { get; set; }
+
+        /// <summary>Peak online players over the last 24 hours.</summary>
+        public int? PeakOnline24h { get; set; }
+
+        /// <summary>Share of successful status checks over the last 24 hours.</summary>
+        public double? UptimePercent24h { get; set; }
     }
 }

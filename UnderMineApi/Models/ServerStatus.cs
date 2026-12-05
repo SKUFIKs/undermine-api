@@ -48,6 +48,45 @@ namespace UnderMineApi.Models
         [MaxLength(500)]
         public string? LastError { get; set; }
 
+        /// <summary>Current ticks per second reported by the metrics exporter.</summary>
+        [Column("tps")]
+        public double? Tps { get; set; }
+
+        /// <summary>Average milliseconds per tick reported by the metrics exporter.</summary>
+        [Column("mspt")]
+        public double? Mspt { get; set; }
+
+        /// <summary>Server process uptime reported by the metrics exporter.</summary>
+        [Column("uptime_seconds")]
+        public long? UptimeSeconds { get; set; }
+
+        /// <summary>Start of the current API-observed online streak.</summary>
+        [Column("online_since")]
+        public long? OnlineSince { get; set; }
+
+        /// <summary>Unix timestamp of the last metrics scrape attempt.</summary>
+        [Column("metrics_checked_at")]
+        public long? MetricsCheckedAt { get; set; }
+
+        /// <summary>Unix timestamp of the last successful metrics scrape.</summary>
+        [Column("metrics_last_success_at")]
+        public long? MetricsLastSuccessAt { get; set; }
+
+        /// <summary>Human-readable failure reason for the most recent metrics scrape.</summary>
+        [Column("metrics_error")]
+        [MaxLength(500)]
+        public string? MetricsError { get; set; }
+
+        /// <summary>
+        /// Cumulative server tick counter from the exporter. Kept to calculate TPS from the
+        /// difference between two scrapes instead of the lifetime average.
+        /// </summary>
+        [Column("tick_count")]
+        public double? TickCount { get; set; }
+
+        [Column("tick_sum")]
+        public double? TickSum { get; set; }
+
         [ForeignKey(nameof(ServerId))]
         public virtual ServerManifest? Server { get; set; }
     }

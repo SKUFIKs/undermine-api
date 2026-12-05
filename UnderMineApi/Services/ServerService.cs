@@ -32,6 +32,9 @@ namespace UnderMineApi.Services
                 .AnyAsync(s => s.ServerName.ToLower() == normalizedName, cancellationToken);
             if (exists) return (false, null, "SERVER_ALREADY_EXISTS");
 
+            if (!TryNormalizeMetricsUrl(dto.MetricsUrl, out var metricsUrl))
+                return (false, null, "INVALID_METRICS_URL");
+
             var server = new ServerManifest
             {
                 ServerName = dto.ServerName.Trim(),
@@ -41,6 +44,8 @@ namespace UnderMineApi.Services
                 IsActive = dto.IsActive,
                 BuildManifest = null,
                 BuildId = null,
+                MetricsUrl = metricsUrl,
+                MetricsSkipTlsVerify = dto.MetricsSkipTlsVerify,
                 Config = new ServerConfigDetails
                 {
                     TypeVersion = dto.TypeVersion?.Trim() ?? string.Empty
@@ -75,11 +80,16 @@ namespace UnderMineApi.Services
             var server = await _context.ServerManifests.Include(s => s.Config).FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
             if (server == null) return (false, "NOT_FOUND");
 
+            if (!TryNormalizeMetricsUrl(dto.MetricsUrl, out var metricsUrl))
+                return (false, "INVALID_METRICS_URL");
+
             server.ServerName = dto.ServerName.Trim();
             server.AppVersion = dto.AppVersion?.Trim() ?? string.Empty;
             server.LoaderType = (dto.LoaderType ?? string.Empty).Trim().ToLowerInvariant();
             server.IpAddress = NormalizeIp(dto.IpAddress);
             server.IsActive = dto.IsActive;
+            server.MetricsUrl = metricsUrl;
+            server.MetricsSkipTlsVerify = dto.MetricsSkipTlsVerify;
 
             if (server.Config == null) server.Config = new ServerConfigDetails();
 
@@ -139,7 +149,8 @@ namespace UnderMineApi.Services
                 .OrderBy(s => s.Id)
                 .ToListAsync(cancellationToken);
 
-            return servers.Select(MapAdminServer);
+            var aggregates = await GetAggregatesAsync(cancellationToken);
+            return servers.Select(s => MapAdminServer(s, aggregates.GetValueOrDefault(s.Id)));
         }
 
         public async Task<AdminServerDto?> GetServerAdminAsync(long id, CancellationToken cancellationToken = default)
@@ -152,12 +163,72 @@ namespace UnderMineApi.Services
 
             if (server == null) return null;
 
-            var dto = MapAdminServer(server);
+            var aggregate = await GetAggregateAsync(id, cancellationToken);
+            var dto = MapAdminServer(server, aggregate);
             dto.BuildManifest = server.BuildManifest;
             return dto;
         }
 
-        private static AdminServerDto MapAdminServer(ServerManifest m) => new()
+        private async Task<Dictionary<long, ServerAggregate>> GetAggregatesAsync(
+            CancellationToken cancellationToken)
+        {
+            var cutoff = DateTimeOffset.UtcNow.AddHours(-24).ToUnixTimeSeconds();
+
+            var rows = await _context.ServerMetricSamples
+                .AsNoTracking()
+                .Where(s => s.RecordedAt >= cutoff)
+                .GroupBy(s => s.ServerId)
+                .Select(g => new
+                {
+                    ServerId = g.Key,
+                    AverageOnline = g.Average(s => (double)(s.PlayersOnline ?? 0)),
+                    PeakOnline = g.Max(s => s.PlayersOnline ?? 0),
+                    SampleCount = g.Count(),
+                    OnlineCount = g.Count(s => s.IsOnline)
+                })
+                .ToListAsync(cancellationToken);
+
+            return rows.ToDictionary(
+                x => x.ServerId,
+                x => new ServerAggregate(
+                    x.ServerId,
+                    x.AverageOnline,
+                    x.PeakOnline,
+                    x.SampleCount == 0 ? 0 : 100.0 * x.OnlineCount / x.SampleCount));
+        }
+
+        private async Task<ServerAggregate?> GetAggregateAsync(
+            long serverId,
+            CancellationToken cancellationToken)
+        {
+            var cutoff = DateTimeOffset.UtcNow.AddHours(-24).ToUnixTimeSeconds();
+
+            var row = await _context.ServerMetricSamples
+                .AsNoTracking()
+                .Where(s => s.ServerId == serverId && s.RecordedAt >= cutoff)
+                .GroupBy(s => s.ServerId)
+                .Select(g => new
+                {
+                    ServerId = g.Key,
+                    AverageOnline = g.Average(s => (double)(s.PlayersOnline ?? 0)),
+                    PeakOnline = g.Max(s => s.PlayersOnline ?? 0),
+                    SampleCount = g.Count(),
+                    OnlineCount = g.Count(s => s.IsOnline)
+                })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            return row == null
+                ? null
+                : new ServerAggregate(
+                    row.ServerId,
+                    row.AverageOnline,
+                    row.PeakOnline,
+                    row.SampleCount == 0 ? 0 : 100.0 * row.OnlineCount / row.SampleCount);
+        }
+
+        private static AdminServerDto MapAdminServer(
+            ServerManifest m,
+            ServerAggregate? aggregate = null) => new()
         {
             Id = m.Id,
             ServerName = m.ServerName,
@@ -167,12 +238,42 @@ namespace UnderMineApi.Services
             IsActive = m.IsActive,
             BuildManifest = null,
             BuildId = m.BuildId,
+            MetricsUrl = m.MetricsUrl,
+            MetricsSkipTlsVerify = m.MetricsSkipTlsVerify,
             Config = new AdminServerConfigDto
             {
                 LoaderVersion = m.Config?.TypeVersion ?? string.Empty
             },
-            Status = ServerStatusDto.From(m, m.Status)
+            Status = ServerStatusDto.From(m, m.Status),
+            AverageOnline24h = aggregate?.AverageOnline,
+            PeakOnline24h = aggregate?.PeakOnline,
+            UptimePercent24h = aggregate?.UptimePercent
         };
+
+        private static bool TryNormalizeMetricsUrl(string? value, out string? normalized)
+        {
+            normalized = null;
+            var trimmed = value?.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+                return true;
+
+            if (trimmed.Length > 500 ||
+                !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+                !string.IsNullOrEmpty(uri.UserInfo))
+            {
+                return false;
+            }
+
+            normalized = trimmed;
+            return true;
+        }
+
+        private sealed record ServerAggregate(
+            long ServerId,
+            double AverageOnline,
+            int PeakOnline,
+            double UptimePercent);
 
         private static string NormalizeIp(string? ip)
         {
