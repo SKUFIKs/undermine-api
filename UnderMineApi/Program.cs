@@ -161,6 +161,11 @@ try
     builder.Services.AddScoped<ServerStatsService>();
     builder.Services.AddHostedService<ServerStatusMonitorService>();
     builder.Services.AddHostedService<ServerStatsRetentionService>();
+
+    // In-game chat reported by the authmod running on each Minecraft server.
+    builder.Services.AddScoped<ServerChatService>();
+    builder.Services.AddScoped<ServerChatAuthFilter>();
+    builder.Services.AddHostedService<ServerChatRetentionService>();
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddProblemDetails();
     builder.Services.AddHttpContextAccessor();

@@ -15,6 +15,7 @@ namespace UnderMineApi.Data
         public DbSet<ServerManifest> ServerManifests => Set<ServerManifest>();
         public DbSet<ServerStatus> ServerStatuses => Set<ServerStatus>();
         public DbSet<ServerMetricSample> ServerMetricSamples => Set<ServerMetricSample>();
+        public DbSet<ServerChatMessage> ServerChatMessages => Set<ServerChatMessage>();
         public DbSet<UserBans> UserBans => Set<UserBans>();
         public DbSet<UserBanEvidence> UserBanEvidence => Set<UserBanEvidence>();
         public DbSet<UserData> UserData => Set<UserData>();
@@ -124,6 +125,23 @@ namespace UnderMineApi.Data
                 entity.HasKey(e => e.Id);
                 entity.HasIndex(e => new { e.ServerId, e.RecordedAt });
                 entity.HasIndex(e => e.RecordedAt);
+
+                entity.HasOne(s => s.Server)
+                      .WithMany()
+                      .HasForeignKey(s => s.ServerId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<ServerChatMessage>(entity =>
+            {
+                entity.ToTable("server_chat_messages");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.PlayerUuid).HasMaxLength(36);
+                entity.Property(e => e.PlayerName).HasMaxLength(100);
+                entity.Property(e => e.Message).HasMaxLength(1000);
+                entity.Property(e => e.Source).HasMaxLength(32);
+                entity.HasIndex(e => new { e.ServerId, e.SentAt });
+                entity.HasIndex(e => e.SentAt);
 
                 entity.HasOne(s => s.Server)
                       .WithMany()

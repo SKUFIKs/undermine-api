@@ -36,6 +36,9 @@
                     <li><a href="#" data-page="servers">
                         <svg class="nav-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><line x1="7" y1="7.5" x2="7.01" y2="7.5"/><line x1="7" y1="16.5" x2="7.01" y2="16.5"/></svg>
                         <span class="nav-txt">Servers</span></a></li>
+                    <li><a href="#" data-page="chat">
+                        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                        <span class="nav-txt">Chat</span></a></li>
                     <li><a href="#" data-page="builds">
                         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
                         <span class="nav-txt">Builds</span></a></li>
@@ -117,6 +120,47 @@
                             </thead>
                             <tbody></tbody>
                         </table>
+                    </div>
+                </section>
+
+                <!-- Game Chat -->
+                <section id="page-chat" class="page">
+                    <div class="page-head">
+                        <div>
+                            <h2>Game Chat</h2>
+                            <p class="page-sub">In-game chat reported by the authmod</p>
+                        </div>
+                        <div class="page-actions">
+                            <label class="chat-live"><input type="checkbox" id="chat-live-toggle" checked> Live</label>
+                            <button id="chat-refresh-btn" class="btn">Refresh</button>
+                        </div>
+                    </div>
+
+                    <div class="table-card">
+                        <div class="activity-toolbar">
+                            <div class="search-bar activity-search">
+                                <input type="text" id="chat-search" placeholder="Search player or message...">
+                            </div>
+                            <select id="chat-server-filter" class="activity-select">
+                                <option value="">All servers</option>
+                            </select>
+                        </div>
+                        <table id="chat-table">
+                            <thead>
+                                <tr>
+                                    <th>When</th>
+                                    <th>Server</th>
+                                    <th>Player</th>
+                                    <th>Message</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                        <div class="table-pager">
+                            <button id="chat-prev" class="btn btn-sm" disabled>Previous</button>
+                            <span id="chat-page-info" class="muted">Page 1</span>
+                            <button id="chat-next" class="btn btn-sm" disabled>Next</button>
+                        </div>
                     </div>
                 </section>
 

@@ -31,6 +31,17 @@ let reportsKind = '';
 let reportsQuery = '';
 let reportsSearchTimer = null;
 
+// In-game chat filtering/live refresh state.
+let chatPage = 1;
+let chatTotalPages = 0;
+const chatPageSize = 50;
+let chatQuery = '';
+let chatServerId = '';
+let chatLive = true;
+let chatTimer = null;
+let chatSearchTimer = null;
+let chatServersLoaded = false;
+
 // Effective access of the signed-in account, loaded from /admin/me. The admin role always
 // has every permission; moderator/user permissions are configured in Settings.
 let myPermissions = new Set();
@@ -152,6 +163,12 @@ function fmtDate(unixSeconds) {
     if (!unixSeconds) return 'Never';
     const d = new Date(Number(unixSeconds) * 1000);
     return isNaN(d.getTime()) ? 'Never' : d.toLocaleString();
+}
+
+function fmtMillis(value) {
+    if (!value) return '-';
+    const d = new Date(Number(value));
+    return isNaN(d.getTime()) ? '-' : d.toLocaleString();
 }
 
 function fmtBanExpiry(unixSeconds) {
@@ -299,6 +316,8 @@ async function login(username, password) {
 function logout() {
     token = null;
     localStorage.removeItem('admin_token');
+    stopBuildsRefresh();
+    stopChatRefresh();
     showScreen('login');
 }
 
@@ -400,6 +419,7 @@ function pageAllowed(page) {
     switch (page) {
         case 'dashboard': return true;
         case 'servers': return can('servers.view') || can('servers.create') || can('servers.edit');
+        case 'chat': return can('servers.view');
         case 'builds': return can('builds.upload');
         case 'presets': return can('presets.create');
         case 'users': return can('users.view');
@@ -447,10 +467,18 @@ async function loadPage(page) {
     }
 
     if (page !== 'builds') stopBuildsRefresh();
+    if (page !== 'chat') stopChatRefresh();
     currentPage = page;
     switch (page) {
         case 'dashboard': await loadDashboard(); break;
         case 'servers': await loadServers(); break;
+        case 'chat':
+            await loadChatServers(true);
+            if (currentPage === 'chat') {
+                await loadChat();
+                startChatRefresh();
+            }
+            break;
         case 'builds': await loadBuilds(); startBuildsRefresh(); break;
         case 'presets': await loadPresets(); break;
         case 'users': await loadUsers(); break;
@@ -2982,6 +3010,102 @@ function reportStatusBadge(status) {
     return `<span class="status ${cls}">${esc(value)}</span>`;
 }
 
+// ---------- game chat ----------
+
+function startChatRefresh() {
+    stopChatRefresh();
+    if (!chatLive) return;
+
+    chatTimer = setInterval(() => {
+        if (currentPage === 'chat' &&
+            chatPage === 1 &&
+            !document.getElementById('modal').classList.contains('active')) {
+            loadChat(false, true);
+        }
+    }, 5000);
+}
+
+function stopChatRefresh() {
+    if (chatTimer) {
+        clearInterval(chatTimer);
+        chatTimer = null;
+    }
+}
+
+async function loadChatServers(force = false) {
+    if (chatServersLoaded && !force) return;
+
+    try {
+        const servers = await api('/admin/servers');
+        const select = document.getElementById('chat-server-filter');
+        if (!select) return;
+
+        select.innerHTML = '<option value="">All servers</option>' +
+            (servers || []).map(s =>
+                `<option value="${s.id}">${esc(s.serverName)}</option>`
+            ).join('');
+        select.value = chatServerId;
+        chatServersLoaded = true;
+    } catch (e) {
+        // The chat table will surface the API error; keep the filter usable.
+    }
+}
+
+async function loadChat(resetPage = false, silent = false) {
+    if (resetPage) chatPage = 1;
+
+    const params = new URLSearchParams({
+        page: String(chatPage),
+        pageSize: String(chatPageSize)
+    });
+    if (chatServerId) params.set('serverId', chatServerId);
+    if (chatQuery) params.set('query', chatQuery);
+
+    try {
+        const page = await api(`/admin/chat?${params.toString()}`);
+        renderChat(page || {});
+    } catch (e) {
+        if (!silent) toast('error', 'Failed to load chat: ' + e.message);
+    }
+}
+
+function renderChat(page) {
+    const tbody = document.querySelector('#chat-table tbody');
+    if (!tbody) return;
+
+    const items = page.items || [];
+    chatTotalPages = page.totalPages || 0;
+    chatPage = page.page || 1;
+
+    if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="muted">No chat messages yet.</td></tr>';
+    } else {
+        tbody.innerHTML = items.map(m => {
+            const player = `<div>${esc(m.playerName)}</div>` +
+                (m.playerUuid ? `<small class="muted">${esc(m.playerUuid)}</small>` : '');
+            const server = m.serverName || `#${m.serverId}`;
+            return `<tr>
+                <td class="chat-time">${esc(fmtMillis(m.sentAt))}</td>
+                <td>${esc(server)}</td>
+                <td class="chat-player">${player}</td>
+                <td><div class="chat-message">${esc(m.message)}</div></td>
+            </tr>`;
+        }).join('');
+    }
+
+    const info = document.getElementById('chat-page-info');
+    if (info) {
+        info.textContent = chatTotalPages > 0
+            ? `Page ${chatPage} / ${chatTotalPages}`
+            : 'Page 1';
+    }
+
+    const prev = document.getElementById('chat-prev');
+    const next = document.getElementById('chat-next');
+    if (prev) prev.disabled = chatPage <= 1;
+    if (next) next.disabled = chatTotalPages === 0 || chatPage >= chatTotalPages;
+}
+
 async function loadReports(resetPage = false) {
     if (resetPage) reportsPage = 1;
 
@@ -3959,6 +4083,46 @@ document.getElementById('activity-next')?.addEventListener('click', () => {
     if (activityTotalPages > 0 && activityPage < activityTotalPages) {
         activityPage++;
         loadActivity();
+    }
+});
+
+// Game chat: filters, paging and live refresh.
+document.getElementById('chat-refresh-btn')?.addEventListener('click', () => loadChat());
+
+document.getElementById('chat-search')?.addEventListener('input', (e) => {
+    clearTimeout(chatSearchTimer);
+    const value = e.target.value.trim();
+    chatSearchTimer = setTimeout(() => {
+        chatQuery = value;
+        loadChat(true);
+    }, 350);
+});
+
+document.getElementById('chat-server-filter')?.addEventListener('change', (e) => {
+    chatServerId = e.target.value || '';
+    loadChat(true);
+});
+
+document.getElementById('chat-prev')?.addEventListener('click', () => {
+    if (chatPage > 1) {
+        chatPage--;
+        loadChat();
+    }
+});
+
+document.getElementById('chat-next')?.addEventListener('click', () => {
+    if (chatTotalPages > 0 && chatPage < chatTotalPages) {
+        chatPage++;
+        loadChat();
+    }
+});
+
+document.getElementById('chat-live-toggle')?.addEventListener('change', (e) => {
+    chatLive = !!e.target.checked;
+    if (chatLive) {
+        startChatRefresh();
+    } else {
+        stopChatRefresh();
     }
 });
 

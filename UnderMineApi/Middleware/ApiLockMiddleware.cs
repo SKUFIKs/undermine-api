@@ -25,6 +25,14 @@ namespace UnderMineApi.Middleware
                 return;
             }
 
+            // The game server keeps running during maintenance; its token-protected chat
+            // ingest endpoint must stay reachable so history does not develop a gap.
+            if (context.Request.Path.StartsWithSegments("/api/v1.0/server-chat"))
+            {
+                await _next(context);
+                return;
+            }
+
             // Authenticated admins bypass the lock. Without this the admin panel could not
             // be used to switch maintenance off again.
             if (context.User?.Identity?.IsAuthenticated == true && context.User.IsInRole("admin"))

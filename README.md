@@ -27,6 +27,7 @@
 - [Конфигурация](#конфигурация)
 - [Мониторинг серверов (Server List Ping)](#мониторинг-серверов-server-list-ping)
 - [Статистика серверов (Prometheus exporter)](#статистика-серверов-prometheus-exporter)
+- [Игровой чат (authmod)](#игровой-чат-authmod)
 - [Структура проекта](#структура-проекта)
 - [API: общие правила](#api-общие-правила)
 - [API: эндпоинты](#api-эндпоинты)
@@ -74,6 +75,8 @@
   добавляет TPS, MSPT и process uptime. API хранит историю сэмплов, считает средний/пиковый
   онлайн и uptime %, а админка показывает карточки и графики. Статус доступен через
   `/api/v1.0/servers/status` и обновляется кнопками **Ping** / **Stats → Refresh now**.
+- **Игровой чат**: серверный authmod отправляет chat events в API; сообщения хранятся в
+  `server_chat_messages` и доступны на вкладке **Chat** с фильтрами, поиском и live-обновлением.
 
 ### Система сборок
 
@@ -432,6 +435,29 @@ TPS считается из `mc_tps`, а при его отсутствии — 
 allowlist reverse-proxy экспортёра. При недоступном Metrics URL SLP-статистика
 (игроки, latency, online/offline) продолжает собираться.
 
+### Игровой чат (authmod)
+
+Серверный мод `authmod` ловит `ServerChatEvent` после проверки limbo и отправляет
+сообщения авторизованных игроков в API. RCON для этого не используется: он не умеет
+читать поток чата.
+
+| Параметр | Описание | По умолчанию |
+|---|---|---|
+| `ServerChat__Enabled` | Принимать chat ingest от authmod | `false` |
+| `ServerChat__InternalToken` | Общий `X-Internal-Token` (минимум 32 символа при `Enabled=true`) | — |
+| `ServerChat__RetentionDays` | Сколько дней хранить сообщения (`0` — не удалять) | `30` |
+| `ServerChat__RetentionIntervalHours` | Интервал очистки (1–168) | `24` |
+| `ServerChat__MaxMessageLength` | Максимальная длина сообщения (100–4000) | `1000` |
+| `RateLimiting__ServerChat__PermitLimit` | Лимит chat ingest в минуту | `3000` |
+
+Ingest-эндпоинт `POST /api/v1.0/server-chat` доступен снаружи, потому что игровой сервер
+не может ходить в приватный `/api/internal`; защита — заголовок `X-Internal-Token`,
+rate limit `RateLimiting:ServerChat` и проверка `serverId`. В `authmod-server.toml`
+задаются `chatReportEnabled=true`, `chatReportServerId` (ID из таблицы Servers),
+`chatReportEndpoint` и тот же `chatReportToken` (или env `UNDERMINE_CHAT_TOKEN`).
+Токен удобно сгенерировать командой `openssl rand -hex 32`. Сообщения видны в админке
+на вкладке **Chat**.
+
 ### Первый админ
 
 | Параметр | Описание | По умолчанию |
@@ -485,6 +511,7 @@ API и бот обмениваются отдельным `TelegramBot__Internal
 | `RateLimiting__Register__PermitLimit` / `WindowSeconds` | Создание аккаунта | `10` / `600` |
 | `RateLimiting__Reports__PermitLimit` / `WindowSeconds` | Загрузка краш-репортов | `10` / `600` |
 | `RateLimiting__InternalBot__PermitLimit` / `WindowSeconds` | Внутренний API Telegram-бота (общий ключ `internal-bot`) | `600` / `60` |
+| `RateLimiting__ServerChat__PermitLimit` / `WindowSeconds` | Chat ingest от authmod (общий ключ `server-chat`) | `3000` / `60` |
 | `Reports__RetentionDays` | Хранить краш-репорты N дней (`0` — не удалять) | `90` |
 | `Reports__RetentionIntervalHours` | Интервал фоновой очистки отчётов | `24` |
 | `RateLimiting__Static__PermitLimit` / `WindowSeconds` | Статика и `/health` | `1000` / `10` |
@@ -547,6 +574,8 @@ undermine-api/
 │   │   ├── AdminModpackController.cs       # импорт модпаков (.mrpack / CurseForge)
 │   │   ├── AdminReportsController.cs       # краш-репорты, статусы и вложения
 │   │   ├── ClientReportsController.cs      # публичная загрузка краш-репортов
+│   │   ├── ServerChatController.cs         # chat ingest от authmod
+│   │   ├── AdminChatController.cs          # пагинация игрового чата
 │   │   ├── JavaController.cs               # метаданные и скачивание JRE
 │   │   └── DebugController.cs              # диагностика IP/заголовков (admin)
 │   │
@@ -567,6 +596,8 @@ undermine-api/
 │   │   ├── ServerStatusMonitorService.cs  # фоновый цикл мониторинга
 │   │   ├── ServerStatsService.cs          # агрегаты и серии для графиков
 │   │   ├── ServerStatsRetentionService.cs # очистка старых сэмплов
+│   │   ├── ServerChatService.cs           # приём и пагинация игрового чата
+│   │   ├── ServerChatRetentionService.cs  # очистка старых сообщений
 │   │   ├── AdminAuditService.cs           # аудит действий и лента Activity
 │   │   ├── MetricsSnapshotService.cs      # gauges из БД/S3/Redis для Prometheus
 │   │   ├── Metrics/AppMetrics.cs          # определения counter/histogram/gauge
@@ -598,6 +629,7 @@ undermine-api/
 │   │   ├── GlobalExceptionHandler.cs      # единый формат ошибок 500
 │   │   ├── AccountBanMiddleware.cs        # бан/роль/token_version на каждом запросе
 │   │   ├── MetricsAccessMiddleware.cs     # опциональный токен для /metrics
+│   │   ├── ServerChatAuthFilter.cs        # X-Internal-Token для chat ingest
 │   │   ├── SecurityHeadersMiddleware.cs   # CSP, HSTS, frame/nosniff
 │   │   └── ApiLockMiddleware.cs           # блокировка API при maintenance
 │   │
@@ -617,6 +649,7 @@ undermine-api/
 │   │   ├── ServerConfigDetails.cs           # server_configs
 │   │   ├── ServerStatus.cs                  # server_statuses
 │   │   ├── ServerMetricSample.cs            # server_metric_samples
+│   │   ├── ServerChatMessage.cs             # server_chat_messages
 │   │   ├── GlobalSettings.cs                # global_settings
 │   │   ├── AdminAudit.cs                    # admin_audits
 │   │   ├── ClientReport.cs                  # client_reports + client_report_files
@@ -629,6 +662,7 @@ undermine-api/
 │   │   ├── ServerDTO.cs              # публичный список серверов
 │   │   ├── ServerStatusDto.cs        # статус SLP и текущие метрики
 │   │   ├── ServerStatsDto.cs         # агрегаты и серия для графиков
+│   │   ├── ServerChatDtos.cs         # chat ingest и страница чата
 │   │   ├── BuildDto.cs               # сборки, логи, клиентский манифест
 │   │   ├── BuildEditorDto.cs         # файловый редактор сборок
 │   │   ├── BuildManifestDto.cs       # манифест сервера + политики синхронизации
@@ -896,6 +930,7 @@ Minecraft-файл. Файлы хранятся в PostgreSQL и доступн�
 | `GET` | `/api/v1.0/servers` | авторизован | Список **активных** серверов |
 | `GET` | `/api/v1.0/servers/{id}` | авторизован | Детали сервера |
 | `GET` | `/api/v1.0/servers/status` | авторизован | Последний Server List Ping и текущие метрики активных серверов |
+| `POST` | `/api/v1.0/server-chat` | `X-Internal-Token` | Приём chat ingest от authmod |
 | `GET` | `/api/v1.0/servers/{id}/manifest` | **анонимно** | Клиентский манифест сервера |
 
 ```json
@@ -918,6 +953,17 @@ Minecraft-файл. Файлы хранятся в PostgreSQL и доступн�
 `isOnline=false`, `lastCheckedAt=null`, `lastError=null`. Если Metrics URL не задан,
 `metricsConfigured=false`, а `tps`/`uptimeSeconds` равны `null`; `apiUptimeSeconds`
 продолжает работать по данным SLP.
+
+**`POST /server-chat`** (authmod → API)
+
+```json
+{ "serverId": 1, "playerUuid": "11111111-1111-1111-1111-111111111111",
+  "playerName": "Steve", "message": "hello", "sentAt": 1796400000123 }
+```
+
+Заголовок `X-Internal-Token` должен совпадать с `ServerChat__InternalToken`. Ответ —
+`202 Accepted`; неизвестный `serverId` даёт `404 SERVER_NOT_FOUND`, выключенный ingest —
+`503 SERVER_CHAT_DISABLED`, неверный токен — `401`.
 
 ### Версии (для админ-панели)
 
@@ -1111,6 +1157,7 @@ curl -X POST http://localhost:8080/api/v1.0/admin/users/42/ban \
 | `DELETE` | `/api/v1.0/admin/servers/{id}` | Удалить сервер |
 | `POST` | `/api/v1.0/admin/status/maintenance?enabled=true` | Включить/выключить техработы |
 | `GET` | `/api/v1.0/admin/status/maintenance` | Текущее состояние |
+| `GET` | `/api/v1.0/admin/chat?serverId=&query=&page=1&pageSize=50` | Игровой чат с фильтрами и пагинацией |
 
 Доступ: `servers.view` для чтения, `servers.create` для создания, `servers.edit` для
 обновления/удаления. Maintenance mode доступен только роли `admin`.
@@ -1394,6 +1441,9 @@ Ansible останавливает и API, и бота; при остановк�
 | `ServerStatusMonitorService` | Фоновый цикл мониторинга с интервалом и concurrency |
 | `ServerStatsService` | Агрегаты за окно и downsampling серий для графиков |
 | `ServerStatsRetentionService` | Очистка `server_metric_samples` по `ServerStats__RetentionDays` |
+| `ServerChatService` | Приём, санитизация и пагинация игрового чата |
+| `ServerChatRetentionService` | Очистка `server_chat_messages` по `ServerChat__RetentionDays` |
+| `ServerChatAuthFilter` | Проверка `X-Internal-Token` на chat ingest |
 | `AdminAuditService` | Запись действий админов; лента для Activity; ошибки аудита не ломают запрос |
 | `ClientReportService` | Валидация краш-репортов, согласие, лимиты файлов, хранение в PostgreSQL |
 | `ClientReportRetentionService` | Фоновая очистка старых краш-репортов (`Reports__RetentionDays`) |
@@ -1723,6 +1773,7 @@ CORS-заголовками для лаунчера. URL собираются н
 |---|---|
 | **Dashboard** | Сводка: пользователи, активные серверы, сборки, режим техработ |
 | **Servers** | Создание, редактирование, удаление серверов; привязка сборки; вкл/выкл; Metrics URL; online/offline, игроки, latency, TPS и uptime из SLP/экспортёра; кнопки **Ping** и **Stats** с карточками (средний/пиковый онлайн, uptime %, MSPT) и графиками за 1 ч / 6 ч / 24 ч / 7 дней |
+| **Chat** | Игровой чат от authmod: фильтр по серверу, поиск по игроку/сообщению, пагинация и live-обновление |
 | **Builds** | Создание сборки, импорт модпаков (Modrinth и CurseForge), прогресс-бар, живой журнал, файловый редактор с drag-and-drop, удаление |
 | **Presets** | Пресеты сборок и их моды (поиск в Modrinth, загрузка своих файлов) |
 | **Reports** | Краш-репорты лаунчера/Minecraft: фильтры, статусы, заметки, просмотр и скачивание логов |
@@ -1764,6 +1815,7 @@ CORS-заголовками для лаунчера. URL собираются н
 | `server_configs` | Настройки сервера | `server_id` (PK и FK), `type_version` (версия загрузчика), `config_hash_sum` |
 | `server_statuses` | Последний SLP и метрики | `server_id` (PK и FK), `is_online`, `players_online`, `players_max`, `version_name`, `motd`, `latency_ms`, `last_checked_at`, `last_success_at`, `last_error`, `tps`, `mspt`, `uptime_seconds`, `online_since`, `metrics_checked_at`, `metrics_last_success_at`, `metrics_error`, `tick_count`, `tick_sum` |
 | `server_metric_samples` | История метрик для графиков | `id`, `server_id` (FK), `recorded_at`, `is_online`, `players_online`, `players_max`, `tps`, `mspt`, `uptime_seconds`, `api_uptime_seconds`, `latency_ms`; индексы `(server_id, recorded_at)` и `recorded_at` |
+| `server_chat_messages` | Игровой чат от authmod | `id`, `server_id` (FK), `player_uuid`, `player_name`, `message`, `source`, `sent_at` (ms), `received_at` (ms); индексы `(server_id, sent_at)` и `sent_at` |
 | `global_settings` | Глобальные настройки | `setting_key` (PK), `setting_value` (в том числе `Maintenance`) |
 | `admin_audits` | Аудит действий админов | `actor`, `action`, `target_type`, `target_id`, `details`, `created_at` (индекс для Activity) |
 | `client_reports` | Краш-репорты лаунчера/Minecraft | `user_id` (FK, nullable), `device_id`, `kind`, `title`, `summary`, версии/ОС, `status`, `admin_note`, `consent_version`, `created_at`, `resolved_at`, `resolved_by`, `ip` |
@@ -1787,6 +1839,7 @@ client_reports 1─N  client_report_files  (каскадное удаление)
 server_manifests 1─1 server_configs      (каскадное удаление)
 server_manifests 1─1 server_statuses     (каскадное удаление)
 server_manifests 1─N server_metric_samples (каскадное удаление)
+server_manifests 1─N server_chat_messages  (каскадное удаление)
 build_presets  1─N  build_preset_mods    (каскадное удаление)
 build_instances 1─N  build_files          (каскадное удаление)
 build_instances 1─N  build_logs           (каскадное удаление)
@@ -2079,6 +2132,7 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 | `20261205070525_AddServerStatuses` | Статусы Server List Ping в `server_statuses` |
 | `20261205072951_AddServerStatistics` | Метрики серверов: поля статуса, `metrics_url`, `server_metric_samples` |
 | `20261205073215_AddServerMetricSampleTimeIndex` | Индекс `server_metric_samples.recorded_at` для ретеншена и агрегатов |
+| `20261205080200_AddServerChatMessages` | Таблица `server_chat_messages` для chat ingest от authmod |
 
 > Миграции применяются автоматически при старте с ретраями
 > (`Database__MigrateRetries` / `Database__MigrateRetryDelaySeconds`). Если все попытки
@@ -2218,10 +2272,10 @@ Ansible-деплой запускается из GitHub Environments `staging` �
 
 ### Тесты
 
-В решении **163 теста** (xUnit + in-memory SQLite): auth, безопасность, статистика,
+В решении **171 тест** (xUnit + in-memory SQLite): auth, безопасность, статистика,
 удаление аккаунтов, баны с доказательствами, права ролей, краш-репорты, Telegram-
-верификация, редактор сборок, статусы и метрики серверов, аудит и инфраструктурные
-проверки.
+верификация, редактор сборок, статусы и метрики серверов, игровой чат, аудит и
+инфраструктурные проверки.
 
 Полный прогон одной командой (restore → build → test, выход с ошибкой при первом сбое):
 
@@ -2328,6 +2382,12 @@ dotnet list package --vulnerable
 - **Экспортёр может быть закрыт self-signed TLS и allowlist’ом.** Включите
   **Allow self-signed certificate** и добавьте IP API в allowlist reverse-proxy
   экспортёра, иначе scrape будет падать с TLS/HTTP ошибкой.
+- **Игровой чат приходит только от authmod.** Без мода и настроенного
+  `ServerChat__InternalToken` вкладка Chat останется пустой. Ingest-эндпоинт публичный,
+  но защищён общим токеном; храните его только в env/Vault и не передавайте клиентам.
+- **История чата ограничена `ServerChat__RetentionDays`** (30 дней по умолчанию).
+  Сообщения не являются заменой полноценного chat-лога и могут содержать персональные
+  данные — ограничивайте доступ через `servers.view`.
 
 ---
 

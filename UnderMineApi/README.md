@@ -99,8 +99,8 @@ Jwt__Audience
 5. создаёт bootstrap-админа при необходимости;
 6. запускает `BuildWorkerService`, `BuildLogRetentionService`,
    `ClientReportRetentionService`, `ConfigUpdateService`,
-   `ServerStatusMonitorService`, `ServerStatsRetentionService` и
-   `MetricsSnapshotService`;
+   `ServerStatusMonitorService`, `ServerStatsRetentionService`,
+   `ServerChatRetentionService` и `MetricsSnapshotService`;
 7. поднимает Kestrel и статику админ-панели.
 
 Ключевые фоновые сервисы:
@@ -114,6 +114,7 @@ Jwt__Audience
 | `ConfigUpdateService` | обновление кэша серверов/maintenance и Redis |
 | `ServerStatusMonitorService` | фоновый SLP + scrape метрик всех серверов |
 | `ServerStatsRetentionService` | очистка старых `server_metric_samples` |
+| `ServerChatRetentionService` | очистка старых `server_chat_messages` |
 | `MetricsSnapshotService` | gauges из БД/S3/Redis |
 
 `Database:MigrateOnStartup=false` и `Build:WorkerEnabled=false` используются на
@@ -219,10 +220,29 @@ API scrape-ит Metrics URL напрямую, Prometheus для этого не 
 ответа настраиваются секцией `ServerPing`; scrape метрик — секцией `ServerStats` (см.
 [корневой README](../README.md#статистика-серверов-prometheus-exporter)).
 
+## Игровой чат
+
+Чат приходит не через RCON (он не умеет читать поток чата), а из серверного мода
+`authmod`:
+
+- `ServerChatReporter` (мод) слушает `ServerChatEvent`, пропускает сообщения
+  авторизованных игроков и отправляет JSON на `POST /api/v1.0/server-chat`;
+- запрос защищён общим `X-Internal-Token` (`ServerChat:InternalToken`); серверный мод
+  задаёт `chatReportServerId`, `chatReportToken` и `chatReportEndpoint` в
+  `authmod-server.toml` или через `UNDERMINE_CHAT_SERVER_ID` / `UNDERMINE_CHAT_TOKEN`;
+- `ServerChatAuthFilter` проверяет токен, `ServerChatService` санитизирует сообщение,
+  проверяет `serverId` и сохраняет строку в `server_chat_messages`;
+- `GET /api/v1.0/admin/chat` отдаёт пагинированную историю с фильтрами `serverId` и
+  `query`; вкладка **Chat** в SPA опрашивает её каждые 5 секунд при включённом **Live**;
+- `ServerChatRetentionService` удаляет старые сообщения по `ServerChat:RetentionDays`
+  (по умолчанию 30 дней);
+- ingest не блокируется maintenance mode, чтобы история не теряла сообщения во время
+  техработ; endpoint всё равно защищён токеном.
+
 ## Админ-панель
 
 SPA лежит в `wwwroot/admin` (`index.html`, `app.js`, `styles.css`) и раздаётся с
-`Cache-Control: no-cache`. Сборщика нет. Основные разделы: Dashboard, Servers,
+`Cache-Control: no-cache`. Сборщика нет. Основные разделы: Dashboard, Servers, Chat,
 Builds, Presets, Reports, Users, Activity, Settings.
 
 Файловый редактор сборки:
@@ -252,9 +272,9 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 
 Основные таблицы описаны в [корневом README](../README.md#база-данных):
 `user_accounts`, `user_data`, `user_bans`, `role_permissions`, `server_manifests`,
-`server_configs`, `server_statuses`, `server_metric_samples`, `build_instances`,
-`build_files`, `build_logs`, `client_reports`, `client_report_files`, `admin_audits`,
-`telegram_verifications`.
+`server_configs`, `server_statuses`, `server_metric_samples`, `server_chat_messages`,
+`build_instances`, `build_files`, `build_logs`, `client_reports`, `client_report_files`,
+`admin_audits`, `telegram_verifications`.
 
 ## Telegram-верификация
 
@@ -284,10 +304,10 @@ dotnet test UnderMineApi.sln
 ./run-tests.sh
 ```
 
-Сейчас **163 теста**: auth, security, bans/evidence, role permissions, audit,
+Сейчас **171 тест**: auth, security, bans/evidence, role permissions, audit,
 build editor, crash reports, Telegram verification, server status ping/parser,
-Prometheus metrics parsing/TPS, samples and aggregates, metrics/infrastructure.
-Тесты используют in-memory SQLite и не требуют PostgreSQL/S3.
+Prometheus metrics parsing/TPS, samples and aggregates, server chat ingest/filtering,
+metrics/infrastructure. Тесты используют in-memory SQLite и не требуют PostgreSQL/S3.
 
 ## Разработка
 

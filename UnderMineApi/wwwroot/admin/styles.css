@@ -570,6 +570,41 @@ body {
     overflow-wrap: anywhere;
 }
 
+/* Game chat */
+
+.chat-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 13px;
+    user-select: none;
+}
+
+.chat-live input {
+    accent-color: var(--accent);
+}
+
+.chat-time {
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.chat-player small {
+    display: block;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.chat-message {
+    max-width: 620px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.45;
+}
+
 /* ============================================================
    Activity
    ============================================================ */

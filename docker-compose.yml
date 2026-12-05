@@ -160,6 +160,12 @@ services:
       ServerStats__RetentionDays: "${ServerStats__RetentionDays:-14}"
       ServerStats__RetentionIntervalHours: "${ServerStats__RetentionIntervalHours:-24}"
       ServerStats__MaxSeriesPoints: "${ServerStats__MaxSeriesPoints:-400}"
+      # In-game chat reported by authmod. Set both the token and Enabled=true.
+      ServerChat__Enabled: "${ServerChat__Enabled:-false}"
+      ServerChat__InternalToken: "${ServerChat__InternalToken:-}"
+      ServerChat__RetentionDays: "${ServerChat__RetentionDays:-30}"
+      ServerChat__RetentionIntervalHours: "${ServerChat__RetentionIntervalHours:-24}"
+      ServerChat__MaxMessageLength: "${ServerChat__MaxMessageLength:-1000}"
       # Free API key from https://console.curseforge.com/ - required to import CurseForge
       # modpacks (their manifests reference files by projectID/fileID only).
       # Put CurseForgeApiKey into a .env next to docker-compose.yml.

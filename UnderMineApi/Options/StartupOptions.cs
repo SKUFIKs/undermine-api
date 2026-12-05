@@ -79,6 +79,15 @@ public sealed class TelegramBotOptions
         Enabled && !string.IsNullOrWhiteSpace(NormalizedUsername);
 }
 
+public sealed class ServerChatOptions
+{
+    public bool Enabled { get; set; }
+    public string InternalToken { get; set; } = string.Empty;
+    public int RetentionDays { get; set; } = 30;
+    public int RetentionIntervalHours { get; set; } = 24;
+    public int MaxMessageLength { get; set; } = 1000;
+}
+
 public sealed class ServerStatsOptions
 {
     public int TimeoutSeconds { get; set; } = 5;
@@ -162,6 +171,19 @@ public static class StartupOptionsExtensions
                 "TelegramBot:UnverifiedAccountRetentionHours cannot be negative.")
             .Validate(o => o.CleanupIntervalMinutes > 0,
                 "TelegramBot:CleanupIntervalMinutes must be greater than zero.")
+            .ValidateOnStart();
+
+        services.AddOptions<ServerChatOptions>()
+            .Bind(configuration.GetSection("ServerChat"))
+            .Validate(o => !o.Enabled ||
+                           (!string.IsNullOrWhiteSpace(o.InternalToken) && o.InternalToken.Length >= 32),
+                "ServerChat:InternalToken must be at least 32 characters when ServerChat:Enabled=true.")
+            .Validate(o => o.RetentionDays is >= 0 and <= 365,
+                "ServerChat:RetentionDays must be between 0 and 365.")
+            .Validate(o => o.RetentionIntervalHours is >= 1 and <= 168,
+                "ServerChat:RetentionIntervalHours must be between 1 and 168.")
+            .Validate(o => o.MaxMessageLength is >= 100 and <= 4000,
+                "ServerChat:MaxMessageLength must be between 100 and 4000.")
             .ValidateOnStart();
 
         services.AddOptions<ServerStatsOptions>()
