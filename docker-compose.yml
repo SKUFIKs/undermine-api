@@ -147,6 +147,30 @@ services:
       Build__LogRetentionDays: "${Build__LogRetentionDays:-30}"
       Build__LogRetentionIntervalHours: "${Build__LogRetentionIntervalHours:-24}"
       Build__LogRetentionMaxPerBuild: "${Build__LogRetentionMaxPerBuild:-0}"
+      # Small-file ZIP chunks for faster client sync. Fastest/store entries keep CPU low.
+      Build__Bundles__Enabled: "${Build__Bundles__Enabled:-true}"
+      Build__Bundles__TargetBytes: "${Build__Bundles__TargetBytes:-8388608}"
+      Build__Bundles__MaxFileBytes: "${Build__Bundles__MaxFileBytes:-524288}"
+      Build__Bundles__MinFiles: "${Build__Bundles__MinFiles:-2}"
+      # Minecraft Server List Ping monitor. On standby/DR replicas set WorkerEnabled=false.
+      ServerPing__Enabled: "${ServerPing__Enabled:-true}"
+      ServerPing__WorkerEnabled: "${ServerPing__WorkerEnabled:-true}"
+      ServerPing__IntervalSeconds: "${ServerPing__IntervalSeconds:-30}"
+      ServerPing__TimeoutSeconds: "${ServerPing__TimeoutSeconds:-5}"
+      ServerPing__Concurrency: "${ServerPing__Concurrency:-4}"
+      ServerPing__MaxResponseBytes: "${ServerPing__MaxResponseBytes:-2097152}"
+      # Prometheus exporter scrapes for TPS/uptime and raw samples used by admin charts.
+      ServerStats__TimeoutSeconds: "${ServerStats__TimeoutSeconds:-5}"
+      ServerStats__MaxResponseBytes: "${ServerStats__MaxResponseBytes:-1048576}"
+      ServerStats__RetentionDays: "${ServerStats__RetentionDays:-14}"
+      ServerStats__RetentionIntervalHours: "${ServerStats__RetentionIntervalHours:-24}"
+      ServerStats__MaxSeriesPoints: "${ServerStats__MaxSeriesPoints:-400}"
+      # In-game chat reported by authmod. Set both the token and Enabled=true.
+      ServerChat__Enabled: "${ServerChat__Enabled:-false}"
+      ServerChat__InternalToken: "${ServerChat__InternalToken:-}"
+      ServerChat__RetentionDays: "${ServerChat__RetentionDays:-30}"
+      ServerChat__RetentionIntervalHours: "${ServerChat__RetentionIntervalHours:-24}"
+      ServerChat__MaxMessageLength: "${ServerChat__MaxMessageLength:-1000}"
       # Free API key from https://console.curseforge.com/ - required to import CurseForge
       # modpacks (their manifests reference files by projectID/fileID only).
       # Put CurseForgeApiKey into a .env next to docker-compose.yml.

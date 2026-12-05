@@ -1,0 +1,8 @@
+[allowlist]
+description = "Test-only fake token used by ServerChatAuthFilterTests; it is not a credential."
+paths = [
+  '''UnderMineApi\.Tests/ServerChatTests\.cs''',
+]
+regexes = [
+  '''0123456789abcdef0123456789abcdef''',
+]

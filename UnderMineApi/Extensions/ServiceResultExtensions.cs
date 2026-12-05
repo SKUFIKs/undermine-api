@@ -12,6 +12,7 @@ namespace UnderMineApi.Extensions
                 "USER_NOT_FOUND" => new NotFoundObjectResult(new { Error = result.Error }),
                 "USER_NOT_BANNED" => new BadRequestObjectResult(new { Error = result.Error }),
                 "SERVER_ALREADY_EXISTS" => new ConflictObjectResult(new { Error = result.Error }),
+                "INVALID_METRICS_URL" => new BadRequestObjectResult(new { Error = result.Error, Message = "Metrics URL must be an absolute HTTP or HTTPS URL without credentials." }),
                 "BUILD_NOT_FOUND" => new BadRequestObjectResult(new { Error = result.Error, Message = "The selected build does not exist or is not completed yet." }),
                 "NOT_FOUND" => new NotFoundResult(),
                 _ => new ObjectResult(new { Error = "INTERNAL_ERROR" }) { StatusCode = 500 }

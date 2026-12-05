@@ -13,6 +13,9 @@ namespace UnderMineApi.Data
         public DbSet<UnderMineApi.Domain.Entities.UserIpHistory> UserIpHistory => Set<UnderMineApi.Domain.Entities.UserIpHistory>();
         public DbSet<UnderMineApi.Domain.Entities.RolePermission> RolePermissions => Set<UnderMineApi.Domain.Entities.RolePermission>();
         public DbSet<ServerManifest> ServerManifests => Set<ServerManifest>();
+        public DbSet<ServerStatus> ServerStatuses => Set<ServerStatus>();
+        public DbSet<ServerMetricSample> ServerMetricSamples => Set<ServerMetricSample>();
+        public DbSet<ServerChatMessage> ServerChatMessages => Set<ServerChatMessage>();
         public DbSet<UserBans> UserBans => Set<UserBans>();
         public DbSet<UserBanEvidence> UserBanEvidence => Set<UserBanEvidence>();
         public DbSet<UserData> UserData => Set<UserData>();
@@ -93,10 +96,56 @@ namespace UnderMineApi.Data
                 entity.ToTable("server_manifests");
                 entity.Property(e => e.ServerName).HasMaxLength(100);
                 entity.Property(e => e.BuildId).HasMaxLength(64);
+                entity.Property(e => e.MetricsUrl).HasMaxLength(500);
 
                 entity.HasOne(s => s.Config)
                       .WithOne(c => c.Server)
                       .HasForeignKey<ServerConfigDetails>(c => c.ServerId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(s => s.Status)
+                      .WithOne(st => st.Server)
+                      .HasForeignKey<ServerStatus>(st => st.ServerId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<ServerStatus>(entity =>
+            {
+                entity.ToTable("server_statuses");
+                entity.HasKey(e => e.ServerId);
+                entity.Property(e => e.VersionName).HasMaxLength(100);
+                entity.Property(e => e.Motd).HasMaxLength(500);
+                entity.Property(e => e.LastError).HasMaxLength(500);
+                entity.Property(e => e.MetricsError).HasMaxLength(500);
+            });
+
+            modelBuilder.Entity<ServerMetricSample>(entity =>
+            {
+                entity.ToTable("server_metric_samples");
+                entity.HasKey(e => e.Id);
+                entity.HasIndex(e => new { e.ServerId, e.RecordedAt });
+                entity.HasIndex(e => e.RecordedAt);
+
+                entity.HasOne(s => s.Server)
+                      .WithMany()
+                      .HasForeignKey(s => s.ServerId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<ServerChatMessage>(entity =>
+            {
+                entity.ToTable("server_chat_messages");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.PlayerUuid).HasMaxLength(36);
+                entity.Property(e => e.PlayerName).HasMaxLength(100);
+                entity.Property(e => e.Message).HasMaxLength(1000);
+                entity.Property(e => e.Source).HasMaxLength(32);
+                entity.HasIndex(e => new { e.ServerId, e.SentAt });
+                entity.HasIndex(e => e.SentAt);
+
+                entity.HasOne(s => s.Server)
+                      .WithMany()
+                      .HasForeignKey(s => s.ServerId)
                       .OnDelete(DeleteBehavior.Cascade);
             });
 

@@ -17,14 +17,21 @@ public class ServersController : ControllerBase
     private readonly ILogger<ServersController> _logger;
     private readonly ConfigCacheService _cache;
     private readonly BuildLinkService _buildLink;
+    private readonly ServerStatusService _serverStatus;
 
 
-    public ServersController(AppDbContext context, ILogger<ServersController> logger, ConfigCacheService cache, BuildLinkService buildLink)
+    public ServersController(
+        AppDbContext context,
+        ILogger<ServersController> logger,
+        ConfigCacheService cache,
+        BuildLinkService buildLink,
+        ServerStatusService serverStatus)
     {
         _context = context;
         _logger = logger;
         _cache = cache;
         _buildLink = buildLink;
+        _serverStatus = serverStatus;
     }
 
     [HttpGet("servers")]
@@ -79,7 +86,23 @@ public class ServersController : ControllerBase
         }
     }
 
-    [HttpGet("servers/{id}")]
+    /// <summary>Latest Server List Ping state for every active server.</summary>
+    [HttpGet("servers/status")]
+    public async Task<IActionResult> GetServerStatuses(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var statuses = await _serverStatus.GetActiveStatusesAsync(cancellationToken);
+            return Ok(statuses);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error fetching server statuses: {ErrorMessage}", ex.Message);
+            return StatusCode(500, new { Error = "INTERNAL_ERROR" });
+        }
+    }
+
+    [HttpGet("servers/{id:long}")]
     public async Task<IActionResult> GetServerDetails(long id)
     {
         var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;

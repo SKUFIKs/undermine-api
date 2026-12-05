@@ -16,6 +16,7 @@ backend-проекта; пользовательское описание API, �
 - файловый редактор готовых сборок;
 - раздачу манифестов, Java runtime и файлов через S3/CDN;
 - краш-репорты лаунчера и Minecraft;
+- мониторинг доступности и статистики игровых серверов (SLP + Prometheus exporter);
 - аудит, Activity и Prometheus-метрики.
 
 ## Стек
@@ -96,8 +97,10 @@ Jwt__Audience
    health checks, metrics, фоновые сервисы;
 4. выполняет миграции с ретраями (`Database:MigrateOnStartup`);
 5. создаёт bootstrap-админа при необходимости;
-6. запускает `BuildWorkerService`, `BuildLogRetentionService`,
-   `ClientReportRetentionService`, `ConfigUpdateService` и `MetricsSnapshotService`;
+6. запускает `BuildWorkerService`, `BuildBundleWorkerService`,
+   `BuildLogRetentionService`, `ClientReportRetentionService`, `ConfigUpdateService`,
+   `ServerStatusMonitorService`, `ServerStatsRetentionService`,
+   `ServerChatRetentionService` и `MetricsSnapshotService`;
 7. поднимает Kestrel и статику админ-панели.
 
 Ключевые фоновые сервисы:
@@ -105,10 +108,14 @@ Jwt__Audience
 | Сервис | Работа |
 |---|---|
 | `BuildWorkerService` | очередь сборок, статусы, ретраи, recovery |
+| `BuildBundleWorkerService` | фоновый repack ZIP-чанков (один поток) |
 | `BuildLockService` | межпроцессный advisory lock по сборке |
 | `BuildLogRetentionService` | очистка `build_logs` |
 | `ClientReportRetentionService` | очистка `client_reports` |
 | `ConfigUpdateService` | обновление кэша серверов/maintenance и Redis |
+| `ServerStatusMonitorService` | фоновый SLP + scrape метрик всех серверов |
+| `ServerStatsRetentionService` | очистка старых `server_metric_samples` |
+| `ServerChatRetentionService` | очистка старых `server_chat_messages` |
 | `MetricsSnapshotService` | gauges из БД/S3/Redis |
 
 `Database:MigrateOnStartup=false` и `Build:WorkerEnabled=false` используются на
@@ -158,9 +165,17 @@ SerilogRequestLogging
 2. `BuildWorkerHelpers` — применение пресета или `ModpackImportService`.
 3. `BuildManifestService` — SHA-256, классификация политик, выгрузка в S3,
    генерация `ClientManifestResponse`.
-4. Обновление статуса, прогресса и `build_logs`.
+4. `BuildBundleService` — группировка мелких файлов в ZIP-чанки без тяжёлого сжатия.
+5. Обновление статуса, прогресса и `build_logs`.
 
 Статусы: `pending → downloading → hashing → completed` / `failed` (до 3 попыток).
+
+ZIP-чанки: файлы ≤ `Build:Bundles:MaxFileBytes` (512 КБ) собираются по верхним папкам
+до `Build:Bundles:TargetBytes` (8 МБ). Индивидуальные URL сохраняются для старых
+лаунчеров и редактора. Launcher скачивает до 4 чанков параллельно и проверяет SHA-256
+чанка и каждого файла; при ошибке откатывается на прямые URL. Готовые сборки можно
+перепаковать через `POST /builds/{id}/repack` или `POST /builds/repack-all`; repack
+работает только при наличии локальной папки сборки.
 Активные сборки нельзя удалять. Большие сборки используют параллельные S3-загрузки
 и потоковый прогресс.
 
@@ -177,10 +192,66 @@ SerilogRequestLogging
 - `S3:ManageBucket=false` для Garage: бакет/ключ/policy создаёт Ansible;
 - `S3:PublicRead` для Garage обычно `false`, публичную раздачу делает `s3_web`.
 
+## Статусы и статистика серверов
+
+Мониторинг доступности не использует Minecraft-клиент:
+
+- `MinecraftServerPingService` открывает TCP-соединение, отправляет handshake
+  (protocol 47, next state `status`) и status request, читает VarInt-packet с JSON
+  (`version.name`, `players.online/max`, `description`, `latency`);
+- `ServerStatusService` пингует один сервер или все серверы с ограниченной
+  конкурентностью, делает upsert в `server_statuses` и добавляет сэмпл в
+  `server_metric_samples`;
+- `MinecraftMetricsService` опционально scrape-ит Prometheus-экспортёр из
+  `server_manifests.metrics_url` и извлекает игроков, TPS, MSPT и process uptime;
+  TPS считается из `mc_tps` либо из дельты `mc_server_tick_seconds_count/sum`,
+  uptime — из `process_start_time_seconds` / `mc_uptime_seconds`;
+- `ServerStatusMonitorService` запускает цикл раз в `ServerPing:IntervalSeconds`
+  (по умолчанию 30 с). `ServerPing:WorkerEnabled` наследует `Build:WorkerEnabled`,
+  поэтому standby/DR-реплики не дублируют запросы;
+- `ServerStatsService` считает средний/пиковый онлайн, средний TPS и uptime % за
+  окно и отдаёт downsampled-серию для графиков;
+- `ServerStatsRetentionService` удаляет сэмплы старше `ServerStats:RetentionDays`;
+- ручной пинг: `POST /api/v1.0/admin/servers/{id}/ping`;
+- статистика: `GET /api/v1.0/admin/servers/{id}/stats?hours=24` и
+  `POST /api/v1.0/admin/servers/{id}/stats/refresh?hours=24`;
+- статус активных серверов (нужен JWT): `GET /api/v1.0/servers/status`;
+- админский список `/admin/servers` содержит вложенный `status`, а таблица Servers
+  показывает online/offline, игроков, latency, TPS, uptime и средний онлайн. Кнопка
+  **Stats** открывает карточки и SVG-графики за 1 ч / 6 ч / 24 ч / 7 дней.
+
+Адрес сервера берётся из `server_manifests.ip_address`: поддерживаются `host`,
+`host:port` и `[ipv6]:port`; без порта используется `25565`. SRV-записи DNS не
+резолвятся — если сервер использует SRV, укажите конечный хост и порт явно.
+API scrape-ит Metrics URL напрямую, Prometheus для этого не обязателен, но endpoint
+должен быть доступен с хоста API (allowlist reverse-proxy и self-signed TLS
+настраиваются per-server). Таймаут, интервал, конкурентность и максимальный размер
+ответа настраиваются секцией `ServerPing`; scrape метрик — секцией `ServerStats` (см.
+[корневой README](../README.md#статистика-серверов-prometheus-exporter)).
+
+## Игровой чат
+
+Чат приходит не через RCON (он не умеет читать поток чата), а из серверного мода
+`authmod`:
+
+- `ServerChatReporter` (мод) слушает `ServerChatEvent`, пропускает сообщения
+  авторизованных игроков и отправляет JSON на `POST /api/v1.0/server-chat`;
+- запрос защищён общим `X-Internal-Token` (`ServerChat:InternalToken`); серверный мод
+  задаёт `chatReportServerId`, `chatReportToken` и `chatReportEndpoint` в
+  `authmod-server.toml` или через `UNDERMINE_CHAT_SERVER_ID` / `UNDERMINE_CHAT_TOKEN`;
+- `ServerChatAuthFilter` проверяет токен, `ServerChatService` санитизирует сообщение,
+  проверяет `serverId` и сохраняет строку в `server_chat_messages`;
+- `GET /api/v1.0/admin/chat` отдаёт пагинированную историю с фильтрами `serverId` и
+  `query`; вкладка **Chat** в SPA опрашивает её каждые 5 секунд при включённом **Live**;
+- `ServerChatRetentionService` удаляет старые сообщения по `ServerChat:RetentionDays`
+  (по умолчанию 30 дней);
+- ingest не блокируется maintenance mode, чтобы история не теряла сообщения во время
+  техработ; endpoint всё равно защищён токеном.
+
 ## Админ-панель
 
 SPA лежит в `wwwroot/admin` (`index.html`, `app.js`, `styles.css`) и раздаётся с
-`Cache-Control: no-cache`. Сборщика нет. Основные разделы: Dashboard, Servers,
+`Cache-Control: no-cache`. Сборщика нет. Основные разделы: Dashboard, Servers, Chat,
 Builds, Presets, Reports, Users, Activity, Settings.
 
 Файловый редактор сборки:
@@ -190,6 +261,10 @@ Builds, Presets, Reports, Users, Activity, Settings.
 - drag-and-drop нескольких файлов из проводника в текущую папку;
 - пустые каталоги сохраняются S3-маркерами;
 - после каждого изменения обновляются S3, `build_files` и `manifest_json`.
+
+На странице **Servers** дополнительно показываются результаты Server List Ping
+(online/offline, игроки, latency, TPS, uptime, средний онлайн), кнопка ручного
+**Ping** и модальное окно **Stats** с агрегатами и графиками за 1 ч / 6 ч / 24 ч / 7 дней.
 
 ## База данных и миграции
 
@@ -206,8 +281,9 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 
 Основные таблицы описаны в [корневом README](../README.md#база-данных):
 `user_accounts`, `user_data`, `user_bans`, `role_permissions`, `server_manifests`,
-`build_instances`, `build_files`, `build_logs`, `client_reports`,
-`client_report_files`, `admin_audits`, `telegram_verifications`.
+`server_configs`, `server_statuses`, `server_metric_samples`, `server_chat_messages`,
+`build_instances`, `build_files`, `build_logs`, `client_reports`, `client_report_files`,
+`admin_audits`, `telegram_verifications`.
 
 ## Telegram-верификация
 
@@ -237,9 +313,11 @@ dotnet test UnderMineApi.sln
 ./run-tests.sh
 ```
 
-Сейчас **134 теста**: auth, security, bans/evidence, role permissions, audit,
-build editor, crash reports, Telegram verification, metrics/infrastructure. Тесты
-используют in-memory SQLite и не требуют PostgreSQL/S3.
+Сейчас **174 теста**: auth, security, bans/evidence, role permissions, audit,
+build editor, build bundle grouping, crash reports, Telegram verification,
+server status ping/parser, Prometheus metrics parsing/TPS, samples and aggregates,
+server chat ingest/filtering, metrics/infrastructure. Тесты используют in-memory SQLite
+и не требуют PostgreSQL/S3.
 
 ## Разработка
 

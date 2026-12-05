@@ -24,6 +24,7 @@ public static class RateLimitingExtensions
     public const string RegisterPolicy = "register";
     public const string ReportsPolicy = "reports";
     public const string InternalBotPolicy = "internal-bot";
+    public const string ServerChatPolicy = "server-chat";
 
     public static IServiceCollection AddConfiguredRateLimiting(
         this IServiceCollection services,
@@ -58,6 +59,9 @@ public static class RateLimitingExtensions
         // traffic and do not partition it by the bot container IP.
         var internalBotPermit = Math.Max(1, configuration.GetValue("RateLimiting:InternalBot:PermitLimit", 600));
         var internalBotWindow = Seconds(configuration.GetValue("RateLimiting:InternalBot:WindowSeconds", 60));
+
+        var serverChatPermit = Math.Max(1, configuration.GetValue("RateLimiting:ServerChat:PermitLimit", 3000));
+        var serverChatWindow = Seconds(configuration.GetValue("RateLimiting:ServerChat:WindowSeconds", 60));
 
         var ipv4Prefix = Math.Clamp(configuration.GetValue("Registration:Ipv4PrefixLength", 32), 1, 32);
         var ipv6Prefix = Math.Clamp(configuration.GetValue("Registration:Ipv6PrefixLength", 64), 1, 128);
@@ -118,6 +122,11 @@ public static class RateLimitingExtensions
                 RateLimitPartition.GetFixedWindowLimiter(
                     partitionKey: "internal-bot",
                     factory: _ => FixedWindow(internalBotPermit, internalBotWindow)));
+
+            options.AddPolicy(ServerChatPolicy, _ =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: "server-chat",
+                    factory: _ => FixedWindow(serverChatPermit, serverChatWindow)));
 
             options.OnRejected = async (context, token) =>
             {

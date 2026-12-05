@@ -8,12 +8,11 @@ import (
 	"github.com/go-telegram/bot/models"
 )
 
-const helpMessage = "🤖 <b>UnderMine Telegram Bot</b>\n\n" +
-	"/start — приветствие и подтверждение аккаунта\n" +
-	"/profile — профиль игрока\n" +
-	"/help — эта справка\n\n" +
-	"Для подтверждения аккаунта отправьте команду из UnderMine Launcher: " +
-	"<code>/start link_…</code>. Можно отправить и один токен <code>link_…</code>.\n\n" +
+const helpMessage = "Команды:\n" +
+	"/start — подтверждение аккаунта\n" +
+	"/profile — профиль\n" +
+	"/help — справка\n\n" +
+	"Для подтверждения аккаунта отправьте команду /start link_…, полученную при авторизации.\n\n" +
 	"Команды работают только в личных сообщениях."
 
 // Help handles /help.
@@ -34,7 +33,7 @@ func (h *Handler) Help(ctx context.Context, _ *bot.Bot, update *models.Update) {
 
 // Default answers unknown commands and plain text without echoing user input.
 // A bare link_ token is accepted as well: users often copy the payload from the
-// launcher and send it without the /start prefix.
+// app and send it without the /start prefix.
 func (h *Handler) Default(ctx context.Context, _ *bot.Bot, update *models.Update) {
 	message, ok := userMessage(update)
 	if !ok {
@@ -46,7 +45,7 @@ func (h *Handler) Default(ctx context.Context, _ *bot.Bot, update *models.Update
 		return
 	}
 
-	const text = "🤔 Неизвестная команда.\n\n" +
+	const text = "Неизвестная команда.\n\n" +
 		"Доступные команды: /start, /profile, /help."
 
 	h.send(ctx, message.Chat.ID, text, commandUnknown, "user_error")

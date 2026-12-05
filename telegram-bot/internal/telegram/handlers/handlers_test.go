@@ -133,7 +133,6 @@ func TestStartUnlinkedAccount(t *testing.T) {
 
 	message := lastSent(t, messenger)
 	if !strings.Contains(message.text, "не привязан") ||
-		!strings.Contains(message.text, "Launcher") ||
 		!strings.Contains(message.text, "/start link_") {
 		t.Fatalf("unexpected unlinked message: %s", message.text)
 	}
@@ -169,7 +168,7 @@ func TestDefaultAcceptsBareLinkToken(t *testing.T) {
 	}
 }
 
-func TestStartLinkIssuesCodeAndEscapesHTML(t *testing.T) {
+func TestStartLinkIssuesSimpleCode(t *testing.T) {
 	t.Parallel()
 
 	handler, apiClient, messenger, observer := newTestHandler()
@@ -192,24 +191,18 @@ func TestStartLinkIssuesCodeAndEscapesHTML(t *testing.T) {
 	message := lastSent(t, messenger)
 	for _, want := range []string{
 		"<code>482915</code>",
-		"&lt;Player &amp; Co&gt;",
-		"10 мин",
-		"регистрация аккаунта",
-		"Launcher",
+		"Для подтверждения аккаунта",
 	} {
 		if !strings.Contains(message.text, want) {
 			t.Fatalf("message does not contain %q: %s", want, message.text)
 		}
-	}
-	if strings.Contains(message.text, "<Player & Co>") {
-		t.Fatalf("HTML was not escaped: %s", message.text)
 	}
 	if len(observer.events) != 1 || observer.events[0] != (observedCommand{"start", "success"}) {
 		t.Fatalf("events = %+v", observer.events)
 	}
 }
 
-func TestStartAcceptsBotMentionAndRoundsExpiryUp(t *testing.T) {
+func TestStartAcceptsBotMention(t *testing.T) {
 	t.Parallel()
 
 	handler, apiClient, messenger, _ := newTestHandler()
@@ -225,8 +218,8 @@ func TestStartAcceptsBotMentionAndRoundsExpiryUp(t *testing.T) {
 	if apiClient.lastIssue.LinkToken != "abc" {
 		t.Fatalf("link token = %q", apiClient.lastIssue.LinkToken)
 	}
-	if !strings.Contains(lastSent(t, messenger).text, "2 мин") {
-		t.Fatalf("expiry was not rounded up: %s", lastSent(t, messenger).text)
+	if !strings.Contains(lastSent(t, messenger).text, "<code>123456</code>") {
+		t.Fatalf("unexpected message: %s", lastSent(t, messenger).text)
 	}
 }
 
@@ -244,7 +237,7 @@ func TestStartLinkRejectsDamagedLinks(t *testing.T) {
 			if apiClient.issueCalls != 0 {
 				t.Fatalf("IssueCode called %d times", apiClient.issueCalls)
 			}
-			if !strings.Contains(lastSent(t, messenger).text, "повреждена") {
+			if !strings.Contains(lastSent(t, messenger).text, "недействительна") {
 				t.Fatalf("unexpected message: %s", lastSent(t, messenger).text)
 			}
 		})
@@ -262,8 +255,8 @@ func TestStartLinkMapsAPIErrors(t *testing.T) {
 	}{
 		{"not found", apiError(404, "CHALLENGE_NOT_FOUND", "x"), "недействительна", "user_error"},
 		{"expired", apiError(410, "CHALLENGE_EXPIRED", "x"), "недействительна", "user_error"},
-		{"used", apiError(409, "CHALLENGE_ALREADY_USED", "x"), "уже была использована", "user_error"},
-		{"telegram linked", apiError(409, "TELEGRAM_ALREADY_LINKED", "x"), "другой учётной записи", "user_error"},
+		{"used", apiError(409, "CHALLENGE_ALREADY_USED", "x"), "уже использована", "user_error"},
+		{"telegram linked", apiError(409, "TELEGRAM_ALREADY_LINKED", "x"), "другому аккаунту", "user_error"},
 		{"account linked", apiError(409, "ACCOUNT_ALREADY_LINKED", "x"), "другой Telegram", "user_error"},
 		{"maintenance", apiError(503, "MAINTENANCE", "x"), "техническом обслуживании", "api_error"},
 		{"disabled", apiError(503, "TELEGRAM_BOT_DISABLED", "x"), "техническом обслуживании", "api_error"},
@@ -325,7 +318,7 @@ func TestProfileActive(t *testing.T) {
 		"Убийства: 2",
 		"Смерти: 3",
 		"03.12.2026 13:20 UTC",
-		"✅ активен",
+		"Активен",
 	} {
 		if !strings.Contains(message.text, want) {
 			t.Fatalf("message does not contain %q: %s", want, message.text)
@@ -353,7 +346,7 @@ func TestProfileBannedEscapesReason(t *testing.T) {
 	handler.Profile(context.Background(), nil, updateWithText("/profile"))
 
 	message := lastSent(t, messenger)
-	if !strings.Contains(message.text, "заблокирован") ||
+	if !strings.Contains(message.text, "Заблокирован") ||
 		!strings.Contains(message.text, "&lt;script&gt;cheat&lt;/script&gt;") ||
 		!strings.Contains(message.text, "навсегда") {
 		t.Fatalf("unexpected ban card: %s", message.text)

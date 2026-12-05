@@ -868,6 +868,59 @@ namespace UnderMineApi.Migrations
                         });
                 });
 
+            modelBuilder.Entity("UnderMineApi.Models.ServerChatMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("message");
+
+                    b.Property<string>("PlayerName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("player_name");
+
+                    b.Property<string>("PlayerUuid")
+                        .HasMaxLength(36)
+                        .HasColumnType("character varying(36)")
+                        .HasColumnName("player_uuid");
+
+                    b.Property<long>("ReceivedAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("received_at");
+
+                    b.Property<long>("SentAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("sent_at");
+
+                    b.Property<long>("ServerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("server_id");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("source");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SentAt");
+
+                    b.HasIndex("ServerId", "SentAt");
+
+                    b.ToTable("server_chat_messages", (string)null);
+                });
+
             modelBuilder.Entity("UnderMineApi.Models.ServerConfigDetails", b =>
                 {
                     b.Property<long>("ServerId")
@@ -925,6 +978,15 @@ namespace UnderMineApi.Migrations
                         .HasColumnType("text")
                         .HasColumnName("type");
 
+                    b.Property<bool>("MetricsSkipTlsVerify")
+                        .HasColumnType("boolean")
+                        .HasColumnName("metrics_skip_tls_verify");
+
+                    b.Property<string>("MetricsUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("metrics_url");
+
                     b.Property<string>("ServerName")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -934,6 +996,151 @@ namespace UnderMineApi.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("server_manifests", (string)null);
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.ServerMetricSample", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long?>("ApiUptimeSeconds")
+                        .HasColumnType("bigint")
+                        .HasColumnName("api_uptime_seconds");
+
+                    b.Property<bool>("IsOnline")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_online");
+
+                    b.Property<int?>("LatencyMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("latency_ms");
+
+                    b.Property<double?>("Mspt")
+                        .HasColumnType("double precision")
+                        .HasColumnName("mspt");
+
+                    b.Property<int?>("PlayersMax")
+                        .HasColumnType("integer")
+                        .HasColumnName("players_max");
+
+                    b.Property<int?>("PlayersOnline")
+                        .HasColumnType("integer")
+                        .HasColumnName("players_online");
+
+                    b.Property<long>("RecordedAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("recorded_at");
+
+                    b.Property<long>("ServerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("server_id");
+
+                    b.Property<double?>("Tps")
+                        .HasColumnType("double precision")
+                        .HasColumnName("tps");
+
+                    b.Property<long?>("UptimeSeconds")
+                        .HasColumnType("bigint")
+                        .HasColumnName("uptime_seconds");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RecordedAt");
+
+                    b.HasIndex("ServerId", "RecordedAt");
+
+                    b.ToTable("server_metric_samples", (string)null);
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.ServerStatus", b =>
+                {
+                    b.Property<long>("ServerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("server_id");
+
+                    b.Property<bool>("IsOnline")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_online");
+
+                    b.Property<long?>("LastCheckedAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("last_checked_at");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("last_error");
+
+                    b.Property<long?>("LastSuccessAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("last_success_at");
+
+                    b.Property<int?>("LatencyMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("latency_ms");
+
+                    b.Property<long?>("MetricsCheckedAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("metrics_checked_at");
+
+                    b.Property<string>("MetricsError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("metrics_error");
+
+                    b.Property<long?>("MetricsLastSuccessAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("metrics_last_success_at");
+
+                    b.Property<string>("Motd")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("motd");
+
+                    b.Property<double?>("Mspt")
+                        .HasColumnType("double precision")
+                        .HasColumnName("mspt");
+
+                    b.Property<long?>("OnlineSince")
+                        .HasColumnType("bigint")
+                        .HasColumnName("online_since");
+
+                    b.Property<int?>("PlayersMax")
+                        .HasColumnType("integer")
+                        .HasColumnName("players_max");
+
+                    b.Property<int?>("PlayersOnline")
+                        .HasColumnType("integer")
+                        .HasColumnName("players_online");
+
+                    b.Property<double?>("TickCount")
+                        .HasColumnType("double precision")
+                        .HasColumnName("tick_count");
+
+                    b.Property<double?>("TickSum")
+                        .HasColumnType("double precision")
+                        .HasColumnName("tick_sum");
+
+                    b.Property<double?>("Tps")
+                        .HasColumnType("double precision")
+                        .HasColumnName("tps");
+
+                    b.Property<long?>("UptimeSeconds")
+                        .HasColumnType("bigint")
+                        .HasColumnName("uptime_seconds");
+
+                    b.Property<string>("VersionName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("version_name");
+
+                    b.HasKey("ServerId");
+
+                    b.ToTable("server_statuses", (string)null);
                 });
 
             modelBuilder.Entity("UnderMineApi.Models.UserBanEvidence", b =>
@@ -1136,11 +1343,44 @@ namespace UnderMineApi.Migrations
                     b.Navigation("Report");
                 });
 
+            modelBuilder.Entity("UnderMineApi.Models.ServerChatMessage", b =>
+                {
+                    b.HasOne("UnderMineApi.Models.ServerManifest", "Server")
+                        .WithMany()
+                        .HasForeignKey("ServerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Server");
+                });
+
             modelBuilder.Entity("UnderMineApi.Models.ServerConfigDetails", b =>
                 {
                     b.HasOne("UnderMineApi.Models.ServerManifest", "Server")
                         .WithOne("Config")
                         .HasForeignKey("UnderMineApi.Models.ServerConfigDetails", "ServerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Server");
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.ServerMetricSample", b =>
+                {
+                    b.HasOne("UnderMineApi.Models.ServerManifest", "Server")
+                        .WithMany()
+                        .HasForeignKey("ServerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Server");
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.ServerStatus", b =>
+                {
+                    b.HasOne("UnderMineApi.Models.ServerManifest", "Server")
+                        .WithOne("Status")
+                        .HasForeignKey("UnderMineApi.Models.ServerStatus", "ServerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
@@ -1202,6 +1442,8 @@ namespace UnderMineApi.Migrations
             modelBuilder.Entity("UnderMineApi.Models.ServerManifest", b =>
                 {
                     b.Navigation("Config");
+
+                    b.Navigation("Status");
                 });
 
             modelBuilder.Entity("UnderMineApi.Models.UserBans", b =>

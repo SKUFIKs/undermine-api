@@ -153,6 +153,19 @@ try
     });
 
     builder.Services.AddHostedService<ConfigUpdateService>();
+
+    // Minecraft Server List Ping and optional Prometheus exporter metrics.
+    builder.Services.AddSingleton<IMinecraftServerPingService, MinecraftServerPingService>();
+    builder.Services.AddSingleton<IMinecraftMetricsService, MinecraftMetricsService>();
+    builder.Services.AddScoped<ServerStatusService>();
+    builder.Services.AddScoped<ServerStatsService>();
+    builder.Services.AddHostedService<ServerStatusMonitorService>();
+    builder.Services.AddHostedService<ServerStatsRetentionService>();
+
+    // In-game chat reported by the authmod running on each Minecraft server.
+    builder.Services.AddScoped<ServerChatService>();
+    builder.Services.AddScoped<ServerChatAuthFilter>();
+    builder.Services.AddHostedService<ServerChatRetentionService>();
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddProblemDetails();
     builder.Services.AddHttpContextAccessor();
@@ -315,6 +328,9 @@ try
     builder.Services.AddScoped<BanEvidenceService>();
     builder.Services.AddScoped<ClientReportService>();
     builder.Services.AddScoped<BuildManifestService>();
+    builder.Services.AddScoped<BuildBundleService>();
+    builder.Services.AddSingleton<BuildBundleQueue>();
+    builder.Services.AddHostedService<BuildBundleWorkerService>();
     builder.Services.AddScoped<BuildEditorService>();
     builder.Services.AddHttpClient<ModrinthService>();
     builder.Services.AddScoped<CustomArtifactService>();
@@ -337,6 +353,32 @@ try
     // Links a server to the build whose client manifest it serves.
     builder.Services.AddScoped<BuildLinkService>();
     builder.Services.AddHttpClient();
+
+    // Server metrics endpoints are admin-configured; do not follow redirects so a public URL
+    // cannot silently redirect the API to an internal service.
+    builder.Services.AddHttpClient(MinecraftMetricsService.HttpClientName, client =>
+        {
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("UnderMineApi/1.0");
+        })
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false
+        });
+
+    builder.Services.AddHttpClient(MinecraftMetricsService.InsecureHttpClientName, client =>
+        {
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("UnderMineApi/1.0");
+        })
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            ServerCertificateCustomValidationCallback =
+                HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+        });
 
     // Version auto-discovery for the admin panel (Mojang / Fabric meta / Forge + NeoForge maven).
     // Cached in memory because the upstream metadata is large and changes rarely.

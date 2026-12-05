@@ -83,6 +83,12 @@ public class ClientManifestResponse
     public List<string> GameArgs { get; set; } = new();
     public string BaseUrl { get; set; } = string.Empty;
     public List<ClientManifestFile> Files { get; set; } = new();
+
+    /// <summary>
+    /// Optional ZIP bundles containing small files. Old launchers ignore this list and
+    /// keep using the per-file <see cref="ClientManifestFile.Url"/>.
+    /// </summary>
+    public List<ClientManifestBundle> Bundles { get; set; } = new();
 }
 
 public class ClientManifestFile
@@ -92,4 +98,21 @@ public class ClientManifestFile
     public long Size { get; set; }
     public string Policy { get; set; } = string.Empty;
     public string Url { get; set; } = string.Empty;
+
+    /// <summary>Bundle id when this small file is also available inside a ZIP chunk.</summary>
+    public string? BundleId { get; set; }
+
+    /// <summary>Entry name inside the bundle (normally equal to <see cref="Path"/>).</summary>
+    public string? BundleEntry { get; set; }
+}
+
+/// <summary>One downloadable ZIP chunk made of many small build files.</summary>
+public class ClientManifestBundle
+{
+    public string Id { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    public string Sha256 { get; set; } = string.Empty;
+    public long Size { get; set; }
+    public long UncompressedSize { get; set; }
+    public int FileCount { get; set; }
 }
