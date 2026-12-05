@@ -201,13 +201,13 @@ public class ServerChatServiceTests : IDisposable
 
 public class ServerChatAuthFilterTests
 {
-    private const string Token = "0123456789abcdef0123456789abcdef";
+    private static readonly string Token = new string('t', 32);
 
-    private static ServerChatAuthFilter CreateFilter(bool enabled, string expectedToken = Token) => new(
+    private static ServerChatAuthFilter CreateFilter(bool enabled, string? expectedToken = null) => new(
         Microsoft.Extensions.Options.Options.Create(new ServerChatOptions
         {
             Enabled = enabled,
-            InternalToken = expectedToken
+            InternalToken = expectedToken ?? Token
         }),
         NullLogger<ServerChatAuthFilter>.Instance);
 
