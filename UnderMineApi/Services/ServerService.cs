@@ -135,6 +135,7 @@ namespace UnderMineApi.Services
             var servers = await _context.ServerManifests
                 .AsNoTracking()
                 .Include(s => s.Config)
+                .Include(s => s.Status)
                 .OrderBy(s => s.Id)
                 .ToListAsync(cancellationToken);
 
@@ -146,6 +147,7 @@ namespace UnderMineApi.Services
             var server = await _context.ServerManifests
                 .AsNoTracking()
                 .Include(s => s.Config)
+                .Include(s => s.Status)
                 .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
 
             if (server == null) return null;
@@ -168,7 +170,8 @@ namespace UnderMineApi.Services
             Config = new AdminServerConfigDto
             {
                 LoaderVersion = m.Config?.TypeVersion ?? string.Empty
-            }
+            },
+            Status = ServerStatusDto.From(m, m.Status)
         };
 
         private static string NormalizeIp(string? ip)

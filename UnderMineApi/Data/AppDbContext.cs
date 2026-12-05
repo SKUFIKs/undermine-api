@@ -13,6 +13,7 @@ namespace UnderMineApi.Data
         public DbSet<UnderMineApi.Domain.Entities.UserIpHistory> UserIpHistory => Set<UnderMineApi.Domain.Entities.UserIpHistory>();
         public DbSet<UnderMineApi.Domain.Entities.RolePermission> RolePermissions => Set<UnderMineApi.Domain.Entities.RolePermission>();
         public DbSet<ServerManifest> ServerManifests => Set<ServerManifest>();
+        public DbSet<ServerStatus> ServerStatuses => Set<ServerStatus>();
         public DbSet<UserBans> UserBans => Set<UserBans>();
         public DbSet<UserBanEvidence> UserBanEvidence => Set<UserBanEvidence>();
         public DbSet<UserData> UserData => Set<UserData>();
@@ -98,6 +99,20 @@ namespace UnderMineApi.Data
                       .WithOne(c => c.Server)
                       .HasForeignKey<ServerConfigDetails>(c => c.ServerId)
                       .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(s => s.Status)
+                      .WithOne(st => st.Server)
+                      .HasForeignKey<ServerStatus>(st => st.ServerId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<ServerStatus>(entity =>
+            {
+                entity.ToTable("server_statuses");
+                entity.HasKey(e => e.ServerId);
+                entity.Property(e => e.VersionName).HasMaxLength(100);
+                entity.Property(e => e.Motd).HasMaxLength(500);
+                entity.Property(e => e.LastError).HasMaxLength(500);
             });
 
             modelBuilder.Entity<UserBans>(entity =>

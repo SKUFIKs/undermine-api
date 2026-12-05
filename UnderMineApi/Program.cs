@@ -153,6 +153,11 @@ try
     });
 
     builder.Services.AddHostedService<ConfigUpdateService>();
+
+    // Minecraft Server List Ping: background status refresh + manual ping endpoint.
+    builder.Services.AddSingleton<IMinecraftServerPingService, MinecraftServerPingService>();
+    builder.Services.AddScoped<ServerStatusService>();
+    builder.Services.AddHostedService<ServerStatusMonitorService>();
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddProblemDetails();
     builder.Services.AddHttpContextAccessor();

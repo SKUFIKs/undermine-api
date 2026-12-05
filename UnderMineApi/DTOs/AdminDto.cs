@@ -168,5 +168,8 @@ namespace UnderMineApi.DTOs
         public string? BuildManifest { get; set; }
         public string? BuildId { get; set; }
         public AdminServerConfigDto? Config { get; set; }
+
+        /// <summary>Latest Server List Ping result; null until the first check.</summary>
+        public ServerStatusDto? Status { get; set; }
     }
 }

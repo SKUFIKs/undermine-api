@@ -30,6 +30,7 @@ namespace UnderMineApi.Controllers
         private readonly IServerService _serverService;
         private readonly AdminAuditService _audit;
         private readonly BanEvidenceService _banEvidence;
+        private readonly ServerStatusService _serverStatus;
 
         public AdminController(ILogger<AdminController> logger,
                                ConfigCacheService cache,
@@ -37,7 +38,8 @@ namespace UnderMineApi.Controllers
                                IUserService userService,
                                IServerService serverService,
                                AdminAuditService audit,
-                               BanEvidenceService banEvidence)
+                               BanEvidenceService banEvidence,
+                               ServerStatusService serverStatus)
         {
             _logger = logger;
             _cache = cache;
@@ -46,6 +48,7 @@ namespace UnderMineApi.Controllers
             _serverService = serverService;
             _audit = audit;
             _banEvidence = banEvidence;
+            _serverStatus = serverStatus;
         }
 
         private string GetActor() => LogSanitizer.Clean(User?.Identity?.Name ?? User?.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value ?? "system");
@@ -530,6 +533,19 @@ namespace UnderMineApi.Controllers
                 _logger.LogInformation("Admin {Actor} successfully updated server {ServerId}: {ServerName}", actor, LogSanitizer.Clean(id), LogSanitizer.Clean(dto.ServerName));
                 return Ok(new { Message = "Server updated" });
             }
+        }
+
+        [HttpPost("servers/{id:long}/ping")]
+        [Authorize(Policy = Permissions.ServersEdit)]
+        public async Task<IActionResult> PingServer(long id, CancellationToken cancellationToken = default)
+        {
+            var status = await _serverStatus.PingServerAsync(id, cancellationToken);
+            if (status == null)
+            {
+                return NotFound(new { Error = "SERVER_NOT_FOUND", Message = "Server not found." });
+            }
+
+            return Ok(status);
         }
 
         [HttpDelete("servers/{id}")]

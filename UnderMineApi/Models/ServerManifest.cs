@@ -40,5 +40,8 @@ namespace UnderMineApi.Models
         public string? BuildId { get; set; }
 
         public virtual ServerConfigDetails? Config { get; set; }
+
+        /// <summary>Latest Server List Ping result, if the server has been checked.</summary>
+        public virtual ServerStatus? Status { get; set; }
     }
 }

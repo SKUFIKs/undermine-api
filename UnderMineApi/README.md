@@ -16,6 +16,7 @@ backend-проекта; пользовательское описание API, �
 - файловый редактор готовых сборок;
 - раздачу манифестов, Java runtime и файлов через S3/CDN;
 - краш-репорты лаунчера и Minecraft;
+- мониторинг доступности игровых серверов через Minecraft Server List Ping;
 - аудит, Activity и Prometheus-метрики.
 
 ## Стек
@@ -97,7 +98,8 @@ Jwt__Audience
 4. выполняет миграции с ретраями (`Database:MigrateOnStartup`);
 5. создаёт bootstrap-админа при необходимости;
 6. запускает `BuildWorkerService`, `BuildLogRetentionService`,
-   `ClientReportRetentionService`, `ConfigUpdateService` и `MetricsSnapshotService`;
+   `ClientReportRetentionService`, `ConfigUpdateService`,
+   `ServerStatusMonitorService` и `MetricsSnapshotService`;
 7. поднимает Kestrel и статику админ-панели.
 
 Ключевые фоновые сервисы:
@@ -109,6 +111,7 @@ Jwt__Audience
 | `BuildLogRetentionService` | очистка `build_logs` |
 | `ClientReportRetentionService` | очистка `client_reports` |
 | `ConfigUpdateService` | обновление кэша серверов/maintenance и Redis |
+| `ServerStatusMonitorService` | фоновый Server List Ping всех серверов |
 | `MetricsSnapshotService` | gauges из БД/S3/Redis |
 
 `Database:MigrateOnStartup=false` и `Build:WorkerEnabled=false` используются на
@@ -177,6 +180,29 @@ SerilogRequestLogging
 - `S3:ManageBucket=false` для Garage: бакет/ключ/policy создаёт Ansible;
 - `S3:PublicRead` для Garage обычно `false`, публичную раздачу делает `s3_web`.
 
+## Статусы серверов
+
+Мониторинг доступности не использует Minecraft-клиент:
+
+- `MinecraftServerPingService` открывает TCP-соединение, отправляет handshake
+  (protocol 47, next state `status`) и status request, читает VarInt-packet с JSON
+  (`version.name`, `players.online/max`, `description`, `latency`);
+- `ServerStatusService` пингует один сервер или все серверы с ограниченной
+  конкурентностью и делает upsert в `server_statuses`;
+- `ServerStatusMonitorService` запускает цикл раз в `ServerPing:IntervalSeconds`
+  (по умолчанию 30 с). `ServerPing:WorkerEnabled` наследует `Build:WorkerEnabled`,
+  поэтому standby/DR-реплики не дублируют запросы;
+- ручной пинг: `POST /api/v1.0/admin/servers/{id}/ping`;
+- статус активных серверов (нужен JWT): `GET /api/v1.0/servers/status`;
+- админский список `/admin/servers` содержит вложенный `status`, а таблица Servers
+  показывает online/offline, игроков, latency и кнопку **Ping**.
+
+Адрес сервера берётся из `server_manifests.ip_address`: поддерживаются `host`,
+`host:port` и `[ipv6]:port`; без порта используется `25565`. SRV-записи DNS не
+резолвятся — если сервер использует SRV, укажите конечный хост и порт явно.
+Таймаут, интервал, конкурентность и максимальный размер ответа настраиваются
+секцией `ServerPing` (см. [корневой README](../README.md#мониторинг-серверов-server-list-ping)).
+
 ## Админ-панель
 
 SPA лежит в `wwwroot/admin` (`index.html`, `app.js`, `styles.css`) и раздаётся с
@@ -190,6 +216,9 @@ Builds, Presets, Reports, Users, Activity, Settings.
 - drag-and-drop нескольких файлов из проводника в текущую папку;
 - пустые каталоги сохраняются S3-маркерами;
 - после каждого изменения обновляются S3, `build_files` и `manifest_json`.
+
+На странице **Servers** дополнительно показываются результаты Server List Ping
+(online/offline, игроки, latency) и кнопка ручного **Ping**.
 
 ## База данных и миграции
 
@@ -206,8 +235,8 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 
 Основные таблицы описаны в [корневом README](../README.md#база-данных):
 `user_accounts`, `user_data`, `user_bans`, `role_permissions`, `server_manifests`,
-`build_instances`, `build_files`, `build_logs`, `client_reports`,
-`client_report_files`, `admin_audits`, `telegram_verifications`.
+`server_configs`, `server_statuses`, `build_instances`, `build_files`, `build_logs`,
+`client_reports`, `client_report_files`, `admin_audits`, `telegram_verifications`.
 
 ## Telegram-верификация
 
@@ -237,9 +266,9 @@ dotnet test UnderMineApi.sln
 ./run-tests.sh
 ```
 
-Сейчас **134 теста**: auth, security, bans/evidence, role permissions, audit,
-build editor, crash reports, Telegram verification, metrics/infrastructure. Тесты
-используют in-memory SQLite и не требуют PostgreSQL/S3.
+Сейчас **151 тест**: auth, security, bans/evidence, role permissions, audit,
+build editor, crash reports, Telegram verification, server status ping/parser,
+metrics/infrastructure. Тесты используют in-memory SQLite и не требуют PostgreSQL/S3.
 
 ## Разработка
 

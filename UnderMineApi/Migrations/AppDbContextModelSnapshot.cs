@@ -936,6 +936,56 @@ namespace UnderMineApi.Migrations
                     b.ToTable("server_manifests", (string)null);
                 });
 
+            modelBuilder.Entity("UnderMineApi.Models.ServerStatus", b =>
+                {
+                    b.Property<long>("ServerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("server_id");
+
+                    b.Property<bool>("IsOnline")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_online");
+
+                    b.Property<long?>("LastCheckedAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("last_checked_at");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("last_error");
+
+                    b.Property<long?>("LastSuccessAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("last_success_at");
+
+                    b.Property<int?>("LatencyMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("latency_ms");
+
+                    b.Property<string>("Motd")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("motd");
+
+                    b.Property<int?>("PlayersMax")
+                        .HasColumnType("integer")
+                        .HasColumnName("players_max");
+
+                    b.Property<int?>("PlayersOnline")
+                        .HasColumnType("integer")
+                        .HasColumnName("players_online");
+
+                    b.Property<string>("VersionName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("version_name");
+
+                    b.HasKey("ServerId");
+
+                    b.ToTable("server_statuses", (string)null);
+                });
+
             modelBuilder.Entity("UnderMineApi.Models.UserBanEvidence", b =>
                 {
                     b.Property<long>("Id")
@@ -1147,6 +1197,17 @@ namespace UnderMineApi.Migrations
                     b.Navigation("Server");
                 });
 
+            modelBuilder.Entity("UnderMineApi.Models.ServerStatus", b =>
+                {
+                    b.HasOne("UnderMineApi.Models.ServerManifest", "Server")
+                        .WithOne("Status")
+                        .HasForeignKey("UnderMineApi.Models.ServerStatus", "ServerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Server");
+                });
+
             modelBuilder.Entity("UnderMineApi.Models.UserBanEvidence", b =>
                 {
                     b.HasOne("UnderMineApi.Models.UserBans", "Ban")
@@ -1202,6 +1263,8 @@ namespace UnderMineApi.Migrations
             modelBuilder.Entity("UnderMineApi.Models.ServerManifest", b =>
                 {
                     b.Navigation("Config");
+
+                    b.Navigation("Status");
                 });
 
             modelBuilder.Entity("UnderMineApi.Models.UserBans", b =>

@@ -147,6 +147,13 @@ services:
       Build__LogRetentionDays: "${Build__LogRetentionDays:-30}"
       Build__LogRetentionIntervalHours: "${Build__LogRetentionIntervalHours:-24}"
       Build__LogRetentionMaxPerBuild: "${Build__LogRetentionMaxPerBuild:-0}"
+      # Minecraft Server List Ping monitor. On standby/DR replicas set WorkerEnabled=false.
+      ServerPing__Enabled: "${ServerPing__Enabled:-true}"
+      ServerPing__WorkerEnabled: "${ServerPing__WorkerEnabled:-true}"
+      ServerPing__IntervalSeconds: "${ServerPing__IntervalSeconds:-30}"
+      ServerPing__TimeoutSeconds: "${ServerPing__TimeoutSeconds:-5}"
+      ServerPing__Concurrency: "${ServerPing__Concurrency:-4}"
+      ServerPing__MaxResponseBytes: "${ServerPing__MaxResponseBytes:-2097152}"
       # Free API key from https://console.curseforge.com/ - required to import CurseForge
       # modpacks (their manifests reference files by projectID/fileID only).
       # Put CurseForgeApiKey into a .env next to docker-compose.yml.

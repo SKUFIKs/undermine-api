@@ -571,7 +571,7 @@ async function loadServers() {
         const tbody = document.querySelector('#servers-table tbody');
 
         if (!servers || !servers.length) {
-            tbody.innerHTML = '<tr><td colspan="8">No servers yet. Use "Add Server" to create one.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="9">No servers yet. Use "Add Server" to create one.</td></tr>';
             return;
         }
 
@@ -584,8 +584,10 @@ async function loadServers() {
                 <td>${buildBadge(s.buildId)}</td>
                 <td>${esc(s.ipAddress)}</td>
                 <td><span class="status ${s.isActive ? 'status-active' : 'status-inactive'}">${s.isActive ? 'Active' : 'Inactive'}</span></td>
+                <td>${serverPingBadge(s.status)}</td>
                 <td>${can('servers.edit')
-                    ? `<button class="btn btn-sm" data-action="edit-server" data-id="${s.id}">Edit</button>
+                    ? `<button class="btn btn-sm" data-action="ping-server" data-id="${s.id}">Ping</button>
+                       <button class="btn btn-sm" data-action="edit-server" data-id="${s.id}">Edit</button>
                        <button class="btn btn-sm btn-danger" data-action="delete-server" data-id="${s.id}">Delete</button>`
                     : '—'}</td>
             </tr>
@@ -593,6 +595,44 @@ async function loadServers() {
     } catch (e) {
         console.error(e);
         toast('error', 'Failed to load servers: ' + e.message);
+    }
+}
+
+function serverPingBadge(status) {
+    if (!status || !status.lastCheckedAt) {
+        return '<span class="status status-inactive">Unknown</span>';
+    }
+
+    if (!status.isOnline) {
+        const reason = status.lastError ? ` title="${esc(status.lastError)}"` : '';
+        return `<span class="status status-failed"${reason}>Offline</span>`;
+    }
+
+    const players = status.playersOnline != null
+        ? `${status.playersOnline}${status.playersMax != null ? '/' + status.playersMax : ''}`
+        : '';
+    const latency = status.latencyMs != null ? `${status.latencyMs} ms` : '';
+    const details = [players, latency].filter(Boolean).join(' · ');
+    const title = [status.versionName, status.motd].filter(Boolean).join(' — ');
+
+    return `<span class="status status-active"${title ? ` title="${esc(title)}"` : ''}>Online</span>` +
+        (details ? `<br><small>${esc(details)}</small>` : '');
+}
+
+async function pingServer(id) {
+    try {
+        const status = await api(`/admin/servers/${id}/ping`, { method: 'POST' });
+        if (status.isOnline) {
+            const players = status.playersMax != null
+                ? `${status.playersOnline ?? '?'}/${status.playersMax}`
+                : `${status.playersOnline ?? '?'}`;
+            toast('success', `${status.serverName}: online, ${players} players, ${status.latencyMs ?? '?'} ms`);
+        } else {
+            toast('error', `${status.serverName}: ${status.lastError || 'offline'}`);
+        }
+        await loadServers();
+    } catch (e) {
+        toast('error', 'Ping failed: ' + e.message);
     }
 }
 
@@ -3520,6 +3560,7 @@ document.addEventListener('click', (event) => {
     switch (button.dataset.action) {
         case 'editor-row-menu': showEditorRowMenu(button); break;
         case 'edit-server': editServer(Number(button.dataset.id)); break;
+        case 'ping-server': pingServer(Number(button.dataset.id)); break;
         case 'delete-server': deleteServer(Number(button.dataset.id)); break;
         case 'edit-preset': editPreset(Number(button.dataset.id)); break;
         case 'manage-preset-mods': managePresetMods(Number(button.dataset.id)); break;
