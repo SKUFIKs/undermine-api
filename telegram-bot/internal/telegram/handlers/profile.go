@@ -46,7 +46,7 @@ func (h *Handler) Profile(ctx context.Context, _ *bot.Bot, update *models.Update
 		return
 	}
 
-	status := "✅ активен"
+	status := "Активен"
 	if profile.IsBanned {
 		reason := "не указана"
 		if profile.BanReason != nil && strings.TrimSpace(*profile.BanReason) != "" {
@@ -59,15 +59,15 @@ func (h *Handler) Profile(ctx context.Context, _ *bot.Bot, update *models.Update
 		}
 
 		status = fmt.Sprintf(
-			"⛔ заблокирован\nПричина: %s\nБлокировка: %s",
+			"Заблокирован\nПричина: %s\nБлокировка: %s",
 			reason,
 			expires,
 		)
 	}
 
 	text := fmt.Sprintf(
-		"👤 <b>Профиль UnderMine</b>\n\n"+
-			"Ник: <b>%s</b>\n"+
+		"Профиль\n\n"+
+			"Ник: %s\n"+
 			"Роль: %s\n"+
 			"Время в игре: %s\n"+
 			"Убийства: %d\n"+

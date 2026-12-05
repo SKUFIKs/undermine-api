@@ -215,7 +215,7 @@ func UserRateLimit(
 
 			_, err := b.SendMessage(ctx, &bot.SendMessageParams{
 				ChatID: update.Message.Chat.ID,
-				Text:   fmt.Sprintf("⏳ Слишком много запросов. Попробуйте через %d сек.", retrySeconds),
+				Text:   fmt.Sprintf("Слишком много запросов. Попробуйте через %d сек.", retrySeconds),
 			})
 			if err != nil {
 				logger.WarnContext(ctx, "failed to send rate-limit message",
