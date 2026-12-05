@@ -328,6 +328,9 @@ try
     builder.Services.AddScoped<BanEvidenceService>();
     builder.Services.AddScoped<ClientReportService>();
     builder.Services.AddScoped<BuildManifestService>();
+    builder.Services.AddScoped<BuildBundleService>();
+    builder.Services.AddSingleton<BuildBundleQueue>();
+    builder.Services.AddHostedService<BuildBundleWorkerService>();
     builder.Services.AddScoped<BuildEditorService>();
     builder.Services.AddHttpClient<ModrinthService>();
     builder.Services.AddScoped<CustomArtifactService>();

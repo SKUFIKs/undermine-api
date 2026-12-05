@@ -616,6 +616,9 @@ public sealed class BuildEditorService
         manifestFile.Size = size;
         manifestFile.Policy = policy;
         manifestFile.Url = _s3.GetPublicUrl(destinationKey);
+        // The new path/content is not in the old bundle; force a direct download.
+        manifestFile.BundleId = null;
+        manifestFile.BundleEntry = null;
 
         build.ManifestJson = JsonSerializer.Serialize(manifest, ManifestJsonOptions);
         build.UpdatedAt = DateTime.UtcNow;
@@ -723,6 +726,9 @@ public sealed class BuildEditorService
         manifestFile.Size = size;
         manifestFile.Policy = policy;
         manifestFile.Url = _s3.GetPublicUrl(s3Key);
+        // Editing invalidates the bundled copy; keep the direct URL as the source of truth.
+        manifestFile.BundleId = null;
+        manifestFile.BundleEntry = null;
 
         build.ManifestJson = JsonSerializer.Serialize(manifest, ManifestJsonOptions);
         build.UpdatedAt = DateTime.UtcNow;
@@ -805,6 +811,7 @@ public sealed class BuildEditorService
                            ?? throw new BuildEditorException(500, "MANIFEST_INVALID", "The build manifest is empty.");
 
             manifest.Files ??= new List<ClientManifestFile>();
+            manifest.Bundles ??= new List<ClientManifestBundle>();
             return manifest;
         }
         catch (JsonException ex)

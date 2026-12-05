@@ -29,6 +29,7 @@ namespace UnderMineApi.Controllers
         private readonly S3StorageService _s3Storage;
         private readonly AdminAuditService _audit;
         private readonly VersionCatalogService _versions;
+        private readonly BuildBundleQueue _bundleQueue;
 
         public BuildsController(
             AppDbContext context,
@@ -36,7 +37,8 @@ namespace UnderMineApi.Controllers
             IConfiguration config,
             S3StorageService s3Storage,
             AdminAuditService audit,
-            VersionCatalogService versions)
+            VersionCatalogService versions,
+            BuildBundleQueue bundleQueue)
         {
             _context = context;
             _logger = logger;
@@ -44,6 +46,7 @@ namespace UnderMineApi.Controllers
             _s3Storage = s3Storage;
             _audit = audit;
             _versions = versions;
+            _bundleQueue = bundleQueue;
         }
 
         /// <summary>
@@ -423,6 +426,63 @@ namespace UnderMineApi.Controllers
         /// <summary>
         /// Gets the client manifest for a build (public endpoint for launcher).
         /// </summary>
+        /// <summary>
+        /// Queues a background repack of an existing completed build. The endpoint returns
+        /// immediately; the single bundle worker does the ZIP work to avoid API CPU spikes.
+        /// </summary>
+        [HttpPost("{id:long}/repack")]
+        [Authorize(Policy = Permissions.BuildsUpload)]
+        public async Task<IActionResult> RepackBuild(long id, CancellationToken ct)
+        {
+            var status = await _context.BuildInstances
+                .AsNoTracking()
+                .Where(b => b.Id == id)
+                .Select(b => b.Status)
+                .FirstOrDefaultAsync(ct);
+
+            if (status == null)
+                return NotFound(new { Error = "BUILD_NOT_FOUND" });
+
+            if (!string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase))
+                return Conflict(new { Error = "BUILD_NOT_COMPLETED" });
+
+            var queued = _bundleQueue.Enqueue(id);
+            var actor = LogSanitizer.Clean(User.FindFirst(ClaimTypes.Name)?.Value ?? "system");
+            await _audit.LogAsync(actor, "repack_build", "build", id, "bundle repack queued", ct);
+
+            return Accepted(new
+            {
+                Message = queued
+                    ? "Build repack queued."
+                    : "Build repack is already queued."
+            });
+        }
+
+        /// <summary>Queues bundle repacks for every completed build.</summary>
+        [HttpPost("repack-all")]
+        [Authorize(Policy = Permissions.BuildsUpload)]
+        public async Task<IActionResult> RepackAllBuilds(CancellationToken ct)
+        {
+            var ids = await _context.BuildInstances
+                .AsNoTracking()
+                .Where(b => b.Status == "completed")
+                .OrderBy(b => b.Id)
+                .Select(b => b.Id)
+                .ToListAsync(ct);
+
+            var queued = ids.Count(_bundleQueue.Enqueue);
+            var actor = LogSanitizer.Clean(User.FindFirst(ClaimTypes.Name)?.Value ?? "system");
+            await _audit.LogAsync(actor, "repack_all_builds", "build", null,
+                $"{queued} of {ids.Count} builds queued", ct);
+
+            return Accepted(new
+            {
+                Message = $"Queued {queued} build(s) for repack.",
+                Queued = queued,
+                Total = ids.Count
+            });
+        }
+
         [HttpGet("{buildId}/manifest")]
         [AllowAnonymous]
         [EnableRateLimiting(RateLimitingExtensions.ApiPolicy)]

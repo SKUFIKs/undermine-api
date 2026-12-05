@@ -452,6 +452,7 @@ function applyAccess() {
     toggle('add-server-btn', can('servers.create'));
     toggle('add-build-btn', can('builds.upload'));
     toggle('import-modpack-btn', can('builds.upload'));
+    toggle('repack-all-builds-btn', can('builds.upload'));
     toggle('add-preset-btn', can('presets.create'));
 
     if (!pageAllowed(currentPage)) {
@@ -1771,6 +1772,7 @@ async function loadBuilds(silent = false, resetPage = false) {
                 <td>${esc((b.buildId || '').substring(0, 8))}…</td>
                 <td>
                     ${canEdit ? `<button class="btn btn-sm btn-primary" data-action="open-build-editor" data-id="${b.id}">Edit</button>` : ''}
+                    ${canEdit ? `<button class="btn btn-sm" data-action="repack-build" data-id="${b.id}" title="Group small files into ZIP chunks for faster client downloads">Repack</button>` : ''}
                     <button class="btn btn-sm" data-action="view-build" data-build-id="${esc(b.buildId)}">Manifest</button>
                     <button class="btn btn-sm" data-action="view-logs" data-id="${b.id}" data-name="${esc(b.name)}">Logs</button>
                     ${canDelete ? `<button class="btn btn-sm btn-danger" data-action="delete-build" data-id="${b.id}">Delete</button>` : (busy ? '<small class="muted">in progress</small>' : '')}
@@ -1857,6 +1859,25 @@ async function viewBuild(el) {
                 <button class="btn" data-action="close-modal">Close</button>
             </div>
         `);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function repackBuild(id) {
+    try {
+        const result = await api(`/builds/${id}/repack`, { method: 'POST' });
+        toast('success', result.message || 'Build repack queued.');
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function repackAllBuilds() {
+    if (!confirm('Queue ZIP bundle repacking for every completed build? This runs in the background.')) return;
+    try {
+        const result = await api('/builds/repack-all', { method: 'POST' });
+        toast('success', result.message || `Queued ${result.queued || 0} build(s).`);
     } catch (e) {
         toast('error', e.message);
     }
@@ -3963,6 +3984,7 @@ document.addEventListener('click', (event) => {
         case 'server-stats': serverStats(Number(button.dataset.id)); break;
         case 'server-stats-window': serverStats(Number(button.dataset.id), Number(button.dataset.hours)); break;
         case 'refresh-server-stats': refreshServerStats(Number(button.dataset.id), Number(button.dataset.hours)); break;
+        case 'repack-build': repackBuild(Number(button.dataset.id)); break;
         case 'delete-server': deleteServer(Number(button.dataset.id)); break;
         case 'edit-preset': editPreset(Number(button.dataset.id)); break;
         case 'manage-preset-mods': managePresetMods(Number(button.dataset.id)); break;
@@ -4127,6 +4149,8 @@ document.getElementById('chat-live-toggle')?.addEventListener('change', (e) => {
 });
 
 // Crash reports: filters and paging.
+document.getElementById('repack-all-builds-btn')?.addEventListener('click', repackAllBuilds);
+
 document.getElementById('reports-refresh-btn')?.addEventListener('click', () => loadReports());
 
 document.getElementById('reports-search')?.addEventListener('input', (e) => {

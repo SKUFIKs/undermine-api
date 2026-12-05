@@ -13,7 +13,8 @@ public record BuildManifestDto(
     string MainClass,
     List<string> JvmArgs,
     List<string> GameArgs,
-    List<ManifestFileDto> Files);
+    List<ManifestFileDto> Files,
+    List<ManifestBundleDto>? Bundles = null);
 
 /// <summary>
 /// Represents a single file entry in the build manifest.
@@ -23,7 +24,17 @@ public record ManifestFileDto(
     string Sha256,
     long Size,
     string Policy,
-    string Url);
+    string Url,
+    string? BundleId = null,
+    string? BundleEntry = null);
+
+public record ManifestBundleDto(
+    string Id,
+    string Url,
+    string Sha256,
+    long Size,
+    long UncompressedSize,
+    int FileCount);
 
 /// <summary>
 /// Synchronization policy for manifest files.

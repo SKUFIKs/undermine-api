@@ -97,8 +97,8 @@ Jwt__Audience
    health checks, metrics, фоновые сервисы;
 4. выполняет миграции с ретраями (`Database:MigrateOnStartup`);
 5. создаёт bootstrap-админа при необходимости;
-6. запускает `BuildWorkerService`, `BuildLogRetentionService`,
-   `ClientReportRetentionService`, `ConfigUpdateService`,
+6. запускает `BuildWorkerService`, `BuildBundleWorkerService`,
+   `BuildLogRetentionService`, `ClientReportRetentionService`, `ConfigUpdateService`,
    `ServerStatusMonitorService`, `ServerStatsRetentionService`,
    `ServerChatRetentionService` и `MetricsSnapshotService`;
 7. поднимает Kestrel и статику админ-панели.
@@ -108,6 +108,7 @@ Jwt__Audience
 | Сервис | Работа |
 |---|---|
 | `BuildWorkerService` | очередь сборок, статусы, ретраи, recovery |
+| `BuildBundleWorkerService` | фоновый repack ZIP-чанков (один поток) |
 | `BuildLockService` | межпроцессный advisory lock по сборке |
 | `BuildLogRetentionService` | очистка `build_logs` |
 | `ClientReportRetentionService` | очистка `client_reports` |
@@ -164,9 +165,17 @@ SerilogRequestLogging
 2. `BuildWorkerHelpers` — применение пресета или `ModpackImportService`.
 3. `BuildManifestService` — SHA-256, классификация политик, выгрузка в S3,
    генерация `ClientManifestResponse`.
-4. Обновление статуса, прогресса и `build_logs`.
+4. `BuildBundleService` — группировка мелких файлов в ZIP-чанки без тяжёлого сжатия.
+5. Обновление статуса, прогресса и `build_logs`.
 
 Статусы: `pending → downloading → hashing → completed` / `failed` (до 3 попыток).
+
+ZIP-чанки: файлы ≤ `Build:Bundles:MaxFileBytes` (512 КБ) собираются по верхним папкам
+до `Build:Bundles:TargetBytes` (8 МБ). Индивидуальные URL сохраняются для старых
+лаунчеров и редактора. Launcher скачивает до 4 чанков параллельно и проверяет SHA-256
+чанка и каждого файла; при ошибке откатывается на прямые URL. Готовые сборки можно
+перепаковать через `POST /builds/{id}/repack` или `POST /builds/repack-all`; repack
+работает только при наличии локальной папки сборки.
 Активные сборки нельзя удалять. Большие сборки используют параллельные S3-загрузки
 и потоковый прогресс.
 
@@ -304,10 +313,11 @@ dotnet test UnderMineApi.sln
 ./run-tests.sh
 ```
 
-Сейчас **171 тест**: auth, security, bans/evidence, role permissions, audit,
-build editor, crash reports, Telegram verification, server status ping/parser,
-Prometheus metrics parsing/TPS, samples and aggregates, server chat ingest/filtering,
-metrics/infrastructure. Тесты используют in-memory SQLite и не требуют PostgreSQL/S3.
+Сейчас **174 теста**: auth, security, bans/evidence, role permissions, audit,
+build editor, build bundle grouping, crash reports, Telegram verification,
+server status ping/parser, Prometheus metrics parsing/TPS, samples and aggregates,
+server chat ingest/filtering, metrics/infrastructure. Тесты используют in-memory SQLite
+и не требуют PostgreSQL/S3.
 
 ## Разработка
 

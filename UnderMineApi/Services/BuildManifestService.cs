@@ -24,6 +24,7 @@ namespace UnderMineApi.Services
     {
         private readonly AppDbContext _context;
         private readonly S3StorageService _s3Storage;
+        private readonly BuildBundleService _bundles;
         private readonly IConfiguration _config;
         private readonly ILogger<BuildManifestService> _logger;
 
@@ -63,11 +64,13 @@ namespace UnderMineApi.Services
         public BuildManifestService(
             AppDbContext context,
             S3StorageService s3Storage,
+            BuildBundleService bundles,
             IConfiguration config,
             ILogger<BuildManifestService> logger)
         {
             _context = context;
             _s3Storage = s3Storage;
+            _bundles = bundles;
             _config = config;
             _logger = logger;
         }
@@ -210,6 +213,25 @@ namespace UnderMineApi.Services
                 BaseUrl = baseUrl,
                 Files = manifestFiles
             };
+
+            // Small-file chunks are an optimization only. If packing fails, complete the
+            // build with the individual file URLs instead of failing the whole build.
+            try
+            {
+                await _bundles.PackAsync(build, manifest, buildDir, progress, ct, dbFiles);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex,
+                    "Could not create download bundles for build {BuildId}; continuing with individual files",
+                    build.BuildId);
+                manifest.Bundles.Clear();
+                foreach (var file in manifest.Files)
+                {
+                    file.BundleId = null;
+                    file.BundleEntry = null;
+                }
+            }
 
             // 4. Save to database
             build.ManifestJson = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });

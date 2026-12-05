@@ -147,6 +147,11 @@ services:
       Build__LogRetentionDays: "${Build__LogRetentionDays:-30}"
       Build__LogRetentionIntervalHours: "${Build__LogRetentionIntervalHours:-24}"
       Build__LogRetentionMaxPerBuild: "${Build__LogRetentionMaxPerBuild:-0}"
+      # Small-file ZIP chunks for faster client sync. Fastest/store entries keep CPU low.
+      Build__Bundles__Enabled: "${Build__Bundles__Enabled:-true}"
+      Build__Bundles__TargetBytes: "${Build__Bundles__TargetBytes:-8388608}"
+      Build__Bundles__MaxFileBytes: "${Build__Bundles__MaxFileBytes:-524288}"
+      Build__Bundles__MinFiles: "${Build__Bundles__MinFiles:-2}"
       # Minecraft Server List Ping monitor. On standby/DR replicas set WorkerEnabled=false.
       ServerPing__Enabled: "${ServerPing__Enabled:-true}"
       ServerPing__WorkerEnabled: "${ServerPing__WorkerEnabled:-true}"
