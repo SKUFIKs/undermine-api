@@ -15,9 +15,22 @@ public static class MinecraftServerAddress
         out string host,
         out int port,
         out string? error)
+        => TryParse(rawAddress, out host, out port, out _, out error);
+
+    /// <summary>
+    /// Parses an address and reports whether the port was written explicitly. Callers use
+    /// <paramref name="hasExplicitPort"/> to decide whether an SRV lookup is allowed.
+    /// </summary>
+    public static bool TryParse(
+        string? rawAddress,
+        out string host,
+        out int port,
+        out bool hasExplicitPort,
+        out string? error)
     {
         host = string.Empty;
         port = DefaultPort;
+        hasExplicitPort = false;
         error = null;
 
         var value = rawAddress?.Trim();
@@ -57,6 +70,7 @@ public static class MinecraftServerAddress
                 }
 
                 portText = remainder[1..];
+                hasExplicitPort = true;
             }
         }
         else
@@ -67,6 +81,7 @@ public static class MinecraftServerAddress
                 var separator = value.LastIndexOf(':');
                 host = value[..separator].Trim();
                 portText = value[(separator + 1)..].Trim();
+                hasExplicitPort = true;
 
                 if (portText.Length == 0)
                 {

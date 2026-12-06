@@ -30,6 +30,20 @@ public class MinecraftServerAddressTests
     }
 
     [Theory]
+    [InlineData("play.example.com", false)]
+    [InlineData("play.example.com:25566", true)]
+    [InlineData("[2001:db8::1]", false)]
+    [InlineData("[2001:db8::1]:25567", true)]
+    [InlineData("2001:db8::1", false)]
+    public void ReportsWhetherPortWasExplicit(string input, bool expected)
+    {
+        Assert.True(MinecraftServerAddress.TryParse(
+            input, out _, out _, out var hasExplicitPort, out var error));
+        Assert.Null(error);
+        Assert.Equal(expected, hasExplicitPort);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("host:0")]
     [InlineData("host:65536")]
@@ -92,8 +106,121 @@ public class MinecraftServerPingServiceTests
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var serverTask = RespondWithStatusAsync(listener);
 
-        var serverTask = Task.Run(async () =>
+        try
+        {
+            var resolver = new FakeSrvResolver();
+            var service = CreateService(resolver);
+
+            var result = await service.PingAsync($"127.0.0.1:{port}");
+
+            Assert.True(result.IsOnline);
+            Assert.Equal(7, result.PlayersOnline);
+            Assert.Equal(20, result.PlayersMax);
+            Assert.Equal("1.21.1", result.VersionName);
+            Assert.Equal("Test server", result.Motd);
+            Assert.Null(result.Error);
+            Assert.NotNull(result.LatencyMs);
+            Assert.Equal(0, resolver.Calls);
+        }
+        finally
+        {
+            listener.Stop();
+            await serverTask;
+        }
+    }
+
+    [Fact]
+    public async Task UsesSrvRecordWhenAddressHasNoPort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var serverTask = RespondWithStatusAsync(listener);
+
+        try
+        {
+            var resolver = new FakeSrvResolver
+            {
+                Record = new MinecraftSrvRecord("127.0.0.1", port)
+            };
+            var service = CreateService(resolver);
+
+            var result = await service.PingAsync("play.example.com");
+
+            Assert.True(result.IsOnline);
+            Assert.Equal("play.example.com", resolver.LastHost);
+            Assert.Equal(1, resolver.Calls);
+        }
+        finally
+        {
+            listener.Stop();
+            await serverTask;
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitPortSkipsSrvLookup()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var serverTask = RespondWithStatusAsync(listener);
+
+        try
+        {
+            var resolver = new FakeSrvResolver
+            {
+                Record = new MinecraftSrvRecord("127.0.0.1", 1)
+            };
+            var service = CreateService(resolver);
+
+            var result = await service.PingAsync($"127.0.0.1:{port}");
+
+            Assert.True(result.IsOnline);
+            Assert.Equal(0, resolver.Calls);
+        }
+        finally
+        {
+            listener.Stop();
+            await serverTask;
+        }
+    }
+
+    [Fact]
+    public async Task UnavailableSrvTargetReportsOffline()
+    {
+        var resolver = new FakeSrvResolver
+        {
+            Record = new MinecraftSrvRecord(".", 0)
+        };
+        var service = CreateService(resolver);
+
+        var result = await service.PingAsync("play.example.com");
+
+        Assert.False(result.IsOnline);
+        Assert.Contains("unavailable", result.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, resolver.Calls);
+    }
+
+    private static MinecraftServerPingService CreateService(IMinecraftSrvResolver resolver)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ServerPing:TimeoutSeconds"] = "5"
+            })
+            .Build();
+
+        return new MinecraftServerPingService(
+            configuration,
+            resolver,
+            NullLogger<MinecraftServerPingService>.Instance);
+    }
+
+    private static Task RespondWithStatusAsync(TcpListener listener)
+        => Task.Run(async () =>
         {
             using var client = await listener.AcceptTcpClientAsync();
             await using var stream = client.GetStream();
@@ -114,33 +241,17 @@ public class MinecraftServerPingServiceTests
             await stream.FlushAsync();
         });
 
-        try
+    private sealed class FakeSrvResolver : IMinecraftSrvResolver
+    {
+        public MinecraftSrvRecord? Record { get; set; }
+        public int Calls { get; private set; }
+        public string? LastHost { get; private set; }
+
+        public Task<MinecraftSrvRecord?> ResolveAsync(string host, CancellationToken ct = default)
         {
-            var configuration = new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["ServerPing:TimeoutSeconds"] = "5"
-                })
-                .Build();
-
-            var service = new MinecraftServerPingService(
-                configuration,
-                NullLogger<MinecraftServerPingService>.Instance);
-
-            var result = await service.PingAsync($"127.0.0.1:{port}");
-
-            Assert.True(result.IsOnline);
-            Assert.Equal(7, result.PlayersOnline);
-            Assert.Equal(20, result.PlayersMax);
-            Assert.Equal("1.21.1", result.VersionName);
-            Assert.Equal("Test server", result.Motd);
-            Assert.Null(result.Error);
-            Assert.NotNull(result.LatencyMs);
-        }
-        finally
-        {
-            listener.Stop();
-            await serverTask;
+            Calls++;
+            LastHost = host;
+            return Task.FromResult(Record);
         }
     }
 
