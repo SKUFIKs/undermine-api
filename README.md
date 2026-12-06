@@ -75,6 +75,8 @@
   добавляет TPS, MSPT и process uptime. API хранит историю сэмплов, считает средний/пиковый
   онлайн и uptime %, а админка показывает карточки и графики. Статус доступен через
   `/api/v1.0/servers/status` и обновляется кнопками **Ping** / **Stats → Refresh now**.
+  Если в адресе сервера не указан порт, API резолвит SRV `_minecraft._tcp.<host>` и
+  пингует target/port, как игровой клиент; явный `host:port` имеет приоритет.
 - **Игровой чат**: серверный authmod отправляет chat events в API; сообщения хранятся в
   `server_chat_messages` и доступны на вкладке **Chat** с фильтрами, поиском и live-обновлением.
 
@@ -2401,8 +2403,6 @@ dotnet list package --vulnerable
 - **Локальный compose и production различаются хранилищем:** compose использует MinIO,
   production — Garage. При переносе бакета проверяйте `S3__Endpoint`, `S3__Bucket`,
   `S3__ManageBucket` и публичный `S3__CdnBaseUrl`.
-- **Server List Ping не резолвит SRV-записи** `_minecraft._tcp`. Если сервер использует
-  SRV, укажите конечный хост и порт в `ip_address` явно (`host:port`).
 - **TPS и process uptime доступны только при настроенном Metrics URL.** SLP не отдаёт
   TPS; без экспортёра видны игроки, latency, online/offline и uptime, замеченный API.
 - **История метрик хранится сэмплами** с шагом цикла мониторинга (по умолчанию 30 с) и

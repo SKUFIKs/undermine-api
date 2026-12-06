@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.Configuration;
@@ -32,14 +33,17 @@ public sealed class MinecraftServerPingService : IMinecraftServerPingService
     private const int ProtocolVersion = 47;
 
     private readonly ILogger<MinecraftServerPingService> _logger;
+    private readonly IMinecraftSrvResolver _srvResolver;
     private readonly TimeSpan _timeout;
     private readonly int _maxResponseBytes;
 
     public MinecraftServerPingService(
         IConfiguration configuration,
+        IMinecraftSrvResolver srvResolver,
         ILogger<MinecraftServerPingService> logger)
     {
         _logger = logger;
+        _srvResolver = srvResolver;
         _timeout = TimeSpan.FromSeconds(Math.Clamp(
             configuration.GetValue("ServerPing:TimeoutSeconds", 5), 1, 30));
         _maxResponseBytes = Math.Clamp(
@@ -52,11 +56,45 @@ public sealed class MinecraftServerPingService : IMinecraftServerPingService
     {
         var stopwatch = Stopwatch.StartNew();
 
-        if (!MinecraftServerAddress.TryParse(address, out var host, out var port, out var addressError))
+        if (!MinecraftServerAddress.TryParse(
+                address, out var host, out var port, out var hasExplicitPort, out var addressError))
             return Offline(addressError ?? "Invalid server address.", stopwatch);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(_timeout);
+
+        // Minecraft clients resolve _minecraft._tcp.<host> when no port was given. Without
+        // this, a server published on a non-default port is pinged on 25565 instead.
+        // Keep the original hostname for the handshake (virtual hosting/proxies), but
+        // connect to the SRV target.
+        var handshakeHost = host;
+        var handshakePort = port;
+
+        if (!hasExplicitPort && !IPAddress.TryParse(host, out _))
+        {
+            try
+            {
+                var srv = await _srvResolver.ResolveAsync(host, timeoutCts.Token);
+                if (srv != null)
+                {
+                    if (srv.Target == ".")
+                        return Offline("SRV record reports the service as unavailable.", stopwatch);
+
+                    host = srv.Target;
+                    port = srv.Port;
+                    handshakePort = srv.Port;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                // The SRV lookup consumed the ping timeout; the connect below will report
+                // a normal timeout instead of a misleading address error.
+            }
+        }
 
         try
         {
@@ -68,7 +106,7 @@ public sealed class MinecraftServerPingService : IMinecraftServerPingService
             await client.ConnectAsync(host, port, timeoutCts.Token);
             await using var stream = client.GetStream();
 
-            await WriteHandshakeAsync(stream, host, port, timeoutCts.Token);
+            await WriteHandshakeAsync(stream, handshakeHost, handshakePort, timeoutCts.Token);
             await WritePacketAsync(stream, new byte[] { 0x00 }, timeoutCts.Token);
 
             var packet = await ReadPacketAsync(stream, timeoutCts.Token);

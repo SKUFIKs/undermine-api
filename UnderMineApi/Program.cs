@@ -155,6 +155,7 @@ try
     builder.Services.AddHostedService<ConfigUpdateService>();
 
     // Minecraft Server List Ping and optional Prometheus exporter metrics.
+    builder.Services.AddSingleton<IMinecraftSrvResolver, MinecraftSrvResolver>();
     builder.Services.AddSingleton<IMinecraftServerPingService, MinecraftServerPingService>();
     builder.Services.AddSingleton<IMinecraftMetricsService, MinecraftMetricsService>();
     builder.Services.AddScoped<ServerStatusService>();
