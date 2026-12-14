@@ -223,6 +223,10 @@ public class ServersController : ControllerBase
                     return StatusCode(500, new { Error = "MANIFEST_DESERIALIZE_ERROR" });
                 }
 
+                // Old builds were generated with config/ marked FORCE_SYNC. Reclassify on
+                // read so existing installs stop overwriting keybindings and other settings.
+                manifest = BuildManifestService.NormalizeClientPolicies(manifest);
+
                 _logger.LogInformation("Returned build manifest for server ID {ServerId}: {ServerName}", id, server.ServerName);
 
                 return Ok(manifest);

@@ -1773,7 +1773,7 @@ Content-Type: multipart/form-data
 | Политика | Поведение клиента | Кому назначается |
 |---|---|---|
 | `FORCE_SYNC` | Всегда перезаписывать | Всё, кроме перечисленного ниже |
-| `DOWNLOAD_ONCE` | Скачать, только если файла нет | `options.txt`, `launcher_profiles.json` |
+| `DOWNLOAD_ONCE` | Скачать, только если файла нет | `options.txt`, `launcher_profiles.json`, `config/**` |
 | `PRESERVE` | Не удалять, восстановить если отсутствует | `saves`, `screenshots`, `logs`, `crash-reports`, `backups`, `local`, `emblems`, `playerdata`, `stats`, `advancements`, `realms`, `servers.dat`, `usercache.json`, `usernamecache.json` |
 
 ### Раздача файлов

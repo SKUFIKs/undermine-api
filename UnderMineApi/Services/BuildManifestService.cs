@@ -336,15 +336,65 @@ namespace UnderMineApi.Services
             // (build root or a modpack override) and must never clobber local edits.
             if (DownloadOnceFiles.Contains(fileName)) return "DOWNLOAD_ONCE";
 
-            // Engine data and content added by presets / modpack imports (mods, packs, configs).
+            // Mod/client configuration is user-editable. Ship a config only when it is
+            // missing; otherwise a mod or the player may have changed keybindings,
+            // graphics, audio and other settings that must survive the next launch.
+            if (IsUserConfigPath(relativePath)) return "DOWNLOAD_ONCE";
+
+            // Engine data and content added by presets / modpack imports (mods, packs).
             if (ForceSyncDirs.Contains(firstDir)) return "FORCE_SYNC";
-            if (firstDir == "config" || firstDir == "defaultconfigs") return "FORCE_SYNC";
 
             // Per-user data the launcher must not touch.
             if (PreserveDirs.Contains(firstDir)) return "PRESERVE";
             if (PreserveFiles.Contains(fileName)) return "PRESERVE";
 
             return "FORCE_SYNC";
+        }
+
+        /// <summary>
+        /// True for files under config/ (active mod/client settings). defaultconfigs/
+        /// stays build-managed: it holds defaults for new worlds, not active player settings.
+        /// </summary>
+        public static bool IsUserConfigPath(string relativePath)
+        {
+            var normalized = relativePath.Replace('\\', '/');
+            var slash = normalized.IndexOf('/');
+            var firstDir = slash < 0 ? normalized : normalized[..slash];
+
+            return firstDir.Equals("config", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Corrects policies in manifests generated before configs became download-once.
+        /// This keeps existing builds from resetting user keybindings and other configs.
+        /// </summary>
+        public static BuildManifestDto NormalizeClientPolicies(BuildManifestDto manifest)
+        {
+            List<ManifestFileDto>? normalized = null;
+
+            for (var i = 0; i < manifest.Files.Count; i++)
+            {
+                var file = manifest.Files[i];
+                if (file.Policy != SyncPolicy.ForceSync || !IsUserConfigPath(file.Path))
+                    continue;
+
+                normalized ??= new List<ManifestFileDto>(manifest.Files);
+                normalized[i] = file with { Policy = SyncPolicy.DownloadOnce };
+            }
+
+            return normalized is null ? manifest : manifest with { Files = normalized };
+        }
+
+        /// <summary>Same normalization for the legacy build-manifest response shape.</summary>
+        public static ClientManifestResponse NormalizeClientPolicies(ClientManifestResponse manifest)
+        {
+            foreach (var file in manifest.Files)
+            {
+                if (file.Policy == SyncPolicy.ForceSync && IsUserConfigPath(file.Path))
+                    file.Policy = SyncPolicy.DownloadOnce;
+            }
+
+            return manifest;
         }
 
         /// <summary>
