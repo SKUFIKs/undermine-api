@@ -504,7 +504,7 @@ namespace UnderMineApi.Controllers
             if (manifest == null)
                 return StatusCode(500, new { Error = "MANIFEST_DESERIALIZE_ERROR" });
 
-            return Ok(manifest);
+            return Ok(BuildManifestService.NormalizeClientPolicies(manifest));
         }
     }
 }

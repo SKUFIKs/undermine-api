@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using UnderMineApi.DTOs;
 using UnderMineApi.Services;
 using Xunit;
 
@@ -53,12 +55,60 @@ public class BuildFilePolicyTests
 {
     [Theory]
     [InlineData("mods/example.jar", "FORCE_SYNC")]
-    [InlineData("config/example.toml", "FORCE_SYNC")]
+    [InlineData("config/example.toml", "DOWNLOAD_ONCE")]
+    [InlineData("config/defaultoptions/keybindings.txt", "DOWNLOAD_ONCE")]
+    [InlineData("config/fzzy_config/keybinds.toml", "DOWNLOAD_ONCE")]
+    [InlineData("defaultconfigs/example.toml", "FORCE_SYNC")]
     [InlineData("shaderpacks/pack.zip", "FORCE_SYNC")]
     [InlineData("saves/world/level.dat", "PRESERVE")]
     [InlineData("options.txt", "DOWNLOAD_ONCE")]
     public void ClassifyFile_AppliesLauncherPolicies(string path, string expected)
     {
         Assert.Equal(expected, BuildManifestService.ClassifyFile(path));
+    }
+
+    [Fact]
+    public void NormalizeClientPolicies_DowngradesOnlyUserConfigs()
+    {
+        var manifest = new BuildManifestDto(
+            "build",
+            "Build",
+            "1.20.1",
+            "forge",
+            "47.4.13",
+            17,
+            "net.minecraft.client.main.Main",
+            new List<string>(),
+            new List<string>(),
+            new List<ManifestFileDto>
+            {
+                new("config/fzzy_config/keybinds.toml", "hash", 1, "FORCE_SYNC", "url"),
+                new("mods/example.jar", "hash", 1, "FORCE_SYNC", "url"),
+                new("saves/world/level.dat", "hash", 1, "PRESERVE", "url")
+            });
+
+        var normalized = BuildManifestService.NormalizeClientPolicies(manifest);
+
+        Assert.Equal("DOWNLOAD_ONCE", normalized.Files[0].Policy);
+        Assert.Equal("FORCE_SYNC", normalized.Files[1].Policy);
+        Assert.Equal("PRESERVE", normalized.Files[2].Policy);
+    }
+
+    [Fact]
+    public void NormalizeClientPolicies_LegacyManifest_DowngradesUserConfigs()
+    {
+        var manifest = new ClientManifestResponse
+        {
+            Files = new List<ClientManifestFile>
+            {
+                new() { Path = "config/defaultoptions/keybindings.txt", Policy = "FORCE_SYNC" },
+                new() { Path = "mods/example.jar", Policy = "FORCE_SYNC" }
+            }
+        };
+
+        var normalized = BuildManifestService.NormalizeClientPolicies(manifest);
+
+        Assert.Equal("DOWNLOAD_ONCE", normalized.Files[0].Policy);
+        Assert.Equal("FORCE_SYNC", normalized.Files[1].Policy);
     }
 }
