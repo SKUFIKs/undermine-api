@@ -12,36 +12,58 @@ func TestAdminCommandShowsStatusAndEscapesMessage(t *testing.T) {
 	t.Parallel()
 
 	handler, apiClient, messenger, observer := newTestHandler()
-	apiClient.adminStatus = &api.AdminDownloadsStatus{
-		Enabled:              false,
-		DisabledMessage:      "<script>closed</script>",
-		ActivePlatformsCount: 2,
+	apiClient.adminMe = &api.AdminMe{
+		UserID: 1, Username: "admin", RealName: "Admin <b>", Role: "admin",
+		Permissions:            []string{"reports.view", "servers.view", "users.ban"},
+		ClientDownloadsEnabled: true,
+		NewReportsCount:        intPtr(3),
 	}
 
 	handler.Admin(context.Background(), nil, updateWithText("/admin"))
 
 	message := lastSent(t, messenger)
 	for _, want := range []string{
-		"Администрирование — выдача клиента",
-		"Статус: Выключена",
-		"Активных платформ: 2",
-		"&lt;script&gt;closed&lt;/script&gt;",
+		"Панель управления UnderMine",
+		"Admin &lt;b&gt;",
+		"Режим техработ: Выключен",
 	} {
 		if !strings.Contains(message.text, want) {
-			t.Fatalf("admin text does not contain %q: %s", want, message.text)
+			t.Fatalf("admin menu text does not contain %q: %s", want, message.text)
 		}
 	}
-	if strings.Contains(message.text, "<script>") {
-		t.Fatalf("admin message was not escaped: %s", message.text)
+	if strings.Contains(message.text, "Admin <b>") {
+		t.Fatalf("admin menu was not escaped: %s", message.text)
 	}
-	if !hasCallbackButton(message.keyboard, "Включить выдачу", "adm:dl:ask:on") {
-		t.Fatalf("missing toggle button: %+v", message.keyboard)
-	}
-	if !hasCallbackButton(message.keyboard, "Обновить", "adm:dl:view") {
-		t.Fatalf("missing refresh button: %+v", message.keyboard)
+	for _, button := range []struct{ label, data string }{
+		{"Краш-репорты (3 новых)", "adm:rep:list:new:1"},
+		{"Игровой чат", "adm:chat:pick"},
+		{"Поиск игрока", "adm:usr:search"},
+		{"Выдача клиента: Вкл", "adm:dl:view"},
+		{"Техработы: Выкл", "adm:mnt:view"},
+		{"Закрыть", "adm:close"},
+	} {
+		if !hasCallbackButton(message.keyboard, button.label, button.data) {
+			t.Fatalf("admin menu missing %s/%s: %+v", button.label, button.data, message.keyboard)
+		}
 	}
 	if len(observer.events) != 1 || observer.events[0] != (observedCommand{"admin", "success"}) {
 		t.Fatalf("events = %+v", observer.events)
+	}
+
+	// The download status screen remains available through adm:dl:view and escapes text.
+	apiClient.adminStatus = &api.AdminDownloadsStatus{
+		Enabled:              false,
+		DisabledMessage:      "<script>closed</script>",
+		ActivePlatformsCount: 2,
+	}
+	status := handler.HandleAdminCallback(context.Background(), 123, "view", "")
+	if !strings.Contains(status.Text, "Администрирование — выдача клиента") ||
+		!strings.Contains(status.Text, "&lt;script&gt;closed&lt;/script&gt;") ||
+		strings.Contains(status.Text, "<script>") {
+		t.Fatalf("unexpected admin status screen: %+v", status)
+	}
+	if !hasCallbackButton(status.Keyboard, "Включить выдачу", "adm:dl:ask:on") {
+		t.Fatalf("missing toggle button: %+v", status.Keyboard)
 	}
 }
 

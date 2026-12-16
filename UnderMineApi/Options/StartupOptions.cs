@@ -71,6 +71,18 @@ public sealed class TelegramBotOptions
     public int ResendCooldownSeconds { get; set; } = 60;
     public int UnverifiedAccountRetentionHours { get; set; } = 24;
     public int CleanupIntervalMinutes { get; set; } = 60;
+    public int SupportNewTicketCooldownSeconds { get; set; } = 300;
+    public int SupportMaxConsecutiveUserMessages { get; set; } = 3;
+    public int SupportRetentionDays { get; set; } = 90;
+    public bool NotificationsEnabled { get; set; } = true;
+    public long? AdminAlertChatId { get; set; }
+    public int ServerDownFailureThreshold { get; set; } = 2;
+    public double ServerLowTpsThreshold { get; set; } = 15.0;
+    public int ServerLowTpsSamples { get; set; } = 2;
+    public int ServerLowTpsCooldownMinutes { get; set; } = 15;
+    public int NotificationMaxAttempts { get; set; } = 5;
+    public int NotificationLeaseSeconds { get; set; } = 60;
+    public int NotificationRetentionDays { get; set; } = 7;
 
     /// <summary>Bot username without the leading <c>@</c>.</summary>
     public string NormalizedUsername => Username.Trim().TrimStart('@');
@@ -171,6 +183,28 @@ public static class StartupOptionsExtensions
                 "TelegramBot:UnverifiedAccountRetentionHours cannot be negative.")
             .Validate(o => o.CleanupIntervalMinutes > 0,
                 "TelegramBot:CleanupIntervalMinutes must be greater than zero.")
+            .Validate(o => o.SupportNewTicketCooldownSeconds >= 0,
+                "TelegramBot:SupportNewTicketCooldownSeconds cannot be negative.")
+            .Validate(o => o.SupportMaxConsecutiveUserMessages > 0,
+                "TelegramBot:SupportMaxConsecutiveUserMessages must be greater than zero.")
+            .Validate(o => o.SupportRetentionDays >= 0,
+                "TelegramBot:SupportRetentionDays cannot be negative.")
+            .Validate(o => !o.AdminAlertChatId.HasValue || o.AdminAlertChatId.Value != 0,
+                "TelegramBot:AdminAlertChatId must be null or a non-zero Telegram chat id.")
+            .Validate(o => o.ServerDownFailureThreshold >= 1,
+                "TelegramBot:ServerDownFailureThreshold must be at least 1.")
+            .Validate(o => o.ServerLowTpsThreshold >= 0,
+                "TelegramBot:ServerLowTpsThreshold cannot be negative.")
+            .Validate(o => o.ServerLowTpsSamples >= 1,
+                "TelegramBot:ServerLowTpsSamples must be at least 1.")
+            .Validate(o => o.ServerLowTpsCooldownMinutes >= 0,
+                "TelegramBot:ServerLowTpsCooldownMinutes cannot be negative.")
+            .Validate(o => o.NotificationMaxAttempts >= 1,
+                "TelegramBot:NotificationMaxAttempts must be at least 1.")
+            .Validate(o => o.NotificationLeaseSeconds >= 1,
+                "TelegramBot:NotificationLeaseSeconds must be at least 1.")
+            .Validate(o => o.NotificationRetentionDays >= 0,
+                "TelegramBot:NotificationRetentionDays cannot be negative.")
             .ValidateOnStart();
 
         services.AddOptions<ServerChatOptions>()

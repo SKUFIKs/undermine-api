@@ -71,6 +71,19 @@ public sealed class ServerChatService
         return true;
     }
 
+    public async Task<IReadOnlyList<TelegramAdminChatServerDto>> GetActiveServersAsync(
+        CancellationToken cancellationToken = default) =>
+        await _context.ServerManifests
+            .AsNoTracking()
+            .Where(s => s.IsActive)
+            .OrderBy(s => s.Id)
+            .Select(s => new TelegramAdminChatServerDto
+            {
+                ServerId = s.Id,
+                ServerName = s.ServerName
+            })
+            .ToListAsync(cancellationToken);
+
     public async Task<ServerChatPageDto> GetAsync(
         long? serverId,
         string? query,

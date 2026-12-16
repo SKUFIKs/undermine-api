@@ -1,0 +1,149 @@
+package handlers
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"strings"
+	"time"
+
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+)
+
+const (
+	serversTitle         = "Игровые серверы UnderMine"
+	serversEmptyText     = "Сейчас нет доступных игровых серверов."
+	serversCooldownText  = "Подождите пару секунд перед следующим обновлением"
+	serversPendingStatus = "Ожидает проверки"
+	serversOnlineStatus  = "Онлайн"
+	serversOfflineStatus = "Оффлайн"
+)
+
+// Servers handles /servers (available to linked and unlinked players).
+func (h *Handler) Servers(ctx context.Context, _ *bot.Bot, update *models.Update) {
+	message, ok := userMessage(update)
+	if !ok {
+		return
+	}
+	command, _ := parseCommand(message.Text)
+	if command != "/servers" {
+		h.Default(ctx, nil, update)
+		return
+	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
+	result := h.serversScreen(ctx)
+	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandServers, result.Result)
+}
+
+// HandleServersCallback serves servers:open and servers:refresh.
+func (h *Handler) HandleServersCallback(ctx context.Context, userID int64, action string) CallbackResult {
+	if action == "refresh" && !h.uxState.allowServersRefresh(userID, h.now(), h.serversRefreshCooldown) {
+		return CallbackResult{
+			SkipEdit:   true,
+			AnswerText: serversCooldownText,
+			Result:     "cooldown",
+		}
+	}
+	return h.serversScreen(ctx)
+}
+
+func (h *Handler) serversScreen(ctx context.Context) CallbackResult {
+	response, err := h.api.GetServers(ctx)
+	if err != nil {
+		h.logAPIError(ctx, commandServers, err)
+		if isMaintenance(err) {
+			return CallbackResult{Text: maintenanceMessage, Result: "api_error"}
+		}
+		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
+	}
+
+	keyboard := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
+		callbackButton("Обновить", "servers:refresh"),
+		callbackButton("Профиль", "profile:open"),
+	}}}
+
+	if response == nil || len(response.Servers) == 0 {
+		return CallbackResult{Text: serversEmptyText, Keyboard: keyboard, Result: "success"}
+	}
+
+	var b strings.Builder
+	b.WriteString(serversTitle)
+	for _, server := range response.Servers {
+		name := strings.TrimSpace(server.ServerName)
+		status := serversPendingStatus
+		if server.LastCheckedAt != nil {
+			if server.IsOnline {
+				status = serversOnlineStatus
+			} else {
+				status = serversOfflineStatus
+			}
+		}
+
+		fmt.Fprintf(&b, "\n\n• <b>%s</b> [%s]\n", html.EscapeString(name), status)
+
+		gameVersion := strings.TrimSpace(server.GameVersion)
+		loaderType := strings.TrimSpace(server.LoaderType)
+		if gameVersion != "" || loaderType != "" {
+			b.WriteString("  Версия: ")
+			b.WriteString(html.EscapeString(gameVersion))
+			if loaderType != "" {
+				b.WriteString(" (")
+				b.WriteString(html.EscapeString(loaderType))
+				b.WriteString(")")
+			}
+			b.WriteString("\n")
+		}
+
+		if server.LastCheckedAt == nil {
+			continue
+		}
+		if server.IsOnline {
+			if server.PlayersOnline != nil && server.PlayersMax != nil {
+				fmt.Fprintf(&b, "  Игроки: %d / %d\n", *server.PlayersOnline, *server.PlayersMax)
+			}
+			var parts []string
+			if server.LatencyMs != nil {
+				parts = append(parts, fmt.Sprintf("Пинг: %d мс", *server.LatencyMs))
+			}
+			if server.UptimeSeconds != nil {
+				parts = append(parts, "Аптайм: "+formatUptime(*server.UptimeSeconds))
+			}
+			if len(parts) > 0 {
+				b.WriteString("  ")
+				b.WriteString(strings.Join(parts, " · "))
+				b.WriteString("\n")
+			}
+		} else {
+			fmt.Fprintf(&b, "  Последняя проверка: %s\n", formatUnixTimestamp(*server.LastCheckedAt))
+		}
+	}
+	fmt.Fprintf(&b, "\nОбновлено: %s UTC", h.now().UTC().Format("15:04:05"))
+
+	return CallbackResult{Text: b.String(), Keyboard: keyboard, Result: "success"}
+}
+
+func formatUnixTimestamp(seconds int64) string {
+	return time.Unix(seconds, 0).UTC().Format("02.01.2006 15:04 UTC")
+}
+
+func formatUptime(seconds int64) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+	days := seconds / 86400
+	hours := (seconds % 86400) / 3600
+	minutes := (seconds % 3600) / 60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%d д %d ч", days, hours)
+	case hours > 0:
+		return fmt.Sprintf("%d ч %d мин", hours, minutes)
+	case minutes > 0:
+		return fmt.Sprintf("%d мин", minutes)
+	default:
+		return fmt.Sprintf("%d сек", seconds)
+	}
+}

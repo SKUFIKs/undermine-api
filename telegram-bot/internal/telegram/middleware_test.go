@@ -16,6 +16,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/telegram/handlers"
 )
 
 func discardLogger() *slog.Logger {
@@ -84,17 +85,19 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 	t.Parallel()
 
 	called := 0
-	middleware := ChatScopeGuard(discardLogger(), -100555)
+	const groupID int64 = -100555
+	const selfBotID int64 = 777
+	middleware := ChatScopeGuard(discardLogger(), groupID, selfBotID)
 	next := func(context.Context, *bot.Bot, *models.Update) {
 		called++
 	}
 	wrapped := middleware(next)
 
 	groupMessage := privateUpdate("/start link_token")
-	groupMessage.Message.Chat.Type = models.ChatTypeGroup
+	groupMessage.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
 	wrapped(context.Background(), nil, groupMessage)
 	if called != 0 {
-		t.Fatal("group message must be ignored")
+		t.Fatal("user commands in support group must be ignored")
 	}
 
 	// Private callback with an accessible message is allowed.
@@ -103,6 +106,13 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 	wrapped(context.Background(), nil, privateCallback)
 	if called != 1 {
 		t.Fatal("private callback must reach the handler")
+	}
+
+	privateAdminCallback := callbackUpdate("sup:adm:reply:42")
+	privateAdminCallback.CallbackQuery.Message.Message.Chat = models.Chat{ID: 42, Type: models.ChatTypePrivate}
+	wrapped(context.Background(), nil, privateAdminCallback)
+	if called != 1 {
+		t.Fatal("sup:adm callback must be blocked in private chat")
 	}
 
 	// Inaccessible messages expose only Chat; private chats remain allowed.
@@ -119,7 +129,6 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 		t.Fatal("private callback with an inaccessible message must be allowed")
 	}
 
-	// Missing message must not panic and must be ignored.
 	missing := callbackUpdate("dl:open")
 	missing.CallbackQuery.Message = models.MaybeInaccessibleMessage{}
 	wrapped(context.Background(), nil, missing)
@@ -127,29 +136,111 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 		t.Fatal("callback without a chat must be ignored")
 	}
 
-	// Group callbacks are ignored unless the group matches SUPPORT_GROUP_ID.
-	groupCallback := callbackUpdate("dl:open")
-	groupCallback.CallbackQuery.Message.Message.Chat = models.Chat{ID: -100555, Type: models.ChatTypeSupergroup}
-	wrapped(context.Background(), nil, groupCallback)
-	if called != 3 {
-		t.Fatal("configured support group callback must be allowed")
+	// Support group accepts only sup:adm:* callbacks.
+	userGroupCallback := callbackUpdate("dl:open")
+	userGroupCallback.CallbackQuery.Message.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, userGroupCallback)
+	if called != 2 {
+		t.Fatal("user callback in support group must be ignored")
 	}
 
-	otherGroup := callbackUpdate("dl:open")
+	adminGroupCallback := callbackUpdate("sup:adm:reply:42")
+	adminGroupCallback.CallbackQuery.Message.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, adminGroupCallback)
+	if called != 3 {
+		t.Fatal("sup:adm callback in support group must be allowed")
+	}
+
+	otherGroup := callbackUpdate("sup:adm:reply:42")
 	otherGroup.CallbackQuery.Message.Message.Chat = models.Chat{ID: -100777, Type: models.ChatTypeSupergroup}
 	wrapped(context.Background(), nil, otherGroup)
 	if called != 3 {
 		t.Fatal("foreign group callback must be ignored")
 	}
 
-	privateOnly := ChatScopeGuard(discardLogger(), 0)(next)
-	privateOnly(context.Background(), nil, groupCallback)
-	if called != 3 {
+	newStageCallbacks := []string{
+		"profile:open", "servers:open", "servers:refresh",
+		"notify:open", "notify:toggle:login_new_ip", "notify:toggle:password_changed",
+		"notify:toggle:ban_events", "unlink:ask", "unlink:confirm", "unlink:cancel",
+		"adm:menu", "adm:close", "adm:rep:list:new:1", "adm:ban:confirm", "adm:fsm:cancel",
+	}
+	expected := called
+	for _, data := range newStageCallbacks {
+		groupCb := callbackUpdate(data)
+		groupCb.CallbackQuery.Message.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
+		wrapped(context.Background(), nil, groupCb)
+		if called != expected {
+			t.Fatalf("callback %s must be ignored in support group", data)
+		}
+		privateCb := callbackUpdate(data)
+		privateCb.CallbackQuery.Message.Message.Chat = models.Chat{ID: 42, Type: models.ChatTypePrivate}
+		wrapped(context.Background(), nil, privateCb)
+		expected++
+		if called != expected {
+			t.Fatalf("callback %s must be allowed in private chat", data)
+		}
+	}
+
+	for _, command := range []string{"/servers", "/unlink", "/settings", "/user", "/reports", "/chat", "/maintenance"} {
+		groupCmd := privateUpdate(command)
+		groupCmd.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
+		wrapped(context.Background(), nil, groupCmd)
+		if called != expected {
+			t.Fatalf("command %s must be ignored in support group", command)
+		}
+	}
+
+	// Replies to the ticket card (contains #42 but not the prompt marker) are ignored.
+	cardReply := privateUpdate("reply to card")
+	cardReply.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
+	cardReply.Message.ReplyToMessage = &models.Message{
+		ID:   50,
+		Text: "Обращение #42 [Открыто]\n\nСообщение:\n...",
+		From: &models.User{ID: selfBotID, IsBot: true},
+	}
+	wrapped(context.Background(), nil, cardReply)
+	if called != expected {
+		t.Fatal("reply to ticket card must be ignored")
+	}
+
+	promptReply := privateUpdate("Ответ игроку")
+	promptReply.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
+	promptReply.Message.ReplyToMessage = &models.Message{
+		ID:   51,
+		Text: handlers.BuildSupportPromptText(42),
+		From: &models.User{ID: selfBotID, IsBot: true},
+	}
+	wrapped(context.Background(), nil, promptReply)
+	expected++
+	if called != expected {
+		t.Fatal("reply to support prompt must be allowed")
+	}
+
+	cancelReply := privateUpdate("/cancel")
+	cancelReply.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
+	cancelReply.Message.ReplyToMessage = promptReply.Message.ReplyToMessage
+	wrapped(context.Background(), nil, cancelReply)
+	expected++
+	if called != expected {
+		t.Fatal("/cancel reply to support prompt must be allowed")
+	}
+
+	plainCancel := privateUpdate("/cancel")
+	plainCancel.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, plainCancel)
+	if called != expected {
+		t.Fatal("plain /cancel in support group must be ignored")
+	}
+
+	privateOnly := ChatScopeGuard(discardLogger(), 0, selfBotID)(next)
+	privateOnly(context.Background(), nil, promptReply)
+	if called != expected {
 		t.Fatal("support group must be ignored while SUPPORT_GROUP_ID is 0")
 	}
 
 	wrapped(context.Background(), nil, privateUpdate("/start"))
-	if called != 4 {
+	expected++
+	if called != expected {
 		t.Fatal("private message must reach the handler")
 	}
 }

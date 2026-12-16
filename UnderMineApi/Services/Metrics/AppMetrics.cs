@@ -155,6 +155,23 @@ public static class AppMetrics
         "undermine_maintenance_mode",
         "1 when maintenance mode is enabled, 0 otherwise.");
 
+    private static readonly Gauge SupportTicketsOpenGauge = PromMetrics.CreateGauge(
+        "undermine_telegram_support_tickets_open",
+        "Number of open Telegram support tickets awaiting an admin reply.");
+
+    private static readonly Counter TelegramNotificationsEnqueuedCounter = PromMetrics.CreateCounter(
+        "undermine_telegram_notifications_enqueued_total",
+        "Telegram notification rows enqueued in the transactional outbox by event type.",
+        new[] { "event_type" });
+
+    private static readonly Gauge TelegramNotificationsPendingGauge = PromMetrics.CreateGauge(
+        "undermine_telegram_notifications_pending",
+        "Current number of Telegram notifications waiting for delivery.");
+
+    private static readonly Gauge TelegramNotificationsFailedGauge = PromMetrics.CreateGauge(
+        "undermine_telegram_notifications_failed",
+        "Current number of Telegram notifications in the terminal failed status.");
+
     private static readonly Gauge StorageUpGauge = PromMetrics.CreateGauge(
         "undermine_storage_up",
         "1 when the last S3/MinIO health probe succeeded, 0 otherwise.");
@@ -189,8 +206,38 @@ public static class AppMetrics
 
     public static void AdminAction(string action) => AdminActionCounter.WithLabels(action).Inc();
 
-    public static void TelegramVerification(string action, string result) =>
+    public static void TelegramVerification(string action, string result)
+    {
+        if (!TelegramVerificationActions.Contains(action))
+            action = "unknown";
+        if (!TelegramVerificationResults.Contains(result))
+            result = "unknown";
         TelegramVerificationCounter.WithLabels(action, result).Inc();
+    }
+
+    private static readonly HashSet<string> TelegramVerificationActions = new(StringComparer.Ordinal)
+    {
+        "start", "resend", "issue_code", "confirm", "unlink", "unknown"
+    };
+
+    private static readonly HashSet<string> TelegramVerificationResults = new(StringComparer.Ordinal)
+    {
+        "success", "error", "not_found", "already_linked", "expired", "cooldown",
+        "invalid_code", "too_many_attempts", "banned", "unknown"
+    };
+
+    public static void TelegramNotificationEnqueued(string eventType)
+    {
+        if (!UnderMineApi.Models.TelegramNotificationEventTypes.All.Contains(eventType))
+            eventType = "unknown";
+        TelegramNotificationsEnqueuedCounter.WithLabels(eventType).Inc();
+    }
+
+    public static void SetTelegramNotificationsPending(int count) =>
+        TelegramNotificationsPendingGauge.Set(count);
+
+    public static void SetTelegramNotificationsFailed(int count) =>
+        TelegramNotificationsFailedGauge.Set(count);
 
     public static void BuildEvent(string eventName, string type) =>
         BuildEventCounter.WithLabels(eventName, type).Inc();
@@ -230,6 +277,8 @@ public static class AppMetrics
     public static void SetDatabaseUp(bool up) => DatabaseUpGauge.Set(up ? 1 : 0);
 
     public static void SetMaintenance(bool enabled) => MaintenanceGauge.Set(enabled ? 1 : 0);
+
+    public static void SetSupportTicketsOpen(int count) => SupportTicketsOpenGauge.Set(count);
 
     public static void SetStorageUp(bool up) => StorageUpGauge.Set(up ? 1 : 0);
 

@@ -32,6 +32,7 @@ namespace UnderMineApi.Controllers
         private readonly BanEvidenceService _banEvidence;
         private readonly ServerStatusService _serverStatus;
         private readonly ServerStatsService _serverStats;
+        private readonly MaintenanceService _maintenance;
 
         public AdminController(ILogger<AdminController> logger,
                                ConfigCacheService cache,
@@ -41,7 +42,8 @@ namespace UnderMineApi.Controllers
                                AdminAuditService audit,
                                BanEvidenceService banEvidence,
                                ServerStatusService serverStatus,
-                               ServerStatsService serverStats)
+                               ServerStatsService serverStats,
+                               MaintenanceService maintenance)
         {
             _logger = logger;
             _cache = cache;
@@ -52,6 +54,7 @@ namespace UnderMineApi.Controllers
             _banEvidence = banEvidence;
             _serverStatus = serverStatus;
             _serverStats = serverStats;
+            _maintenance = maintenance;
         }
 
         private string GetActor() => LogSanitizer.Clean(User?.Identity?.Name ?? User?.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value ?? "system");
@@ -619,7 +622,9 @@ namespace UnderMineApi.Controllers
 
         [HttpPost("status/maintenance")]
         [Authorize(Policy = Permissions.SettingsManagePolicy)]
-        public async Task<IActionResult> SetMaintenanceMode([FromQuery] bool enabled)
+        public async Task<IActionResult> SetMaintenanceMode(
+            [FromQuery] bool enabled,
+            CancellationToken cancellationToken = default)
         {
             var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;
             using (_logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId }))
@@ -628,29 +633,7 @@ namespace UnderMineApi.Controllers
                 {
                     _logger.LogInformation("Admin {Actor} setting maintenance mode to {Enabled}", GetActor(), enabled);
 
-                    var maintenanceSetting = await _context.GlobalSettings
-                        .FirstOrDefaultAsync(s => s.Key == "Maintenance");
-
-                    if (maintenanceSetting == null)
-                    {
-                        maintenanceSetting = new GlobalSetting
-                        {
-                            Key = "Maintenance",
-                            Value = enabled.ToString().ToLower()
-                        };
-                        _context.GlobalSettings.Add(maintenanceSetting);
-                    }
-                    else
-                    {
-                        maintenanceSetting.Value = enabled.ToString().ToLower();
-                    }
-
-                    await _context.SaveChangesAsync();
-                    await _cache.RefreshCacheAsync();
-
-                    await _audit.LogAsync(
-                        GetActor(), "set_maintenance", "global_settings", null,
-                        enabled ? "enabled" : "disabled");
+                    await _maintenance.SetAsync(enabled, GetActor(), viaTelegram: false, cancellationToken);
 
                     _logger.LogInformation("Admin {Actor} successfully set maintenance mode to {Enabled}", GetActor(), enabled);
 
@@ -675,11 +658,7 @@ namespace UnderMineApi.Controllers
             var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;
             using (_logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId }))
             {
-                var setting = await _context.GlobalSettings
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(s => s.Key == "Maintenance", cancellationToken);
-
-                var enabled = setting?.Value == "true";
+                var enabled = await _maintenance.GetAsync(cancellationToken);
                 _logger.LogInformation("Admin {Actor} requested maintenance state: {Enabled}", GetActor(), enabled);
 
                 return Ok(new { IsMaintenance = enabled });

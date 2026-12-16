@@ -47,7 +47,7 @@ public sealed class MetricsSnapshotService : BackgroundService
         }
     }
 
-    private async Task CollectAsync(CancellationToken ct)
+    internal async Task CollectAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -141,6 +141,16 @@ public sealed class MetricsSnapshotService : BackgroundService
                 .FirstOrDefaultAsync(ct);
 
             AppMetrics.SetMaintenance(string.Equals(maintenance, "true", StringComparison.OrdinalIgnoreCase));
+            AppMetrics.SetSupportTicketsOpen(await db.SupportTickets
+                .AsNoTracking()
+                .CountAsync(t => t.Status == UnderMineApi.Models.SupportTicketStatuses.Open, ct));
+
+            AppMetrics.SetTelegramNotificationsPending(await db.TelegramNotifications
+                .AsNoTracking()
+                .CountAsync(n => n.Status == UnderMineApi.Models.TelegramNotificationStatuses.Pending, ct));
+            AppMetrics.SetTelegramNotificationsFailed(await db.TelegramNotifications
+                .AsNoTracking()
+                .CountAsync(n => n.Status == UnderMineApi.Models.TelegramNotificationStatuses.Failed, ct));
 
             var permissionCounts = await db.RolePermissions
                 .AsNoTracking()

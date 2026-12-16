@@ -15,16 +15,25 @@ import (
 
 // Config is the complete runtime configuration of undermine-tg-bot.
 type Config struct {
-	BotToken           string        `env:"BOT_TOKEN,required"`
-	APIBaseURL         string        `env:"API_BASE_URL,required"`
-	APIInternalToken   string        `env:"API_INTERNAL_TOKEN,required"`
-	APITimeout         time.Duration `env:"API_TIMEOUT" envDefault:"10s"`
-	MetricsEnabled     bool          `env:"METRICS_ENABLED" envDefault:"true"`
-	MetricsAddr        string        `env:"METRICS_ADDR" envDefault:"127.0.0.1:9091"`
-	LogLevel           string        `env:"LOG_LEVEL" envDefault:"info"`
-	LogFormat          string        `env:"LOG_FORMAT" envDefault:"text"`
-	RateLimitPerMinute int           `env:"RATE_LIMIT_PER_MINUTE" envDefault:"20"`
-	SupportGroupID     int64         `env:"SUPPORT_GROUP_ID" envDefault:"0"`
+	BotToken               string        `env:"BOT_TOKEN,required"`
+	APIBaseURL             string        `env:"API_BASE_URL,required"`
+	APIInternalToken       string        `env:"API_INTERNAL_TOKEN,required"`
+	APITimeout             time.Duration `env:"API_TIMEOUT" envDefault:"10s"`
+	MetricsEnabled         bool          `env:"METRICS_ENABLED" envDefault:"true"`
+	MetricsAddr            string        `env:"METRICS_ADDR" envDefault:"127.0.0.1:9091"`
+	LogLevel               string        `env:"LOG_LEVEL" envDefault:"info"`
+	LogFormat              string        `env:"LOG_FORMAT" envDefault:"text"`
+	RateLimitPerMinute     int           `env:"RATE_LIMIT_PER_MINUTE" envDefault:"20"`
+	SupportGroupID         int64         `env:"SUPPORT_GROUP_ID" envDefault:"0"`
+	SupportThreadID        int64         `env:"SUPPORT_THREAD_ID" envDefault:"0"`
+	SupportFSMTTL          time.Duration `env:"SUPPORT_FSM_TTL" envDefault:"10m"`
+	ServersRefreshCooldown time.Duration `env:"SERVERS_REFRESH_COOLDOWN" envDefault:"5s"`
+	NotificationsEnabled   bool          `env:"NOTIFICATIONS_ENABLED" envDefault:"true"`
+	NotificationsPoll      time.Duration `env:"NOTIFICATIONS_POLL_INTERVAL" envDefault:"3s"`
+	NotificationsBatchSize int           `env:"NOTIFICATIONS_BATCH_SIZE" envDefault:"20"`
+	NotificationsGlobalRPS int           `env:"NOTIFICATIONS_GLOBAL_RPS" envDefault:"20"`
+	APIUploadTimeout       time.Duration `env:"API_UPLOAD_TIMEOUT" envDefault:"60s"`
+	AdminFSMTTL            time.Duration `env:"FSM_TTL" envDefault:"10m"`
 }
 
 // Load reads an optional .env file and then parses the process environment.
@@ -93,6 +102,38 @@ func (c *Config) Validate() error {
 
 	if c.RateLimitPerMinute <= 0 {
 		return errors.New("RATE_LIMIT_PER_MINUTE must be greater than zero")
+	}
+
+	if c.SupportThreadID < 0 {
+		return errors.New("SUPPORT_THREAD_ID cannot be negative")
+	}
+
+	if c.SupportFSMTTL <= 0 {
+		return errors.New("SUPPORT_FSM_TTL must be greater than zero")
+	}
+
+	if c.ServersRefreshCooldown < 0 {
+		return errors.New("SERVERS_REFRESH_COOLDOWN cannot be negative")
+	}
+
+	if c.NotificationsPoll <= 0 {
+		return errors.New("NOTIFICATIONS_POLL_INTERVAL must be greater than zero")
+	}
+
+	if c.NotificationsBatchSize < 1 || c.NotificationsBatchSize > 50 {
+		return errors.New("NOTIFICATIONS_BATCH_SIZE must be between 1 and 50")
+	}
+
+	if c.NotificationsGlobalRPS <= 0 {
+		return errors.New("NOTIFICATIONS_GLOBAL_RPS must be greater than zero")
+	}
+
+	if c.APIUploadTimeout <= 0 {
+		return errors.New("API_UPLOAD_TIMEOUT must be greater than zero")
+	}
+
+	if c.AdminFSMTTL <= 0 {
+		return errors.New("FSM_TTL must be greater than zero")
 	}
 
 	c.LogLevel = strings.ToLower(strings.TrimSpace(c.LogLevel))

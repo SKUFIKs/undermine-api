@@ -110,6 +110,26 @@ func TestParseCallbackRoute(t *testing.T) {
 		{"adm:dl:view", "adm", "dl", "view", "adm", "view"},
 		{"adm:dl:ask:on", "adm", "dl", "ask:on", "adm", "ask_on"},
 		{"adm:dl:set:off", "adm", "dl", "set:off", "adm", "set_off"},
+		{"profile:open", "profile", "open", "", "profile", "open"},
+		{"servers:open", "servers", "open", "", "servers", "open"},
+		{"servers:refresh", "servers", "refresh", "", "servers", "refresh"},
+		{"notify:open", "notify", "open", "", "notify", "open"},
+		{"notify:toggle:login_new_ip", "notify", "toggle", "login_new_ip", "notify", "toggle"},
+		{"notify:toggle:password_changed", "notify", "toggle", "password_changed", "notify", "toggle"},
+		{"notify:toggle:ban_events", "notify", "toggle", "ban_events", "notify", "toggle"},
+		{"adm:menu", "adm", "menu", "", "adm", "menu"},
+		{"adm:close", "adm", "close", "", "adm", "close"},
+		{"adm:rep:list:new:1", "adm", "rep", "list:new:1", "adm", "rep"},
+		{"adm:rep:st:42:inv", "adm", "rep", "st:42:inv", "adm", "rep"},
+		{"adm:usr:search", "adm", "usr", "search", "adm", "usr"},
+		{"adm:usr:view:42", "adm", "usr", "view:42", "adm", "usr"},
+		{"adm:ban:dur:1h", "adm", "ban", "dur:1h", "adm", "ban"},
+		{"adm:fsm:cancel", "adm", "fsm", "cancel", "adm", "fsm"},
+		{"adm:chat:srv:7:2", "adm", "chat", "srv:7:2", "adm", "chat"},
+		{"adm:mnt:ask:on", "adm", "mnt", "ask:on", "adm", "mnt"},
+		{"unlink:ask", "unlink", "ask", "", "unlink", "ask"},
+		{"unlink:confirm", "unlink", "confirm", "", "unlink", "confirm"},
+		{"unlink:cancel", "unlink", "cancel", "", "unlink", "cancel"},
 	}
 
 	for _, test := range valid {
@@ -132,7 +152,7 @@ func TestParseCallbackRoute(t *testing.T) {
 		":open",
 		"dl:",
 		"dl::open",
-		"a:b:c:d:e",
+		"a:b:c:d:e:f",
 		"dl:os:windows\n",
 		"dl:os:windows ",
 		"dl:os:windows" + strings.Repeat("x", 60),
@@ -144,9 +164,139 @@ func TestParseCallbackRoute(t *testing.T) {
 		}
 	}
 
-	module, action := CallbackRoute{Module: "dl", Action: "raw-secret"}.MetricLabels()
+	module, action := CallbackRoute{Module: "notify", Action: "toggle", Arg: "raw-secret"}.MetricLabels()
+	if module != "unknown" || action != "unknown" {
+		t.Fatalf("invalid notify toggle labels = %q/%q, want unknown/unknown", module, action)
+	}
+
+	module, action = CallbackRoute{Module: "dl", Action: "raw-secret"}.MetricLabels()
 	if module != "unknown" || action != "unknown" {
 		t.Fatalf("unknown route labels = %q/%q", module, action)
+	}
+}
+
+func TestAdminDynamicCallbackRoutes(t *testing.T) {
+	t.Parallel()
+
+	handler := handlers.New(nil, nil, discardLogger(), nil)
+	router := newCallbackRouter(handler, &fakeCallbackMessenger{}, metrics.New(), discardLogger())
+
+	for _, data := range []string{
+		"adm:menu", "adm:close", "adm:usr:search", "adm:ban:done_files", "adm:ban:confirm",
+		"adm:fsm:cancel", "adm:chat:pick", "adm:mnt:view",
+	} {
+		if _, ok := router.routes[data]; !ok {
+			t.Fatalf("static admin route %q is not registered", data)
+		}
+	}
+
+	valid := []struct {
+		data   string
+		action string
+	}{
+		{"adm:rep:list:new:1", "rep"},
+		{"adm:rep:list:investigating:12", "rep"},
+		{"adm:rep:list:all:1", "rep"},
+		{"adm:rep:view:42", "rep"},
+		{"adm:rep:st:42:inv", "rep"},
+		{"adm:rep:st:42:res", "rep"},
+		{"adm:rep:note:42", "rep"},
+		{"adm:usr:view:42", "usr"},
+		{"adm:usr:ban:42", "usr"},
+		{"adm:usr:unban:42", "usr"},
+		{"adm:usr:unban_ok:42", "usr"},
+		{"adm:ban:dur:1h", "ban"},
+		{"adm:ban:dur:perm", "ban"},
+		{"adm:chat:srv:7:2", "chat"},
+		{"adm:mnt:ask:on", "mnt"},
+		{"adm:mnt:set:off", "mnt"},
+	}
+	for _, test := range valid {
+		route, ok := ParseCallbackRoute(test.data)
+		if !ok {
+			t.Fatalf("ParseCallbackRoute(%q) failed", test.data)
+		}
+		entry, matched := router.matchAdminRoute(route, nil)
+		if !matched || entry.module != "adm" || entry.action != test.action || entry.run == nil {
+			t.Fatalf("matchAdminRoute(%q) = %+v matched=%v", test.data, entry, matched)
+		}
+	}
+
+	for _, data := range []string{
+		"adm:rep:list:bad:1",
+		"adm:rep:list:new:0",
+		"adm:rep:st:42:weird",
+		"adm:rep:view:abc",
+		"adm:usr:view:abc",
+		"adm:usr:unban_ok:-1",
+		"adm:ban:dur:2h",
+		"adm:chat:srv:abc:1",
+		"adm:mnt:ask:maybe",
+		"adm:mnt:set:on:extra",
+	} {
+		route, ok := ParseCallbackRoute(data)
+		if !ok {
+			continue
+		}
+		if entry, matched := router.matchAdminRoute(route, nil); matched {
+			t.Fatalf("matchAdminRoute(%q) unexpectedly matched %+v", data, entry)
+		}
+	}
+}
+
+func TestCallbackRouterAdminBanConfirmShowsProgressBeforeWork(t *testing.T) {
+	t.Parallel()
+
+	messenger := &fakeCallbackMessenger{}
+	handler := handlers.New(nil, nil, discardLogger(), nil)
+	router := newCallbackRouter(handler, messenger, metrics.New(), discardLogger())
+	router.routes["adm:ban:confirm"] = callbackRouteEntry{
+		module: "adm",
+		action: "ban",
+		run: func(context.Context, int64) handlers.CallbackResult {
+			return handlers.CallbackResult{
+				Text:       "Итоговая карточка",
+				AnswerText: "Игрок забанен.",
+				Result:     "success",
+			}
+		},
+	}
+
+	router.Handle(context.Background(), nil, routerCallbackUpdate("adm:ban:confirm"))
+
+	if len(messenger.edits) != 2 {
+		t.Fatalf("edits = %+v, want progress + final", messenger.edits)
+	}
+	progress := messenger.edits[0]
+	if progress.text != "Отправляю доказательства и применяю блокировку..." ||
+		progress.keyboard == nil || len(progress.keyboard.InlineKeyboard) != 0 {
+		t.Fatalf("progress edit = %+v", progress)
+	}
+	if messenger.edits[1].text != "Итоговая карточка" {
+		t.Fatalf("final edit = %+v", messenger.edits[1])
+	}
+	if len(messenger.answers) != 1 || messenger.answers[0].text != "Игрок забанен." {
+		t.Fatalf("answers = %+v", messenger.answers)
+	}
+}
+
+func TestCallbackRouterRegistersSettingsRoutes(t *testing.T) {
+	t.Parallel()
+
+	handler := handlers.New(nil, nil, discardLogger(), nil)
+	router := newCallbackRouter(handler, &fakeCallbackMessenger{}, metrics.New(), discardLogger())
+	for _, data := range []string{
+		"notify:open",
+		"notify:toggle:login_new_ip",
+		"notify:toggle:password_changed",
+		"notify:toggle:ban_events",
+	} {
+		if _, ok := router.routes[data]; !ok {
+			t.Fatalf("callback route %q is not registered", data)
+		}
+	}
+	if _, ok := router.routes["notify:stub"]; ok {
+		t.Fatal("notify:stub must not be registered anymore")
 	}
 }
 
@@ -371,5 +521,29 @@ func TestCallbackRouterAnswersEvenOnPanic(t *testing.T) {
 
 	if len(messenger.answers) != 1 || messenger.answers[0].callbackID != "callback-7" {
 		t.Fatalf("callback must be answered during panic unwinding: %+v", messenger.answers)
+	}
+}
+
+func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
+	t.Parallel()
+
+	withoutSupport := botCommands(0)
+	got := make([]string, 0, len(withoutSupport))
+	for _, command := range withoutSupport {
+		got = append(got, command.Command)
+	}
+	want := []string{"download", "servers", "profile", "settings", "unlink", "help"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("commands without support = %v, want %v", got, want)
+	}
+
+	withSupport := botCommands(-100500)
+	got = got[:0]
+	for _, command := range withSupport {
+		got = append(got, command.Command)
+	}
+	want = []string{"download", "servers", "profile", "settings", "support", "unlink", "help"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("commands with support = %v, want %v", got, want)
 	}
 }

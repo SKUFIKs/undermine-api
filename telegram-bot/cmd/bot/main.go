@@ -15,6 +15,7 @@ import (
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/config"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/notifications"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/telegram"
 )
 
@@ -36,7 +37,13 @@ func main() {
 
 func run(cfg config.Config, logger *slog.Logger) error {
 	collector := metrics.New()
-	apiClient := api.NewClient(cfg.APIBaseURL, cfg.APIInternalToken, cfg.APITimeout, collector)
+	apiClient := api.NewClientWithUploadTimeout(
+		cfg.APIBaseURL,
+		cfg.APIInternalToken,
+		cfg.APITimeout,
+		cfg.APIUploadTimeout,
+		collector,
+	)
 
 	botService, err := telegram.New(
 		cfg.BotToken,
@@ -45,6 +52,10 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		collector,
 		cfg.RateLimitPerMinute,
 		cfg.SupportGroupID,
+		cfg.SupportThreadID,
+		cfg.SupportFSMTTL,
+		cfg.ServersRefreshCooldown,
+		cfg.AdminFSMTTL,
 	)
 	if err != nil {
 		return err
@@ -69,6 +80,31 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		botService.Start(groupCtx)
 		return nil
 	})
+
+	if cfg.NotificationsEnabled {
+		sender, err := notifications.NewTelegramSender(cfg.BotToken)
+		if err != nil {
+			return err
+		}
+		limiter := notifications.NewLimiter(cfg.NotificationsGlobalRPS)
+		worker := notifications.NewWorker(
+			apiClient,
+			notifications.HTMLRenderer{},
+			limiter,
+			sender,
+			collector,
+			logger,
+			cfg.NotificationsPoll,
+			cfg.NotificationsBatchSize,
+		)
+		collector.SetNotificationsWorkerEnabled(true)
+		group.Go(func() error {
+			worker.Run(groupCtx)
+			return nil
+		})
+	} else {
+		collector.SetNotificationsWorkerEnabled(false)
+	}
 
 	if cfg.MetricsEnabled {
 		server := metrics.NewServer(cfg.MetricsAddr, collector, logger)

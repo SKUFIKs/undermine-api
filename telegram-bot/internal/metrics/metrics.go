@@ -11,13 +11,20 @@ import (
 
 // Metrics owns an isolated Prometheus registry so tests can create independent instances.
 type Metrics struct {
-	registry       *prometheus.Registry
-	commands       *prometheus.CounterVec
-	callbacks      *prometheus.CounterVec
-	downloadsViews *prometheus.CounterVec
-	apiRequests    *prometheus.CounterVec
-	apiDuration    *prometheus.HistogramVec
-	panics         prometheus.Counter
+	registry                     *prometheus.Registry
+	commands                     *prometheus.CounterVec
+	callbacks                    *prometheus.CounterVec
+	downloadsViews               *prometheus.CounterVec
+	supportEvents                *prometheus.CounterVec
+	notifications                *prometheus.CounterVec
+	notificationLag              prometheus.Histogram
+	adminActions                 *prometheus.CounterVec
+	fsmActive                    prometheus.Gauge
+	notificationsWorkerEnabled   prometheus.Gauge
+	notificationsWorkerHeartbeat prometheus.Gauge
+	apiRequests                  *prometheus.CounterVec
+	apiDuration                  *prometheus.HistogramVec
+	panics                       prometheus.Counter
 }
 
 // New creates and registers the bot business metrics in a fresh registry.
@@ -47,6 +54,52 @@ func New() *Metrics {
 			},
 			[]string{"platform"},
 		),
+		supportEvents: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "undermine_tg_bot_support_events_total",
+				Help: "Telegram support flow events grouped by action and result.",
+			},
+			[]string{"action", "result"},
+		),
+		notifications: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "undermine_tg_bot_notifications_total",
+				Help: "Telegram notification delivery attempts grouped by event type and result.",
+			},
+			[]string{"event_type", "result"},
+		),
+		notificationLag: prometheus.NewHistogram(
+			prometheus.HistogramOpts{
+				Name:    "undermine_tg_bot_notification_lag_seconds",
+				Help:    "Lag from notification creation until the send attempt.",
+				Buckets: []float64{0.5, 1, 3, 5, 10, 30, 60, 300, 900, 3600},
+			},
+		),
+		adminActions: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "undermine_tg_bot_admin_actions_total",
+				Help: "Telegram admin actions grouped by action and result.",
+			},
+			[]string{"action", "result"},
+		),
+		fsmActive: prometheus.NewGauge(
+			prometheus.GaugeOpts{
+				Name: "undermine_tg_bot_fsm_active",
+				Help: "Number of active in-memory admin FSM sessions.",
+			},
+		),
+		notificationsWorkerEnabled: prometheus.NewGauge(
+			prometheus.GaugeOpts{
+				Name: "undermine_tg_bot_notifications_worker_enabled",
+				Help: "1 when the Telegram notifications pull worker is enabled, 0 otherwise.",
+			},
+		),
+		notificationsWorkerHeartbeat: prometheus.NewGauge(
+			prometheus.GaugeOpts{
+				Name: "undermine_tg_bot_notifications_worker_last_heartbeat_timestamp_seconds",
+				Help: "Unix timestamp of the last completed Telegram notifications pull worker iteration.",
+			},
+		),
 		apiRequests: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "undermine_tg_bot_api_requests_total",
@@ -74,6 +127,13 @@ func New() *Metrics {
 		m.commands,
 		m.callbacks,
 		m.downloadsViews,
+		m.supportEvents,
+		m.notifications,
+		m.notificationLag,
+		m.adminActions,
+		m.fsmActive,
+		m.notificationsWorkerEnabled,
+		m.notificationsWorkerHeartbeat,
 		m.apiRequests,
 		m.apiDuration,
 		m.panics,
@@ -87,29 +147,84 @@ func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }
 
-// Command records a handled command. It is nil-safe so tests can omit metrics.
+// Command records a handled command with bounded labels. Unknown commands and results map
+// to "unknown" so user-controlled text can never grow Prometheus cardinality.
 func (m *Metrics) Command(command, result string) {
 	if m == nil {
 		return
+	}
+	if _, ok := allowedCommandLabels[command]; !ok {
+		command = "unknown"
+	}
+	if _, ok := allowedCommandResults[result]; !ok {
+		result = "unknown"
 	}
 	m.commands.WithLabelValues(command, result).Inc()
 }
 
 var (
+	allowedCommandLabels = map[string]struct{}{
+		"start": {}, "download": {}, "servers": {}, "support": {}, "profile": {},
+		"settings": {}, "unlink": {}, "admin": {}, "user": {}, "reports": {},
+		"chat": {}, "maintenance": {}, "cancel": {}, "help": {}, "unknown": {},
+	}
+	allowedCommandResults = map[string]struct{}{
+		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {},
+		"cooldown": {}, "unknown": {},
+	}
 	allowedCallbackModules = map[string]struct{}{
-		"dl": {}, "adm": {}, "unknown": {},
+		"dl": {}, "adm": {}, "sup": {}, "profile": {}, "servers": {},
+		"notify": {}, "unlink": {}, "unknown": {},
 	}
 	allowedCallbackActions = map[string]struct{}{
 		"open": {}, "windows": {}, "macos": {}, "macos_arm64": {}, "macos_x64": {},
 		"linux": {}, "manual": {}, "view": {}, "ask_on": {}, "ask_off": {},
-		"set_on": {}, "set_off": {}, "unknown": {},
+		"set_on": {}, "set_off": {}, "start": {}, "append": {}, "cancel": {},
+		"reply": {}, "close": {}, "refresh": {}, "stub": {}, "ask": {},
+		"confirm": {}, "toggle": {}, "menu": {}, "rep": {}, "usr": {}, "ban": {},
+		"fsm": {}, "chat": {}, "mnt": {}, "unknown": {},
 	}
 	allowedCallbackResults = map[string]struct{}{
-		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {}, "unknown": {},
+		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {},
+		"cooldown": {}, "unknown": {},
 	}
 	allowedDownloadViews = map[string]struct{}{
 		"menu": {}, "closed": {}, "windows": {}, "macos_arm64": {},
 		"macos_x64": {}, "linux": {}, "manual": {},
+	}
+	allowedSupportActions = map[string]struct{}{
+		"create": {}, "append": {}, "admin_reply": {}, "close": {}, "unknown": {},
+	}
+	allowedSupportResults = map[string]struct{}{
+		"success": {}, "user_blocked": {}, "cooldown": {}, "api_error": {}, "unknown": {},
+	}
+	allowedNotificationEvents = map[string]struct{}{
+		"auth.login_new_ip": {}, "auth.password_changed": {}, "account.banned": {},
+		"account.unbanned": {}, "server.down": {}, "server.up": {}, "server.low_tps": {},
+		"build.completed": {}, "build.failed": {}, "report.created": {}, "unknown": {},
+	}
+	allowedNotificationResults = map[string]struct{}{
+		"sent": {}, "retry": {}, "blocked": {}, "failed": {}, "unknown": {},
+	}
+	allowedAdminActions = map[string]struct{}{
+		"ban": {}, "unban": {}, "report_status": {}, "report_note": {},
+		"maintenance": {}, "chat_view": {}, "user_search": {}, "unknown": {},
+	}
+	allowedAdminResults = map[string]struct{}{
+		"success": {}, "denied": {}, "user_error": {}, "api_error": {}, "unknown": {},
+	}
+	allowedAPIEndpoints = map[string]struct{}{
+		"issue_code": {}, "get_user": {}, "get_downloads": {}, "get_admin_downloads": {},
+		"toggle_downloads": {}, "support_status": {}, "support_create_ticket": {},
+		"support_set_group_message": {}, "support_append_user_message": {},
+		"support_get_ticket": {}, "support_admin_reply": {}, "support_close_ticket": {},
+		"support_mark_delivery": {}, "get_servers": {}, "unlink_user": {},
+		"lease_notifications": {}, "ack_notifications": {}, "get_notification_prefs": {},
+		"update_notification_prefs": {}, "get_admin_me": {}, "get_admin_reports": {},
+		"get_admin_report": {}, "update_admin_report": {}, "search_admin_users": {},
+		"get_admin_user": {}, "ban_admin_user": {}, "unban_admin_user": {},
+		"get_admin_chat": {}, "get_admin_maintenance": {}, "set_admin_maintenance": {},
+		"unknown": {},
 	}
 )
 
@@ -145,10 +260,100 @@ func (m *Metrics) DownloadsView(platform string) {
 	m.downloadsViews.WithLabelValues(platform).Inc()
 }
 
+// SupportEvent records one support flow event with bounded action/result labels.
+func (m *Metrics) SupportEvent(action, result string) {
+	if m == nil {
+		return
+	}
+	if _, ok := allowedSupportActions[action]; !ok {
+		action = "unknown"
+	}
+	if _, ok := allowedSupportResults[result]; !ok {
+		result = "unknown"
+	}
+	m.supportEvents.WithLabelValues(action, result).Inc()
+}
+
+// Notification records one notification delivery attempt with bounded labels.
+func (m *Metrics) Notification(eventType, result string) {
+	if m == nil {
+		return
+	}
+	if _, ok := allowedNotificationEvents[eventType]; !ok {
+		eventType = "unknown"
+	}
+	if _, ok := allowedNotificationResults[result]; !ok {
+		result = "unknown"
+	}
+	m.notifications.WithLabelValues(eventType, result).Inc()
+}
+
+// NotificationLag records seconds between notification creation and the send attempt.
+func (m *Metrics) NotificationLag(seconds float64) {
+	if m == nil {
+		return
+	}
+	if seconds < 0 {
+		seconds = 0
+	}
+	m.notificationLag.Observe(seconds)
+}
+
+// AdminAction records one admin action with bounded action/result labels.
+func (m *Metrics) AdminAction(action, result string) {
+	if m == nil {
+		return
+	}
+	if _, ok := allowedAdminActions[action]; !ok {
+		action = "unknown"
+	}
+	if _, ok := allowedAdminResults[result]; !ok {
+		result = "unknown"
+	}
+	m.adminActions.WithLabelValues(action, result).Inc()
+}
+
+// SetFSMActive updates the number of open in-memory admin FSM sessions.
+func (m *Metrics) SetFSMActive(count int) {
+	if m == nil {
+		return
+	}
+	if count < 0 {
+		count = 0
+	}
+	m.fsmActive.Set(float64(count))
+}
+
+// SetNotificationsWorkerEnabled records whether the notification pull worker is enabled.
+func (m *Metrics) SetNotificationsWorkerEnabled(enabled bool) {
+	if m == nil {
+		return
+	}
+	if enabled {
+		m.notificationsWorkerEnabled.Set(1)
+		return
+	}
+	m.notificationsWorkerEnabled.Set(0)
+}
+
+// SetNotificationsWorkerHeartbeat records the Unix timestamp of the last completed worker loop.
+func (m *Metrics) SetNotificationsWorkerHeartbeat(timestamp int64) {
+	if m == nil {
+		return
+	}
+	if timestamp < 0 {
+		timestamp = 0
+	}
+	m.notificationsWorkerHeartbeat.Set(float64(timestamp))
+}
+
 // APIRequest records one internal API call status ("200", "401", "timeout", ...).
 func (m *Metrics) APIRequest(endpoint, status string) {
 	if m == nil {
 		return
+	}
+	if _, ok := allowedAPIEndpoints[endpoint]; !ok {
+		endpoint = "unknown"
 	}
 	m.apiRequests.WithLabelValues(endpoint, status).Inc()
 }
@@ -157,6 +362,9 @@ func (m *Metrics) APIRequest(endpoint, status string) {
 func (m *Metrics) APIDuration(endpoint string, duration time.Duration) {
 	if m == nil {
 		return
+	}
+	if _, ok := allowedAPIEndpoints[endpoint]; !ok {
+		endpoint = "unknown"
 	}
 	m.apiDuration.WithLabelValues(endpoint).Observe(duration.Seconds())
 }

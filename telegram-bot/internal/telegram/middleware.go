@@ -14,6 +14,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/telegram/handlers"
 )
 
 // RateLimiter is a small fixed-window limiter keyed by Telegram user ID.
@@ -144,7 +145,7 @@ func Logging(logger *slog.Logger) bot.Middleware {
 // ChatScopeGuard allows private chats and, once configured, the future support group.
 // It handles both message and callback_query updates and safely inspects
 // CallbackQuery.Message (including MaybeInaccessibleMessage).
-func ChatScopeGuard(logger *slog.Logger, supportGroupID int64) bot.Middleware {
+func ChatScopeGuard(logger *slog.Logger, supportGroupID int64, selfBotID int64) bot.Middleware {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -163,11 +164,41 @@ func ChatScopeGuard(logger *slog.Logger, supportGroupID int64) bot.Middleware {
 				return
 			}
 
-			if chatType == models.ChatTypePrivate ||
-				(supportGroupID != 0 &&
-					chatID == supportGroupID &&
-					(chatType == models.ChatTypeGroup || chatType == models.ChatTypeSupergroup)) {
+			if chatType == models.ChatTypePrivate {
+				if update.CallbackQuery != nil && strings.HasPrefix(update.CallbackQuery.Data, "sup:adm:") {
+					logger.DebugContext(ctx, "ignored admin support callback in private chat",
+						"update_id", update.ID,
+					)
+					return
+				}
 				next(ctx, b, update)
+				return
+			}
+
+			if supportGroupID != 0 && chatID == supportGroupID &&
+				(chatType == models.ChatTypeGroup || chatType == models.ChatTypeSupergroup) {
+				if update.CallbackQuery != nil {
+					if !isSupportAdminCallbackData(update.CallbackQuery.Data) {
+						logger.DebugContext(ctx, "ignored non-admin callback in support group",
+							"update_id", update.ID,
+							"chat_type", chatType,
+						)
+						return
+					}
+					next(ctx, b, update)
+					return
+				}
+
+				if update.Message != nil && isAllowedSupportGroupMessage(update.Message, selfBotID) {
+					next(ctx, b, update)
+					return
+				}
+
+				logger.DebugContext(ctx, "ignored ordinary message in support group",
+					"update_id", update.ID,
+					"chat_type", chatType,
+					"has_text", strings.TrimSpace(update.Message.Text) != "",
+				)
 				return
 			}
 
@@ -177,6 +208,51 @@ func ChatScopeGuard(logger *slog.Logger, supportGroupID int64) bot.Middleware {
 			)
 		}
 	}
+}
+
+func isSupportAdminCallbackData(data string) bool {
+	route, ok := ParseCallbackRoute(data)
+	if !ok {
+		return false
+	}
+	module, action := route.MetricLabels()
+	return module == "sup" && (action == "reply" || action == "close")
+}
+
+func isAllowedSupportGroupMessage(message *models.Message, selfBotID int64) bool {
+	if message == nil || message.ReplyToMessage == nil {
+		return false
+	}
+	replyTo := message.ReplyToMessage
+	if replyTo.From == nil {
+		return false
+	}
+	if selfBotID != 0 {
+		if replyTo.From.ID != selfBotID {
+			return false
+		}
+	} else if !replyTo.From.IsBot {
+		return false
+	}
+	// Only replies to our support ForceReply prompt are allowed in the group. Regular
+	// commands stay private-only; /cancel is the single exception used to dismiss the prompt.
+	if command := supportGroupCommand(message.Text); command != "" && command != "/cancel" {
+		return false
+	}
+	_, ok := handlers.ParseSupportPromptTicketID(replyTo.Text)
+	return ok
+}
+
+func supportGroupCommand(text string) string {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "/") {
+		return ""
+	}
+	if index := strings.IndexAny(text, " \t\r\n"); index >= 0 {
+		text = text[:index]
+	}
+	command, _, _ := strings.Cut(text, "@")
+	return strings.ToLower(command)
 }
 
 func updateChat(update *models.Update) (models.ChatType, int64, bool) {
@@ -320,10 +396,28 @@ func commandForMetric(update *models.Update) string {
 		return "start"
 	case "/download":
 		return "download"
+	case "/servers":
+		return "servers"
+	case "/support":
+		return "support"
 	case "/profile":
 		return "profile"
+	case "/settings":
+		return "settings"
+	case "/unlink":
+		return "unlink"
 	case "/admin":
 		return "admin"
+	case "/user":
+		return "user"
+	case "/reports":
+		return "reports"
+	case "/chat":
+		return "chat"
+	case "/maintenance":
+		return "maintenance"
+	case "/cancel":
+		return "cancel"
 	case "/help":
 		return "help"
 	default:
@@ -351,7 +445,8 @@ func commandForLog(update *models.Update) string {
 			return "/start [redacted]"
 		}
 		return "/start"
-	case "/profile", "/help", "/download", "/admin":
+	case "/download", "/servers", "/support", "/profile", "/settings", "/unlink",
+		"/admin", "/user", "/reports", "/chat", "/maintenance", "/cancel", "/help":
 		return command
 	case "":
 		return "text"

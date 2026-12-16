@@ -12,6 +12,7 @@ using UnderMineApi.Data;
 using UnderMineApi.Domain.Entities;
 using UnderMineApi.DTOs;
 using UnderMineApi.Services.Interfaces;
+using UnderMineApi.Services.Telegram;
 using UnderMineApi.Metrics;
 
 namespace UnderMineApi.Services
@@ -129,8 +130,9 @@ namespace UnderMineApi.Services
                 var engineDownloader = scope.ServiceProvider.GetRequiredService<EngineDownloadService>();
                 var manifestService = scope.ServiceProvider.GetRequiredService<BuildManifestService>();
                 var scopeFactory = scope.ServiceProvider.GetRequiredService<IServiceScopeFactory>();
+                var notifications = scope.ServiceProvider.GetService<TelegramNotificationService>();
 
-                await ProcessBuildAsync(context, build, engineDownloader, manifestService, scopeFactory, ct);
+                await ProcessBuildAsync(context, build, engineDownloader, manifestService, scopeFactory, notifications, ct);
                 return true;
             }
 
@@ -301,6 +303,7 @@ namespace UnderMineApi.Services
             EngineDownloadService engineDownloader,
             BuildManifestService manifestService,
             IServiceScopeFactory scopeFactory,
+            TelegramNotificationService? notifications,
             CancellationToken ct)
         {
             var buildDir = Path.Combine(_config["Build:RootPath"] ?? "builds", build.BuildId);
@@ -375,6 +378,18 @@ namespace UnderMineApi.Services
                 await progress.LogAsync("info", "Сборка завершена", ct);
                 await progress.CompleteAsync(ct);
 
+                if (notifications != null)
+                {
+                    var totalFiles = await context.BuildFiles
+                        .CountAsync(b => b.BuildInstanceId == build.Id, CancellationToken.None);
+                    await notifications.NotifyBuildCompletedAsync(
+                        build,
+                        totalFiles,
+                        buildStopwatch.Elapsed.TotalSeconds,
+                        DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                        CancellationToken.None);
+                }
+
                 AppMetrics.BuildFinished(
                     buildTypeLabel, "completed", buildStopwatch.Elapsed,
                     build.TotalFiles, build.TotalBytes);
@@ -417,7 +432,19 @@ namespace UnderMineApi.Services
                 }
 
                 await context.SaveChangesAsync(CancellationToken.None);
+
+                if (notifications != null && ShouldNotifyBuildFailed(attempts))
+                {
+                    await notifications.NotifyBuildFailedAsync(
+                        build,
+                        attempts,
+                        ex.Message,
+                        DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                        CancellationToken.None);
+                }
             }
         }
+
+        internal static bool ShouldNotifyBuildFailed(int attempts) => attempts >= MaxAttempts;
     }
 }

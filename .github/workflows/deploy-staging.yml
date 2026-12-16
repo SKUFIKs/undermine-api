@@ -123,7 +123,7 @@ jobs:
           hashicorp_vault_config_path: undermine-api/config
           hashicorp_vault_tokens_path: undermine-api/tokens
           hashicorp_vault_database_path: undermine-api/database
-          hashicorp_vault_app_path: undermine-api/app
+          hashicorp_vault_app_path: undermine-api/app-staging
           EOF
 
       - name: Deploy staging

@@ -10,8 +10,12 @@ import (
 
 const helpMessage = "Команды:\n" +
 	"/download — скачать клиент\n" +
-	"/start — подтверждение аккаунта\n" +
+	"/servers — статус игровых серверов\n" +
 	"/profile — профиль\n" +
+	"/settings — настройка уведомлений\n" +
+	"/support — обратиться в техподдержку\n" +
+	"/unlink — отвязать Telegram\n" +
+	"/start — подтверждение аккаунта\n" +
 	"/help — справка\n\n" +
 	"Для подтверждения аккаунта отправьте команду /start link_…, полученную при авторизации.\n\n" +
 	"Команды работают только в личных сообщениях."
@@ -28,6 +32,9 @@ func (h *Handler) Help(ctx context.Context, _ *bot.Bot, update *models.Update) {
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
 
 	h.send(ctx, message.Chat.ID, helpMessage, commandHelp, "success")
 }
@@ -35,9 +42,17 @@ func (h *Handler) Help(ctx context.Context, _ *bot.Bot, update *models.Update) {
 // Default answers unknown commands and plain text without echoing user input.
 // A bare link_ token is accepted as well: users often copy the payload from the
 // app and send it without the /start prefix.
-func (h *Handler) Default(ctx context.Context, _ *bot.Bot, update *models.Update) {
+func (h *Handler) Default(ctx context.Context, b *bot.Bot, update *models.Update) {
 	message, ok := userMessage(update)
 	if !ok {
+		return
+	}
+
+	if h.handleAdminFSMMessage(ctx, b, message) {
+		return
+	}
+
+	if h.handleSupportMessage(ctx, b, message) {
 		return
 	}
 
@@ -47,7 +62,7 @@ func (h *Handler) Default(ctx context.Context, _ *bot.Bot, update *models.Update
 	}
 
 	const text = "Неизвестная команда.\n\n" +
-		"Доступные команды: /download, /start, /profile, /help."
+		"Доступные команды: /download, /servers, /profile, /settings, /support, /unlink, /start, /help."
 
 	h.send(ctx, message.Chat.ID, text, commandUnknown, "user_error")
 }

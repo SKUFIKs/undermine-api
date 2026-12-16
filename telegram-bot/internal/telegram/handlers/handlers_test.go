@@ -37,6 +37,97 @@ type fakeAPI struct {
 	lastTelegramID int64
 	lastToggle     api.ToggleDownloadsRequest
 	lastAdminActor int64
+
+	supportStatus        *api.SupportStatus
+	supportStatusErr     error
+	createSupport        *api.CreateSupportTicketResponse
+	createSupportErr     error
+	groupMessageResponse *api.SupportGroupMessageResponse
+	groupMessageErr      error
+	appendSupport        *api.AppendSupportUserMessageResponse
+	appendSupportErr     error
+	supportTicket        *api.SupportTicketDetails
+	supportTicketErr     error
+	adminReply           *api.AdminReplySupportTicketResponse
+	adminReplyErr        error
+	closeSupport         *api.CloseSupportTicketResponse
+	closeSupportErr      error
+	markDeliveryErr      error
+	supportCalls         int
+	lastSupportRequest   any
+	replyCalls           int
+	closeCalls           int
+	getTicketCalls       int
+	deliveryCalls        int
+	lastReplyRequest     api.AdminReplySupportTicketRequest
+	lastDelivery         bool
+	serversResponse      *api.ServersResponse
+	serversErr           error
+	serversCalls         int
+	unlinkResponse       *api.UnlinkUserResponse
+	unlinkErr            error
+	unlinkCalls          int
+	unlinkTelegramID     int64
+	prefs                *api.NotificationPrefs
+	prefsErr             error
+	updatedPrefs         *api.NotificationPrefs
+	updatePrefsErr       error
+	getPrefsCalls        int
+	updatePrefsCalls     int
+	lastPrefsRequest     api.UpdateNotificationPrefsRequest
+	lastPrefsTelegramID  int64
+
+	adminMe                 *api.AdminMe
+	adminMeErr              error
+	adminMeCalls            int
+	adminReports            *api.AdminReportPage
+	adminReportsErr         error
+	lastReportStatus        string
+	lastReportPage          int
+	lastReportPageSize      int
+	adminReport             *api.AdminReportDetails
+	adminReportErr          error
+	lastReportID            int64
+	updatedAdminReport      *api.AdminReportDetails
+	updateAdminReportErr    error
+	updateAdminReportCalls  int
+	lastUpdateReportRequest api.UpdateAdminReportRequest
+	adminSearchResults      []api.AdminUserSearchItem
+	adminSearchErr          error
+	adminSearchCalls        int
+	lastAdminSearchQuery    string
+	adminUserCard           *api.AdminUserCard
+	adminUserCardAfterBan   *api.AdminUserCard
+	adminUserCardAfterUnban *api.AdminUserCard
+	adminUserCardErr        error
+	adminUserCalls          int
+	lastAdminUserID         int64
+	banAdminResponse        *api.AdminBanResponse
+	banAdminErr             error
+	banAdminCalls           int
+	lastBanActor            int64
+	lastBanUser             int64
+	lastBanReason           string
+	lastBanExpiresAt        *int64
+	lastBanFiles            []api.EvidenceUpload
+	banReadFiles            bool
+	unbanResponse           *api.AdminUnbanResponse
+	unbanErr                error
+	unbanCalls              int
+	lastUnbanActor          int64
+	lastUnbanUser           int64
+	adminChatResponse       *api.AdminChatResponse
+	adminChatErr            error
+	adminChatCalls          int
+	lastChatServerID        *int64
+	lastChatPage            int
+	lastChatPageSize        int
+	adminMaintenance        *api.AdminMaintenanceResponse
+	adminMaintenanceErr     error
+	getMaintenanceCalls     int
+	setMaintenanceCalls     int
+	lastMaintenanceActor    int64
+	lastMaintenanceEnabled  bool
 }
 
 func (f *fakeAPI) IssueCode(_ context.Context, request api.IssueCodeRequest) (*api.IssueCodeResponse, error) {
@@ -80,15 +171,263 @@ func (f *fakeAPI) ToggleDownloads(
 	return f.toggleResponse, f.toggleErr
 }
 
+func (f *fakeAPI) GetSupportStatus(_ context.Context, _ int64) (*api.SupportStatus, error) {
+	f.supportCalls++
+	return f.supportStatus, f.supportStatusErr
+}
+
+func (f *fakeAPI) CreateSupportTicket(_ context.Context, request api.CreateSupportTicketRequest) (*api.CreateSupportTicketResponse, error) {
+	f.supportCalls++
+	f.lastSupportRequest = request
+	return f.createSupport, f.createSupportErr
+}
+
+func (f *fakeAPI) SetSupportGroupMessage(_ context.Context, ticketID int, groupChatID int64, groupMessageID int) (*api.SupportGroupMessageResponse, error) {
+	f.supportCalls++
+	if f.groupMessageResponse != nil {
+		return f.groupMessageResponse, f.groupMessageErr
+	}
+	return &api.SupportGroupMessageResponse{TicketID: ticketID, GroupChatID: groupChatID, GroupMessageID: groupMessageID}, f.groupMessageErr
+}
+
+func (f *fakeAPI) AppendSupportUserMessage(_ context.Context, ticketID int, request api.AppendSupportUserMessageRequest) (*api.AppendSupportUserMessageResponse, error) {
+	f.supportCalls++
+	f.lastSupportRequest = request
+	if f.appendSupport != nil {
+		return f.appendSupport, f.appendSupportErr
+	}
+	return &api.AppendSupportUserMessageResponse{TicketID: ticketID, Status: "open", ConsecutiveUserMessages: 1, MessageID: 1}, f.appendSupportErr
+}
+
+func (f *fakeAPI) GetSupportTicket(_ context.Context, ticketID int, actorTelegramID int64) (*api.SupportTicketDetails, error) {
+	f.supportCalls++
+	f.getTicketCalls++
+	f.lastAdminActor = actorTelegramID
+	return f.supportTicket, f.supportTicketErr
+}
+
+func (f *fakeAPI) AddSupportAdminReply(_ context.Context, ticketID int, request api.AdminReplySupportTicketRequest) (*api.AdminReplySupportTicketResponse, error) {
+	f.supportCalls++
+	f.replyCalls++
+	f.lastSupportRequest = request
+	f.lastReplyRequest = request
+	if f.adminReplyErr == nil && f.adminReply != nil && f.supportTicket != nil {
+		f.supportTicket.Status = f.adminReply.Status
+		f.supportTicket.LastAdminName = f.adminReply.LastAdminName
+		f.supportTicket.Messages = append(f.supportTicket.Messages, api.SupportTicketMessage{
+			ID: f.adminReply.MessageID, SenderRole: "admin", SenderName: f.adminReply.LastAdminName,
+			MessageText: request.MessageText, HasAttachment: request.HasAttachment, Delivered: f.adminReply.Delivered,
+			CreatedAt: f.adminReply.UpdatedAt,
+		})
+	}
+	return f.adminReply, f.adminReplyErr
+}
+
+func (f *fakeAPI) CloseSupportTicket(_ context.Context, ticketID int, actorTelegramID int64) (*api.CloseSupportTicketResponse, error) {
+	f.supportCalls++
+	f.closeCalls++
+	f.lastAdminActor = actorTelegramID
+	return f.closeSupport, f.closeSupportErr
+}
+
+func (f *fakeAPI) MarkSupportReplyDelivered(_ context.Context, ticketID int, messageID int64, actorTelegramID int64, delivered bool) (*api.SupportDeliveryUpdateResponse, error) {
+	f.supportCalls++
+	f.deliveryCalls++
+	f.lastDelivery = delivered
+	return &api.SupportDeliveryUpdateResponse{TicketID: ticketID, MessageID: messageID, Delivered: delivered}, f.markDeliveryErr
+}
+
+func (f *fakeAPI) GetServers(_ context.Context) (*api.ServersResponse, error) {
+	f.serversCalls++
+	return f.serversResponse, f.serversErr
+}
+
+func (f *fakeAPI) UnlinkUser(_ context.Context, telegramID int64) (*api.UnlinkUserResponse, error) {
+	f.unlinkCalls++
+	f.unlinkTelegramID = telegramID
+	return f.unlinkResponse, f.unlinkErr
+}
+
+func (f *fakeAPI) GetNotificationPrefs(_ context.Context, telegramID int64) (*api.NotificationPrefs, error) {
+	f.getPrefsCalls++
+	f.lastPrefsTelegramID = telegramID
+	return f.prefs, f.prefsErr
+}
+
+func (f *fakeAPI) UpdateNotificationPrefs(
+	_ context.Context,
+	telegramID int64,
+	request api.UpdateNotificationPrefsRequest,
+) (*api.NotificationPrefs, error) {
+	f.updatePrefsCalls++
+	f.lastPrefsTelegramID = telegramID
+	f.lastPrefsRequest = request
+	return f.updatedPrefs, f.updatePrefsErr
+}
+
+func (f *fakeAPI) GetAdminMe(_ context.Context, actorTelegramID int64) (*api.AdminMe, error) {
+	f.adminMeCalls++
+	f.lastAdminActor = actorTelegramID
+	return f.adminMe, f.adminMeErr
+}
+
+func (f *fakeAPI) GetAdminReports(
+	_ context.Context,
+	actorTelegramID int64,
+	status string,
+	page, pageSize int,
+) (*api.AdminReportPage, error) {
+	f.lastAdminActor = actorTelegramID
+	f.lastReportStatus = status
+	f.lastReportPage = page
+	f.lastReportPageSize = pageSize
+	return f.adminReports, f.adminReportsErr
+}
+
+func (f *fakeAPI) GetAdminReport(ctx context.Context, actorTelegramID, reportID int64) (*api.AdminReportDetails, error) {
+	f.lastAdminActor = actorTelegramID
+	f.lastReportID = reportID
+	return f.adminReport, f.adminReportErr
+}
+
+func (f *fakeAPI) UpdateAdminReport(
+	ctx context.Context,
+	actorTelegramID, reportID int64,
+	request api.UpdateAdminReportRequest,
+) (*api.AdminReportDetails, error) {
+	f.updateAdminReportCalls++
+	f.lastAdminActor = actorTelegramID
+	f.lastReportID = reportID
+	f.lastUpdateReportRequest = request
+	return f.updatedAdminReport, f.updateAdminReportErr
+}
+
+func (f *fakeAPI) SearchAdminUsers(ctx context.Context, actorTelegramID int64, query string) ([]api.AdminUserSearchItem, error) {
+	f.adminSearchCalls++
+	f.lastAdminActor = actorTelegramID
+	f.lastAdminSearchQuery = query
+	return f.adminSearchResults, f.adminSearchErr
+}
+
+func (f *fakeAPI) GetAdminUser(ctx context.Context, actorTelegramID, userID int64) (*api.AdminUserCard, error) {
+	f.adminUserCalls++
+	f.lastAdminActor = actorTelegramID
+	f.lastAdminUserID = userID
+	if f.banAdminCalls > 0 && f.adminUserCardAfterBan != nil {
+		return f.adminUserCardAfterBan, f.adminUserCardErr
+	}
+	if f.unbanCalls > 0 && f.adminUserCardAfterUnban != nil {
+		return f.adminUserCardAfterUnban, f.adminUserCardErr
+	}
+	return f.adminUserCard, f.adminUserCardErr
+}
+
+func (f *fakeAPI) BanAdminUser(
+	ctx context.Context,
+	actorTelegramID, userID int64,
+	reason string,
+	expiresAt *int64,
+	files []api.EvidenceUpload,
+) (*api.AdminBanResponse, error) {
+	f.banAdminCalls++
+	f.lastBanActor = actorTelegramID
+	f.lastBanUser = userID
+	f.lastBanReason = reason
+	f.lastBanExpiresAt = expiresAt
+	f.lastBanFiles = append([]api.EvidenceUpload(nil), files...)
+	if f.banReadFiles {
+		for _, file := range files {
+			reader, err := file.Open(ctx)
+			if err != nil {
+				return nil, err
+			}
+			_, readErr := io.ReadAll(reader)
+			closeErr := reader.Close()
+			if readErr != nil {
+				return nil, readErr
+			}
+			if closeErr != nil {
+				return nil, closeErr
+			}
+		}
+	}
+	return f.banAdminResponse, f.banAdminErr
+}
+
+func (f *fakeAPI) UnbanAdminUser(ctx context.Context, actorTelegramID, userID int64) (*api.AdminUnbanResponse, error) {
+	f.unbanCalls++
+	f.lastUnbanActor = actorTelegramID
+	f.lastUnbanUser = userID
+	return f.unbanResponse, f.unbanErr
+}
+
+func (f *fakeAPI) GetAdminChat(
+	ctx context.Context,
+	actorTelegramID int64,
+	serverID *int64,
+	page, pageSize int,
+) (*api.AdminChatResponse, error) {
+	f.adminChatCalls++
+	f.lastAdminActor = actorTelegramID
+	f.lastChatServerID = serverID
+	f.lastChatPage = page
+	f.lastChatPageSize = pageSize
+	return f.adminChatResponse, f.adminChatErr
+}
+
+func (f *fakeAPI) GetAdminMaintenance(ctx context.Context, actorTelegramID int64) (*api.AdminMaintenanceResponse, error) {
+	f.getMaintenanceCalls++
+	f.lastAdminActor = actorTelegramID
+	return f.adminMaintenance, f.adminMaintenanceErr
+}
+
+func (f *fakeAPI) SetAdminMaintenance(ctx context.Context, actorTelegramID int64, enabled bool) (*api.AdminMaintenanceResponse, error) {
+	f.setMaintenanceCalls++
+	f.lastMaintenanceActor = actorTelegramID
+	f.lastMaintenanceEnabled = enabled
+	if f.adminMaintenanceErr != nil {
+		return nil, f.adminMaintenanceErr
+	}
+	if f.adminMaintenance != nil {
+		return &api.AdminMaintenanceResponse{Enabled: enabled}, nil
+	}
+	return &api.AdminMaintenanceResponse{Enabled: enabled}, nil
+}
+
 type sentMessage struct {
-	chatID   int64
-	text     string
-	keyboard *models.InlineKeyboardMarkup
+	chatID     int64
+	text       string
+	keyboard   *models.InlineKeyboardMarkup
+	threadID   int
+	replyTo    int
+	forceReply bool
+	mediaKind  string
+	fileID     string
+}
+
+type editMessage struct {
+	chatID    int64
+	messageID int
+	text      string
+	keyboard  *models.InlineKeyboardMarkup
+}
+
+type deleteMessage struct {
+	chatID    int64
+	messageID int
 }
 
 type fakeMessenger struct {
 	messages []sentMessage
+	edits    []editMessage
+	deletes  []deleteMessage
 	err      error
+	sendErr  error
+	mediaErr error
+	editErr  error
+
+	sendErrByChat map[int64]error
+	nextMessageID int
 }
 
 func (f *fakeMessenger) SendMessage(ctx context.Context, chatID int64, text string) error {
@@ -96,15 +435,75 @@ func (f *fakeMessenger) SendMessage(ctx context.Context, chatID int64, text stri
 }
 
 func (f *fakeMessenger) SendMessageWithKeyboard(
-	_ context.Context,
+	ctx context.Context,
 	chatID int64,
 	text string,
 	keyboard *models.InlineKeyboardMarkup,
 ) error {
-	if f.err != nil {
-		return f.err
+	_, err := f.SendMessageWithOptions(ctx, chatID, text, SupportMessageOptions{Keyboard: keyboard})
+	return err
+}
+
+func (f *fakeMessenger) SendMessageWithOptions(
+	_ context.Context,
+	chatID int64,
+	text string,
+	options SupportMessageOptions,
+) (int, error) {
+	if f.sendErr != nil {
+		return 0, f.sendErr
 	}
-	f.messages = append(f.messages, sentMessage{chatID: chatID, text: text, keyboard: keyboard})
+	if err := f.sendErrByChat[chatID]; err != nil {
+		return 0, err
+	}
+	if f.err != nil {
+		return 0, f.err
+	}
+	f.messages = append(f.messages, sentMessage{
+		chatID: chatID, text: text, keyboard: options.Keyboard,
+		threadID: options.ThreadID, replyTo: options.ReplyToMessageID,
+		forceReply: options.ForceReply,
+	})
+	if f.nextMessageID == 0 {
+		f.nextMessageID = 9000 + len(f.messages)
+	} else {
+		f.nextMessageID++
+	}
+	return f.nextMessageID, nil
+}
+
+func (f *fakeMessenger) SendPhoto(_ context.Context, chatID int64, fileID string, caption string, options SupportMessageOptions) (int, error) {
+	if f.mediaErr != nil {
+		return 0, f.mediaErr
+	}
+	f.messages = append(f.messages, sentMessage{
+		chatID: chatID, text: caption, threadID: options.ThreadID,
+		replyTo: options.ReplyToMessageID, mediaKind: "photo", fileID: fileID,
+	})
+	return 9100 + len(f.messages), nil
+}
+
+func (f *fakeMessenger) SendDocument(_ context.Context, chatID int64, fileID string, caption string, options SupportMessageOptions) (int, error) {
+	if f.mediaErr != nil {
+		return 0, f.mediaErr
+	}
+	f.messages = append(f.messages, sentMessage{
+		chatID: chatID, text: caption, threadID: options.ThreadID,
+		replyTo: options.ReplyToMessageID, mediaKind: "document", fileID: fileID,
+	})
+	return 9200 + len(f.messages), nil
+}
+
+func (f *fakeMessenger) EditMessage(_ context.Context, chatID int64, messageID int, text string, keyboard *models.InlineKeyboardMarkup) error {
+	if f.editErr != nil {
+		return f.editErr
+	}
+	f.edits = append(f.edits, editMessage{chatID: chatID, messageID: messageID, text: text, keyboard: keyboard})
+	return nil
+}
+
+func (f *fakeMessenger) DeleteMessage(_ context.Context, chatID int64, messageID int) error {
+	f.deletes = append(f.deletes, deleteMessage{chatID: chatID, messageID: messageID})
 	return nil
 }
 
@@ -113,9 +512,22 @@ type observedCommand struct {
 	result  string
 }
 
+type observedSupportEvent struct {
+	action string
+	result string
+}
+
+type observedAdminEvent struct {
+	action string
+	result string
+}
+
 type fakeObserver struct {
-	events []observedCommand
-	views  []string
+	events        []observedCommand
+	views         []string
+	supportEvents []observedSupportEvent
+	adminEvents   []observedAdminEvent
+	fsmActive     int
 }
 
 func (f *fakeObserver) Command(command, result string) {
@@ -124,6 +536,18 @@ func (f *fakeObserver) Command(command, result string) {
 
 func (f *fakeObserver) DownloadsView(platform string) {
 	f.views = append(f.views, platform)
+}
+
+func (f *fakeObserver) SupportEvent(action, result string) {
+	f.supportEvents = append(f.supportEvents, observedSupportEvent{action: action, result: result})
+}
+
+func (f *fakeObserver) AdminAction(action, result string) {
+	f.adminEvents = append(f.adminEvents, observedAdminEvent{action: action, result: result})
+}
+
+func (f *fakeObserver) SetFSMActive(count int) {
+	f.fsmActive = count
 }
 
 func newTestHandler() (*Handler, *fakeAPI, *fakeMessenger, *fakeObserver) {

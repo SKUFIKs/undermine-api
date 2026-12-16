@@ -80,7 +80,8 @@ public class TelegramVerificationTests : IDisposable
             _context,
             OptionsFactory.Create(_options),
             _userService,
-            NullLogger<TelegramVerificationService>.Instance);
+            NullLogger<TelegramVerificationService>.Instance,
+            _access);
 
         _auth = new AuthController(
             _context,

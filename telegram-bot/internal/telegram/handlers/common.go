@@ -14,12 +14,19 @@ import (
 )
 
 const (
-	commandStart    = "start"
-	commandProfile  = "profile"
-	commandHelp     = "help"
-	commandDownload = "download"
-	commandAdmin    = "admin"
-	commandUnknown  = "unknown"
+	commandStart       = "start"
+	commandProfile     = "profile"
+	commandSettings    = "settings"
+	commandServers     = "servers"
+	commandUnlink      = "unlink"
+	commandHelp        = "help"
+	commandDownload    = "download"
+	commandAdmin       = "admin"
+	commandUser        = "user"
+	commandReports     = "reports"
+	commandChat        = "chat"
+	commandMaintenance = "maintenance"
+	commandUnknown     = "unknown"
 )
 
 func userMessage(update *models.Update) (*models.Message, bool) {

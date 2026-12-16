@@ -60,6 +60,10 @@
       {{ app_env_vars['API_INTERNAL_TOKEN'] | default(app_env_vars['TelegramBot__InternalToken']) }}
     app_bot_effective_api_timeout: >-
       {{ app_env_vars['API_TIMEOUT'] | default(app_bot_api_timeout) }}
+    app_bot_effective_api_upload_timeout: >-
+      {{ app_env_vars['API_UPLOAD_TIMEOUT'] | default(app_bot_api_upload_timeout) }}
+    app_bot_effective_fsm_ttl: >-
+      {{ app_env_vars['FSM_TTL'] | default(app_bot_fsm_ttl) }}
     app_bot_effective_metrics_enabled: >-
       {{ app_env_vars['METRICS_ENABLED'] | default(app_bot_metrics_enabled | bool | lower) }}
     app_bot_effective_metrics_addr: >-
@@ -70,6 +74,22 @@
       {{ app_env_vars['LOG_FORMAT'] | default(app_bot_log_format) }}
     app_bot_effective_rate_limit_per_minute: >-
       {{ app_env_vars['RATE_LIMIT_PER_MINUTE'] | default(app_bot_rate_limit_per_minute) }}
+    app_bot_effective_support_group_id: >-
+      {{ app_env_vars['SUPPORT_GROUP_ID'] | default(app_bot_support_group_id) }}
+    app_bot_effective_support_thread_id: >-
+      {{ app_env_vars['SUPPORT_THREAD_ID'] | default(app_bot_support_thread_id) }}
+    app_bot_effective_support_fsm_ttl: >-
+      {{ app_env_vars['SUPPORT_FSM_TTL'] | default(app_bot_support_fsm_ttl) }}
+    app_bot_effective_servers_refresh_cooldown: >-
+      {{ app_env_vars['SERVERS_REFRESH_COOLDOWN'] | default(app_bot_servers_refresh_cooldown) }}
+    app_bot_effective_notifications_enabled: >-
+      {{ (app_env_vars['NOTIFICATIONS_ENABLED'] | default(app_bot_notifications_enabled) | bool) | ternary('true', 'false') }}
+    app_bot_effective_notifications_poll_interval: >-
+      {{ app_env_vars['NOTIFICATIONS_POLL_INTERVAL'] | default(app_bot_notifications_poll_interval) }}
+    app_bot_effective_notifications_batch_size: >-
+      {{ app_env_vars['NOTIFICATIONS_BATCH_SIZE'] | default(app_bot_notifications_batch_size) }}
+    app_bot_effective_notifications_global_rps: >-
+      {{ app_env_vars['NOTIFICATIONS_GLOBAL_RPS'] | default(app_bot_notifications_global_rps) }}
   no_log: true
 
 - name: Require Telegram bot credentials

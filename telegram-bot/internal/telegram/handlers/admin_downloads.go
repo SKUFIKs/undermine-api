@@ -26,15 +26,22 @@ func (h *Handler) Admin(ctx context.Context, _ *bot.Bot, update *models.Update) 
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
 
-	status, err := h.api.GetAdminDownloads(ctx, message.From.ID)
+	me, err := h.api.GetAdminMe(ctx, message.From.ID)
 	if err != nil {
 		result := h.adminErrorResult(ctx, err)
 		h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandAdmin, result.Result)
 		return
 	}
+	if me == nil {
+		h.send(ctx, message.Chat.ID, temporaryMessage, commandAdmin, "api_error")
+		return
+	}
 
-	result := adminStatusScreen(status, "")
+	result := adminMenuResult(me)
 	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandAdmin, result.Result)
 }
 
@@ -139,6 +146,7 @@ func adminStatusScreen(status *api.AdminDownloadsStatus, answerText string) Call
 			InlineKeyboard: [][]models.InlineKeyboardButton{
 				{callbackButton(toggleLabel, toggleData)},
 				{callbackButton("Обновить", "adm:dl:view")},
+				adminMenuButton(),
 			},
 		},
 	}
@@ -176,14 +184,19 @@ func (h *Handler) adminErrorResult(ctx context.Context, err error) CallbackResul
 	h.logAPIError(ctx, commandAdmin, err)
 
 	switch {
-	case isAPIErrorCode(err, "FORBIDDEN"):
+	case isAPIErrorCode(err, "FORBIDDEN"), isAPIErrorCode(err, "INSUFFICIENT_ROLE"):
 		return CallbackResult{
-			Text:   "Недостаточно прав. Управление выдачей доступно только администраторам.",
+			Text:   adminDeniedText,
 			Result: "user_error",
 		}
 	case isAPIErrorCode(err, "ACCOUNT_BANNED"):
 		return CallbackResult{
-			Text:   "Аккаунт заблокирован. Управление выдачей недоступно.",
+			Text:   "Аккаунт заблокирован. Действие недоступно.",
+			Result: "user_error",
+		}
+	case isAPIErrorCode(err, "CANNOT_MODERATE_SELF"):
+		return CallbackResult{
+			Text:   "Нельзя модерировать собственный аккаунт.",
 			Result: "user_error",
 		}
 	case isAPIErrorCode(err, "USER_NOT_FOUND"):
