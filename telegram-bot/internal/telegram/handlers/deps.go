@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"time"
 
@@ -39,6 +40,22 @@ type VerificationAPI interface {
 	UnlinkUser(ctx context.Context, telegramID int64) (*api.UnlinkUserResponse, error)
 	GetNotificationPrefs(ctx context.Context, telegramID int64) (*api.NotificationPrefs, error)
 	UpdateNotificationPrefs(ctx context.Context, telegramID int64, request api.UpdateNotificationPrefsRequest) (*api.NotificationPrefs, error)
+	GetAdminMe(ctx context.Context, actorTelegramID int64) (*api.AdminMe, error)
+	GetAdminReports(ctx context.Context, actorTelegramID int64, status string, page, pageSize int) (*api.AdminReportPage, error)
+	GetAdminReport(ctx context.Context, actorTelegramID, reportID int64) (*api.AdminReportDetails, error)
+	UpdateAdminReport(ctx context.Context, actorTelegramID, reportID int64, request api.UpdateAdminReportRequest) (*api.AdminReportDetails, error)
+	SearchAdminUsers(ctx context.Context, actorTelegramID int64, query string) ([]api.AdminUserSearchItem, error)
+	GetAdminUser(ctx context.Context, actorTelegramID, userID int64) (*api.AdminUserCard, error)
+	BanAdminUser(ctx context.Context, actorTelegramID, userID int64, reason string, expiresAt *int64, files []api.EvidenceUpload) (*api.AdminBanResponse, error)
+	UnbanAdminUser(ctx context.Context, actorTelegramID, userID int64) (*api.AdminUnbanResponse, error)
+	GetAdminChat(ctx context.Context, actorTelegramID int64, serverID *int64, page, pageSize int) (*api.AdminChatResponse, error)
+	GetAdminMaintenance(ctx context.Context, actorTelegramID int64) (*api.AdminMaintenanceResponse, error)
+	SetAdminMaintenance(ctx context.Context, actorTelegramID int64, enabled bool) (*api.AdminMaintenanceResponse, error)
+}
+
+// FileDownloader downloads a Telegram attachment by file_id with a hard byte limit.
+type FileDownloader interface {
+	DownloadFile(ctx context.Context, fileID string, maxBytes int64) (io.ReadCloser, error)
 }
 
 // Messenger sends HTML-formatted text/media to Telegram chats and edits messages.
@@ -57,6 +74,8 @@ type Observer interface {
 	Command(command, result string)
 	DownloadsView(platform string)
 	SupportEvent(action, result string)
+	AdminAction(action, result string)
+	SetFSMActive(count int)
 }
 
 // CallbackResult is the screen returned by a callback route handler. The router in the
@@ -86,6 +105,10 @@ type Handler struct {
 	serversRefreshCooldown time.Duration
 	uxState                *uxStateStore
 	now                    func() time.Time
+
+	adminFSMTTL time.Duration
+	adminFSM    *adminFSMStore
+	files       FileDownloader
 }
 
 // New builds a Handler. A nil logger falls back to slog.Default.
@@ -99,7 +122,7 @@ func New(
 		logger = slog.Default()
 	}
 
-	return &Handler{
+	h := &Handler{
 		api:                    api,
 		messenger:              messenger,
 		logger:                 logger,
@@ -109,6 +132,35 @@ func New(
 		serversRefreshCooldown: 5 * time.Second,
 		uxState:                newUXStateStore(),
 		now:                    time.Now,
+		adminFSMTTL:            10 * time.Minute,
+	}
+	h.adminFSM = newAdminFSMStore(h.adminFSMTTL, h.observeFSMActive)
+	return h
+}
+
+// ConfigureAdmin injects the admin FSM TTL and Telegram file downloader.
+func (h *Handler) ConfigureAdmin(ttl time.Duration, files FileDownloader) {
+	if ttl <= 0 {
+		ttl = 10 * time.Minute
+	}
+	if h.adminFSM != nil {
+		h.adminFSM.Close()
+	}
+	h.adminFSMTTL = ttl
+	h.files = files
+	h.adminFSM = newAdminFSMStore(ttl, h.observeFSMActive)
+	if files == nil {
+		return
+	}
+	// Production wiring always passes the Telegram messenger, so the background janitor
+	// starts here; unit tests may pass nil when they only exercise the store lazily.
+	h.adminFSM.startJanitor(time.Minute)
+}
+
+// Close stops background admin FSM cleanup.
+func (h *Handler) Close() {
+	if h.adminFSM != nil {
+		h.adminFSM.Close()
 	}
 }
 
@@ -138,5 +190,17 @@ func (h *Handler) supportEnabled() bool {
 func (h *Handler) observeSupport(action, result string) {
 	if h.observer != nil {
 		h.observer.SupportEvent(action, result)
+	}
+}
+
+func (h *Handler) observeAdmin(action, result string) {
+	if h.observer != nil {
+		h.observer.AdminAction(action, result)
+	}
+}
+
+func (h *Handler) observeFSMActive(count int) {
+	if h.observer != nil {
+		h.observer.SetFSMActive(count)
 	}
 }

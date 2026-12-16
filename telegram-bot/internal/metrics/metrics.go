@@ -18,6 +18,8 @@ type Metrics struct {
 	supportEvents   *prometheus.CounterVec
 	notifications   *prometheus.CounterVec
 	notificationLag prometheus.Histogram
+	adminActions    *prometheus.CounterVec
+	fsmActive       prometheus.Gauge
 	apiRequests     *prometheus.CounterVec
 	apiDuration     *prometheus.HistogramVec
 	panics          prometheus.Counter
@@ -71,6 +73,19 @@ func New() *Metrics {
 				Buckets: []float64{0.5, 1, 3, 5, 10, 30, 60, 300, 900, 3600},
 			},
 		),
+		adminActions: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "undermine_tg_bot_admin_actions_total",
+				Help: "Telegram admin actions grouped by action and result.",
+			},
+			[]string{"action", "result"},
+		),
+		fsmActive: prometheus.NewGauge(
+			prometheus.GaugeOpts{
+				Name: "undermine_tg_bot_fsm_active",
+				Help: "Number of active in-memory admin FSM sessions.",
+			},
+		),
 		apiRequests: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "undermine_tg_bot_api_requests_total",
@@ -101,6 +116,8 @@ func New() *Metrics {
 		m.supportEvents,
 		m.notifications,
 		m.notificationLag,
+		m.adminActions,
+		m.fsmActive,
 		m.apiRequests,
 		m.apiDuration,
 		m.panics,
@@ -132,7 +149,8 @@ var (
 		"linux": {}, "manual": {}, "view": {}, "ask_on": {}, "ask_off": {},
 		"set_on": {}, "set_off": {}, "start": {}, "append": {}, "cancel": {},
 		"reply": {}, "close": {}, "refresh": {}, "stub": {}, "ask": {},
-		"confirm": {}, "toggle": {}, "unknown": {},
+		"confirm": {}, "toggle": {}, "menu": {}, "rep": {}, "usr": {}, "ban": {},
+		"fsm": {}, "chat": {}, "mnt": {}, "unknown": {},
 	}
 	allowedCallbackResults = map[string]struct{}{
 		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {},
@@ -155,6 +173,26 @@ var (
 	}
 	allowedNotificationResults = map[string]struct{}{
 		"sent": {}, "retry": {}, "blocked": {}, "failed": {}, "unknown": {},
+	}
+	allowedAdminActions = map[string]struct{}{
+		"ban": {}, "unban": {}, "report_status": {}, "report_note": {},
+		"maintenance": {}, "chat_view": {}, "user_search": {}, "unknown": {},
+	}
+	allowedAdminResults = map[string]struct{}{
+		"success": {}, "denied": {}, "user_error": {}, "api_error": {}, "unknown": {},
+	}
+	allowedAPIEndpoints = map[string]struct{}{
+		"issue_code": {}, "get_user": {}, "get_downloads": {}, "get_admin_downloads": {},
+		"toggle_downloads": {}, "support_status": {}, "support_create_ticket": {},
+		"support_set_group_message": {}, "support_append_user_message": {},
+		"support_get_ticket": {}, "support_admin_reply": {}, "support_close_ticket": {},
+		"support_mark_delivery": {}, "get_servers": {}, "unlink_user": {},
+		"lease_notifications": {}, "ack_notifications": {}, "get_notification_prefs": {},
+		"update_notification_prefs": {}, "get_admin_me": {}, "get_admin_reports": {},
+		"get_admin_report": {}, "update_admin_report": {}, "search_admin_users": {},
+		"get_admin_user": {}, "ban_admin_user": {}, "unban_admin_user": {},
+		"get_admin_chat": {}, "get_admin_maintenance": {}, "set_admin_maintenance": {},
+		"unknown": {},
 	}
 )
 
@@ -229,10 +267,38 @@ func (m *Metrics) NotificationLag(seconds float64) {
 	m.notificationLag.Observe(seconds)
 }
 
+// AdminAction records one admin action with bounded action/result labels.
+func (m *Metrics) AdminAction(action, result string) {
+	if m == nil {
+		return
+	}
+	if _, ok := allowedAdminActions[action]; !ok {
+		action = "unknown"
+	}
+	if _, ok := allowedAdminResults[result]; !ok {
+		result = "unknown"
+	}
+	m.adminActions.WithLabelValues(action, result).Inc()
+}
+
+// SetFSMActive updates the number of open in-memory admin FSM sessions.
+func (m *Metrics) SetFSMActive(count int) {
+	if m == nil {
+		return
+	}
+	if count < 0 {
+		count = 0
+	}
+	m.fsmActive.Set(float64(count))
+}
+
 // APIRequest records one internal API call status ("200", "401", "timeout", ...).
 func (m *Metrics) APIRequest(endpoint, status string) {
 	if m == nil {
 		return
+	}
+	if _, ok := allowedAPIEndpoints[endpoint]; !ok {
+		endpoint = "unknown"
 	}
 	m.apiRequests.WithLabelValues(endpoint, status).Inc()
 }
@@ -241,6 +307,9 @@ func (m *Metrics) APIRequest(endpoint, status string) {
 func (m *Metrics) APIDuration(endpoint string, duration time.Duration) {
 	if m == nil {
 		return
+	}
+	if _, ok := allowedAPIEndpoints[endpoint]; !ok {
+		endpoint = "unknown"
 	}
 	m.apiDuration.WithLabelValues(endpoint).Observe(duration.Seconds())
 }

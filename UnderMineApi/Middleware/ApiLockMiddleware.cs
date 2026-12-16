@@ -50,6 +50,15 @@ namespace UnderMineApi.Middleware
                 return;
             }
 
+            // Admins must be able to open the bot admin menu and switch maintenance off while
+            // the public API is locked. Non-admin access to /admin/me is rejected by the controller.
+            if (string.Equals(requestPath, "/api/internal/v1/telegram/admin/me", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(requestPath, "/api/internal/v1/telegram/admin/maintenance", StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context);
+                return;
+            }
+
             // Authenticated admins bypass the lock. Without this the admin panel could not
             // be used to switch maintenance off again.
             if (context.User?.Identity?.IsAuthenticated == true && context.User.IsInRole("admin"))

@@ -89,6 +89,12 @@ func TestParseDefaultsAndNormalization(t *testing.T) {
 	if cfg.NotificationsGlobalRPS != 20 {
 		t.Fatalf("NotificationsGlobalRPS = %d, want 20", cfg.NotificationsGlobalRPS)
 	}
+	if cfg.APIUploadTimeout != 60*time.Second {
+		t.Fatalf("APIUploadTimeout = %v, want 60s", cfg.APIUploadTimeout)
+	}
+	if cfg.AdminFSMTTL != 10*time.Minute {
+		t.Fatalf("AdminFSMTTL = %v, want 10m", cfg.AdminFSMTTL)
+	}
 }
 
 func TestParseCustomValues(t *testing.T) {
@@ -109,6 +115,8 @@ func TestParseCustomValues(t *testing.T) {
 	environment["NOTIFICATIONS_POLL_INTERVAL"] = "7s"
 	environment["NOTIFICATIONS_BATCH_SIZE"] = "30"
 	environment["NOTIFICATIONS_GLOBAL_RPS"] = "10"
+	environment["API_UPLOAD_TIMEOUT"] = "45s"
+	environment["FSM_TTL"] = "15m"
 
 	cfg, err := parseFromMap(environment)
 	if err != nil {
@@ -147,6 +155,12 @@ func TestParseCustomValues(t *testing.T) {
 	}
 	if cfg.NotificationsGlobalRPS != 10 {
 		t.Fatalf("NotificationsGlobalRPS=%d, want 10", cfg.NotificationsGlobalRPS)
+	}
+	if cfg.APIUploadTimeout != 45*time.Second {
+		t.Fatalf("APIUploadTimeout=%v, want 45s", cfg.APIUploadTimeout)
+	}
+	if cfg.AdminFSMTTL != 15*time.Minute {
+		t.Fatalf("AdminFSMTTL=%v, want 15m", cfg.AdminFSMTTL)
 	}
 }
 
@@ -219,6 +233,8 @@ func TestParseRejectsInvalidNumericValues(t *testing.T) {
 		"NOTIFICATIONS_POLL_INTERVAL": "0s",
 		"NOTIFICATIONS_BATCH_SIZE":    "0",
 		"NOTIFICATIONS_GLOBAL_RPS":    "0",
+		"API_UPLOAD_TIMEOUT":          "0s",
+		"FSM_TTL":                     "0s",
 	}
 
 	for key, value := range tests {

@@ -28,6 +28,7 @@ public class InternalTelegramController : ControllerBase
     private readonly ClientDownloadService _downloads;
     private readonly AppDbContext _context;
     private readonly IUserAccessService _access;
+    private readonly TelegramAdminAccessService? _adminAccess;
     private readonly ILogger<InternalTelegramController> _logger;
 
     public InternalTelegramController(
@@ -35,12 +36,14 @@ public class InternalTelegramController : ControllerBase
         ClientDownloadService downloads,
         AppDbContext context,
         IUserAccessService access,
-        ILogger<InternalTelegramController> logger)
+        ILogger<InternalTelegramController> logger,
+        TelegramAdminAccessService? adminAccess = null)
     {
         _telegram = telegram;
         _downloads = downloads;
         _context = context;
         _access = access;
+        _adminAccess = adminAccess;
         _logger = logger;
     }
 
@@ -259,12 +262,16 @@ public class InternalTelegramController : ControllerBase
                 "actorTelegramId must be positive.");
         }
 
-        var (actor, error) = await ResolveAdminActorAsync(actorTelegramId, cancellationToken);
-        if (error != null)
-            return error;
-
-        _logger.LogDebug("Telegram admin {Actor} requested client download status.", actor);
-        return Ok(await _downloads.GetTelegramAdminStatusAsync(cancellationToken));
+        try
+        {
+            var actor = await ResolveAdminActorAsync(actorTelegramId, cancellationToken);
+            _logger.LogDebug("Telegram admin {Actor} requested client download status.", actor.Username);
+            return Ok(await _downloads.GetTelegramAdminStatusAsync(cancellationToken));
+        }
+        catch (TelegramAdminException ex)
+        {
+            return Error(ex.StatusCode, ex.ErrorCode, ex.Message);
+        }
     }
 
     [HttpPost("admin/downloads/toggle")]
@@ -280,25 +287,26 @@ public class InternalTelegramController : ControllerBase
                 "actorTelegramId must be positive.");
         }
 
-        var (actor, error) = await ResolveAdminActorAsync(request.ActorTelegramId, cancellationToken);
-        if (error != null)
-            return error;
-
         try
         {
+            var actor = await ResolveAdminActorAsync(request.ActorTelegramId, cancellationToken);
             var settings = await _downloads.UpdateSettingsAsync(
                 request.Enabled,
                 request.DisabledMessage,
-                actor!,
+                actor.Username,
                 viaTelegram: true,
                 cancellationToken);
 
             _logger.LogInformation(
                 "Telegram admin {Actor} changed client downloads (enabled={Enabled}).",
-                actor,
+                actor.Username,
                 settings.Enabled);
 
             return Ok(settings);
+        }
+        catch (TelegramAdminException ex)
+        {
+            return Error(ex.StatusCode, ex.ErrorCode, ex.Message);
         }
         catch (ClientDownloadException ex)
         {
@@ -307,13 +315,21 @@ public class InternalTelegramController : ControllerBase
     }
 
     /// <summary>
-    /// Resolves the linked account behind actorTelegramId and verifies ban state and the
-    /// admin role using server-side services. Returns a ready error result on failure.
+    /// Resolves the linked account behind actorTelegramId using the shared admin access service.
     /// </summary>
-    private async Task<(string? Actor, IActionResult? Error)> ResolveAdminActorAsync(
+    private async Task<TelegramAdminActor> ResolveAdminActorAsync(
         long actorTelegramId,
         CancellationToken cancellationToken)
     {
+        if (_adminAccess != null)
+        {
+            return await _adminAccess.ResolveAsync(
+                actorTelegramId,
+                requireAdminRole: true,
+                cancellationToken: cancellationToken);
+        }
+
+        // Compatibility path for tests constructing the controller without DI.
         var user = await _context.McAuthAccounts
             .AsNoTracking()
             .Where(u => u.TelegramId == actorTelegramId)
@@ -322,39 +338,43 @@ public class InternalTelegramController : ControllerBase
 
         if (user == null)
         {
-            return (null, Error(
+            throw new TelegramAdminException(
                 StatusCodes.Status404NotFound,
                 "USER_NOT_FOUND",
-                "No user is linked to this Telegram account."));
+                "No user is linked to this Telegram account.");
         }
 
         var snapshot = await _access.GetSnapshotAsync(user.Id, cancellationToken);
-
         if (!snapshot.Exists)
         {
-            return (null, Error(
+            throw new TelegramAdminException(
                 StatusCodes.Status404NotFound,
                 "USER_NOT_FOUND",
-                "The linked account no longer exists."));
+                "The linked account no longer exists.");
         }
 
         if (snapshot.Ban.IsBanned)
         {
-            return (null, Error(
+            throw new TelegramAdminException(
                 StatusCodes.Status403Forbidden,
                 "ACCOUNT_BANNED",
-                "This account is banned."));
+                "This account is banned.");
         }
 
         if (!string.Equals(snapshot.Role, Roles.Admin, StringComparison.OrdinalIgnoreCase))
         {
-            return (null, Error(
+            throw new TelegramAdminException(
                 StatusCodes.Status403Forbidden,
                 "FORBIDDEN",
-                "Administrator role is required."));
+                "Administrator role is required.");
         }
 
-        return (user.Username, null);
+        return new TelegramAdminActor(
+            user.Id,
+            user.Username,
+            string.Empty,
+            snapshot.Role ?? Roles.Admin,
+            new HashSet<string>(StringComparer.Ordinal));
     }
 
     private IActionResult Error(int status, string code, string message) =>

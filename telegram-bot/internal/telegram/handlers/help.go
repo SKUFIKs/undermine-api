@@ -45,6 +45,10 @@ func (h *Handler) Default(ctx context.Context, b *bot.Bot, update *models.Update
 		return
 	}
 
+	if h.handleAdminFSMMessage(ctx, b, message) {
+		return
+	}
+
 	if h.handleSupportMessage(ctx, b, message) {
 		return
 	}

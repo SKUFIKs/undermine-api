@@ -22,8 +22,14 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 	collector.Callback("unlink", "confirm", "success")
 	collector.Callback("notify", "open", "success")
 	collector.Callback("notify", "toggle", "success")
+	collector.Callback("adm", "rep", "success")
 	collector.SupportEvent("create", "success")
 	collector.SupportEvent("raw-secret", "something")
+	collector.AdminAction("ban", "success")
+	collector.AdminAction("raw-action", "raw-result")
+	collector.SetFSMActive(2)
+	collector.APIRequest("get_admin_me", "200")
+	collector.APIRequest("raw-endpoint", "500")
 	collector.Notification("server.down", "sent")
 	collector.Notification("raw-secret", "raw-result")
 	collector.NotificationLag(2.5)
@@ -60,6 +66,13 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 		`platform="menu"`,
 		`module="notify"`,
 		`action="toggle"`,
+		`module="adm"`,
+		`action="rep"`,
+		"undermine_tg_bot_admin_actions_total",
+		`action="ban"`,
+		"undermine_tg_bot_fsm_active 2",
+		`endpoint="get_admin_me"`,
+		`endpoint="unknown"`,
 		"undermine_tg_bot_notifications_total",
 		"undermine_tg_bot_notification_lag_seconds",
 		`event_type="server.down"`,
@@ -70,7 +83,7 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 			t.Fatalf("metrics body does not contain %q", want)
 		}
 	}
-	for _, unwanted := range []string{"not-a-real-platform", "raw-secret", "raw-result"} {
+	for _, unwanted := range []string{"not-a-real-platform", "raw-secret", "raw-result", "raw-action", "raw-endpoint"} {
 		if strings.Contains(body, unwanted) {
 			t.Fatalf("metrics body leaked unexpected label %q", unwanted)
 		}

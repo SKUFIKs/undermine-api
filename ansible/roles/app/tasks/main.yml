@@ -60,6 +60,10 @@
       {{ app_env_vars['API_INTERNAL_TOKEN'] | default(app_env_vars['TelegramBot__InternalToken']) }}
     app_bot_effective_api_timeout: >-
       {{ app_env_vars['API_TIMEOUT'] | default(app_bot_api_timeout) }}
+    app_bot_effective_api_upload_timeout: >-
+      {{ app_env_vars['API_UPLOAD_TIMEOUT'] | default(app_bot_api_upload_timeout) }}
+    app_bot_effective_fsm_ttl: >-
+      {{ app_env_vars['FSM_TTL'] | default(app_bot_fsm_ttl) }}
     app_bot_effective_metrics_enabled: >-
       {{ app_env_vars['METRICS_ENABLED'] | default(app_bot_metrics_enabled | bool | lower) }}
     app_bot_effective_metrics_addr: >-

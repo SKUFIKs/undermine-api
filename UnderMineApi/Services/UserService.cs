@@ -155,6 +155,87 @@ namespace UnderMineApi.Services
             }).ToList<object>();
         }
 
+        public async Task<IReadOnlyList<TelegramAdminUserSearchItemDto>> SearchUsersForModerationAsync(
+            string query,
+            int limit = 10,
+            CancellationToken cancellationToken = default)
+        {
+            var term = (query ?? string.Empty).Trim();
+            if (term.Length > 100)
+                term = term[..100];
+
+            var lowered = term.ToLowerInvariant();
+            var users = await _context.McAuthAccounts
+                .AsNoTracking()
+                .Where(u => u.Username.ToLower().Contains(lowered) ||
+                            u.RealName.ToLower().Contains(lowered))
+                .OrderBy(u => u.Id)
+                .Take(Math.Clamp(limit, 1, 10))
+                .Select(u => new { u.Id, u.Username, u.RealName, u.Role })
+                .ToListAsync(cancellationToken);
+
+            var bans = await LoadActiveBansAsync(users.Select(u => u.Id), cancellationToken);
+            return users.Select(u => new TelegramAdminUserSearchItemDto
+            {
+                UserId = u.Id,
+                Username = u.Username,
+                RealName = u.RealName,
+                Role = u.Role,
+                IsBanned = bans.ContainsKey(u.Id)
+            }).ToList();
+        }
+
+        public async Task<TelegramAdminUserCardDto?> GetUserModerationCardAsync(
+            long id,
+            CancellationToken cancellationToken = default)
+        {
+            var statistics = await GetUserStatisticsAsync(id, cancellationToken);
+            if (statistics == null)
+                return null;
+
+            var totalBans = await _context.UserBans
+                .AsNoTracking()
+                .CountAsync(b => b.UserId == id, cancellationToken);
+
+            return new TelegramAdminUserCardDto
+            {
+                UserId = statistics.Id,
+                Username = statistics.Username,
+                RealName = statistics.RealName,
+                Uuid = statistics.Uuid,
+                Role = statistics.Role,
+                RegisteredAt = statistics.RegDate,
+                LastLoginAt = statistics.LastLogin,
+                PlayTime = statistics.PlayTime,
+                Murders = statistics.Murders,
+                Deaths = statistics.Deaths,
+                IsBanned = statistics.IsBanned,
+                BanReason = statistics.BanReason,
+                BanExpiresAt = statistics.BanExpiresAt,
+                BannedBy = statistics.BannedBy,
+                TotalBansCount = totalBans
+            };
+        }
+
+        public async Task<int> GetActiveBanCountAsync(long id, CancellationToken cancellationToken = default) =>
+            await _context.UserBans
+                .AsNoTracking()
+                .CountAsync(b => b.UserId == id && b.IsActive, cancellationToken);
+
+        public async Task<long?> GetActiveBanIdAsync(long id, CancellationToken cancellationToken = default)
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            return await _context.UserBans
+                .AsNoTracking()
+                .Where(b => b.UserId == id &&
+                            b.IsActive &&
+                            (b.ExpiresAt == null || b.ExpiresAt > now))
+                .OrderByDescending(b => b.CreatedAt)
+                .ThenByDescending(b => b.Id)
+                .Select(b => (long?)b.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
         public async Task<(bool Success, string? Error)> ChangeUserRoleAsync(long id, string newRole, string actor, CancellationToken cancellationToken = default)
         {
             var user = await _context.McAuthAccounts.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
@@ -469,7 +550,8 @@ namespace UnderMineApi.Services
             BanRequestDto request,
             IReadOnlyList<UploadedBanEvidence> evidence,
             string actor,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool viaTelegram = false)
         {
             var cleanReason = LogSanitizer.Clean(request.Reason ?? string.Empty).Trim();
             if (cleanReason.Length < 10)
@@ -549,15 +631,23 @@ namespace UnderMineApi.Services
                 "User {UserId} banned by {Actor} until {Expiry} with {EvidenceCount} evidence file(s)",
                 id, actor, expiryText, evidence.Count);
 
+            var auditDetails = $"{cleanReason} | expires: {expiryText} | evidence: {evidence.Count}";
+            if (viaTelegram)
+                auditDetails = "via=telegram; " + auditDetails;
+
             await _audit.LogAsync(
                 actor, "ban_user", "user", id,
-                $"{cleanReason} | expires: {expiryText} | evidence: {evidence.Count}",
+                auditDetails,
                 cancellationToken);
 
             return (true, null);
         }
 
-        public async Task<(bool Success, string? Error)> UnbanUserAsync(long id, string actor, CancellationToken cancellationToken = default)
+        public async Task<(bool Success, string? Error)> UnbanUserAsync(
+            long id,
+            string actor,
+            CancellationToken cancellationToken = default,
+            bool viaTelegram = false)
         {
             var user = await _context.McAuthAccounts
                 .AsNoTracking()
@@ -592,7 +682,10 @@ namespace UnderMineApi.Services
             _access.Invalidate(id);
 
             _logger.LogInformation("User {UserId} unbanned by {Actor}", id, actor);
-            await _audit.LogAsync(actor, "unban_user", "user", id, null, cancellationToken);
+            var auditDetails = viaTelegram
+                ? $"via=telegram; activeBans={activeBans.Count}"
+                : null;
+            await _audit.LogAsync(actor, "unban_user", "user", id, auditDetails, cancellationToken);
             return (true, null);
         }
 

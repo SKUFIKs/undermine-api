@@ -32,6 +32,8 @@ type Config struct {
 	NotificationsPoll      time.Duration `env:"NOTIFICATIONS_POLL_INTERVAL" envDefault:"3s"`
 	NotificationsBatchSize int           `env:"NOTIFICATIONS_BATCH_SIZE" envDefault:"20"`
 	NotificationsGlobalRPS int           `env:"NOTIFICATIONS_GLOBAL_RPS" envDefault:"20"`
+	APIUploadTimeout       time.Duration `env:"API_UPLOAD_TIMEOUT" envDefault:"60s"`
+	AdminFSMTTL            time.Duration `env:"FSM_TTL" envDefault:"10m"`
 }
 
 // Load reads an optional .env file and then parses the process environment.
@@ -124,6 +126,14 @@ func (c *Config) Validate() error {
 
 	if c.NotificationsGlobalRPS <= 0 {
 		return errors.New("NOTIFICATIONS_GLOBAL_RPS must be greater than zero")
+	}
+
+	if c.APIUploadTimeout <= 0 {
+		return errors.New("API_UPLOAD_TIMEOUT must be greater than zero")
+	}
+
+	if c.AdminFSMTTL <= 0 {
+		return errors.New("FSM_TTL must be greater than zero")
 	}
 
 	c.LogLevel = strings.ToLower(strings.TrimSpace(c.LogLevel))

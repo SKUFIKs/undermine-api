@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -22,11 +24,82 @@ type Service struct {
 	logger         *slog.Logger
 	token          string
 	supportGroupID int64
+	handler        *handlers.Handler
 }
 
 type botMessenger struct {
-	bot   *bot.Bot
-	token string
+	bot        *bot.Bot
+	token      string
+	fileClient *http.Client
+}
+
+type boundedTelegramFileReader struct {
+	reader io.Reader
+	closer io.Closer
+	max    int64
+	total  int64
+}
+
+func (r *boundedTelegramFileReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	r.total += int64(n)
+	if r.total > r.max {
+		return n, fmt.Errorf("telegram file exceeds %d bytes limit", r.max)
+	}
+	return n, err
+}
+
+func (r *boundedTelegramFileReader) Close() error {
+	if r.closer == nil {
+		return nil
+	}
+	return r.closer.Close()
+}
+
+func (m *botMessenger) DownloadFile(
+	ctx context.Context,
+	fileID string,
+	maxBytes int64,
+) (io.ReadCloser, error) {
+	if m == nil || m.bot == nil {
+		return nil, errors.New("telegram bot is not initialized")
+	}
+	if maxBytes <= 0 {
+		maxBytes = 10 * 1024 * 1024
+	}
+
+	file, err := m.bot.GetFile(ctx, &bot.GetFileParams{FileID: fileID})
+	if err != nil {
+		return nil, fmt.Errorf("get telegram file: %s", redactToken(err.Error(), m.token))
+	}
+	if file == nil {
+		return nil, errors.New("get telegram file: empty response")
+	}
+	downloadLink := m.bot.FileDownloadLink(file)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadLink, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build telegram file request: %s", redactToken(err.Error(), m.token))
+	}
+
+	client := m.fileClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("download telegram file: %s", redactToken(err.Error(), m.token))
+	}
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 512))
+		_ = response.Body.Close()
+		return nil, fmt.Errorf("download telegram file: status %d", response.StatusCode)
+	}
+
+	return &boundedTelegramFileReader{
+		reader: io.LimitReader(response.Body, maxBytes+1),
+		closer: response.Body,
+		max:    maxBytes,
+	}, nil
 }
 
 // telemetryError keeps errors.Is/As working (e.g. 403 Forbidden detection) while the
@@ -260,16 +333,21 @@ func New(
 	supportThreadID int64,
 	supportFSMTTL time.Duration,
 	serversRefreshCooldown time.Duration,
+	adminFSMTTL time.Duration,
 ) (*Service, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	selfBotID := parseBotID(token)
-	messenger := &botMessenger{token: token}
+	messenger := &botMessenger{
+		token:      token,
+		fileClient: &http.Client{Timeout: 60 * time.Second},
+	}
 	handler := handlers.New(api, messenger, logger, metric)
 	handler.ConfigureSupport(supportGroupID, supportThreadID, supportFSMTTL, selfBotID)
 	handler.ConfigureServers(serversRefreshCooldown)
+	handler.ConfigureAdmin(adminFSMTTL, messenger)
 	limiter := NewRateLimiter(rateLimitPerMinute, time.Minute)
 	callbackRouter := newCallbackRouter(handler, messenger, metric, logger)
 
@@ -307,6 +385,10 @@ func New(
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/settings", bot.MatchTypePrefix, handler.Settings)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/unlink", bot.MatchTypePrefix, handler.Unlink)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/admin", bot.MatchTypePrefix, handler.Admin)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/user", bot.MatchTypePrefix, handler.User)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/reports", bot.MatchTypePrefix, handler.Reports)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/chat", bot.MatchTypePrefix, handler.Chat)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/maintenance", bot.MatchTypePrefix, handler.Maintenance)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/cancel", bot.MatchTypePrefix, handler.Cancel)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/help", bot.MatchTypePrefix, handler.Help)
 	sdkBot.RegisterHandler(bot.HandlerTypeCallbackQueryData, "", bot.MatchTypePrefix, callbackRouter.Handle)
@@ -316,11 +398,17 @@ func New(
 		logger:         logger,
 		token:          token,
 		supportGroupID: supportGroupID,
+		handler:        handler,
 	}, nil
 }
 
 // Start runs long polling until ctx is canceled.
 func (s *Service) Start(ctx context.Context) {
+	defer func() {
+		if s.handler != nil {
+			s.handler.Close()
+		}
+	}()
 	s.bot.Start(ctx)
 }
 

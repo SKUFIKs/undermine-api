@@ -34,7 +34,7 @@ func ParseCallbackRoute(data string) (CallbackRoute, bool) {
 	}
 
 	parts := strings.Split(data, ":")
-	if len(parts) < 2 || len(parts) > 4 {
+	if len(parts) < 2 || len(parts) > 5 {
 		return CallbackRoute{}, false
 	}
 	for _, part := range parts {
@@ -68,12 +68,29 @@ func (r CallbackRoute) MetricLabels() (string, string) {
 		}
 	}
 
-	if r.Module == "adm" && r.Action == "dl" {
-		switch r.Arg {
-		case "view":
-			return "adm", "view"
-		case "ask:on", "ask:off", "set:on", "set:off":
-			return "adm", strings.ReplaceAll(r.Arg, ":", "_")
+	if r.Module == "adm" {
+		switch r.Action {
+		case "dl":
+			switch r.Arg {
+			case "view":
+				return "adm", "view"
+			case "ask:on", "ask:off", "set:on", "set:off":
+				return "adm", strings.ReplaceAll(r.Arg, ":", "_")
+			}
+		case "menu":
+			if r.Arg == "" {
+				return "adm", "menu"
+			}
+		case "close":
+			if r.Arg == "" {
+				return "adm", "close"
+			}
+		case "rep", "usr", "ban", "chat", "mnt":
+			return "adm", r.Action
+		case "fsm":
+			if r.Arg == "cancel" {
+				return "adm", "fsm"
+			}
 		}
 	}
 
@@ -258,7 +275,150 @@ func newCallbackRouter(
 		)
 	}
 
+	router.register("adm:menu", "adm", "menu", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleAdminMenuCallback(ctx, userID, "menu", "")
+	})
+	router.register("adm:close", "adm", "close", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleAdminMenuCallback(ctx, userID, "close", "")
+	})
+	router.register("adm:usr:search", "adm", "usr", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleAdminUserCallback(ctx, userID, "search", "")
+	})
+	router.register("adm:ban:done_files", "adm", "ban", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleAdminBanCallback(ctx, userID, "done_files", "")
+	})
+	router.register("adm:ban:confirm", "adm", "ban", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleAdminBanCallback(ctx, userID, "confirm", "")
+	})
+	router.register("adm:fsm:cancel", "adm", "fsm", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleAdminBanCallback(ctx, userID, "cancel", "")
+	})
+	router.register("adm:chat:pick", "adm", "chat", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleAdminChatCallback(ctx, userID, "pick", "")
+	})
+	router.register("adm:mnt:view", "adm", "mnt", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleAdminMaintenanceCallback(ctx, userID, "view", "")
+	})
+
 	return router
+}
+
+func (r *CallbackRouter) matchAdminRoute(
+	route CallbackRoute,
+	callback *models.CallbackQuery,
+) (callbackRouteEntry, bool) {
+	if r.handler == nil {
+		return callbackRouteEntry{}, false
+	}
+	_ = callback
+	parts := strings.Split(route.Arg, ":")
+
+	switch route.Action {
+	case "rep":
+		if len(parts) >= 2 {
+			switch parts[0] {
+			case "list":
+				if len(parts) != 3 || !isAdminReportFilter(parts[1]) || !isPositiveIntString(parts[2]) {
+					return callbackRouteEntry{}, false
+				}
+				arg := parts[1] + ":" + parts[2]
+				return callbackRouteEntry{
+					module: "adm",
+					action: "rep",
+					run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+						return r.handler.HandleAdminReportsCallback(ctx, userID, "list", arg)
+					},
+				}, true
+			case "view", "note":
+				if len(parts) != 2 || !isPositiveIntString(parts[1]) {
+					return callbackRouteEntry{}, false
+				}
+				action, arg := parts[0], parts[1]
+				return callbackRouteEntry{
+					module: "adm",
+					action: "rep",
+					run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+						return r.handler.HandleAdminReportsCallback(ctx, userID, action, arg)
+					},
+				}, true
+			case "st":
+				if len(parts) != 3 || !isPositiveIntString(parts[1]) ||
+					(parts[2] != "inv" && parts[2] != "res") {
+					return callbackRouteEntry{}, false
+				}
+				arg := parts[1] + ":" + parts[2]
+				return callbackRouteEntry{
+					module: "adm",
+					action: "rep",
+					run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+						return r.handler.HandleAdminReportsCallback(ctx, userID, "st", arg)
+					},
+				}, true
+			}
+		}
+
+	case "usr":
+		if len(parts) == 2 && isPositiveIntString(parts[1]) {
+			switch parts[0] {
+			case "view", "ban", "unban", "unban_ok":
+				action, arg := parts[0], parts[1]
+				return callbackRouteEntry{
+					module: "adm",
+					action: "usr",
+					run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+						return r.handler.HandleAdminUserCallback(ctx, userID, action, arg)
+					},
+				}, true
+			}
+		}
+
+	case "ban":
+		if len(parts) == 2 && parts[0] == "dur" {
+			switch parts[1] {
+			case "1h", "24h", "7d", "30d", "perm":
+				arg := parts[1]
+				return callbackRouteEntry{
+					module: "adm",
+					action: "ban",
+					run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+						return r.handler.HandleAdminBanCallback(ctx, userID, "dur", arg)
+					},
+				}, true
+			}
+		}
+
+	case "chat":
+		if len(parts) == 3 && parts[0] == "srv" &&
+			isPositiveIntString(parts[1]) && isPositiveIntString(parts[2]) {
+			arg := parts[1] + ":" + parts[2]
+			return callbackRouteEntry{
+				module: "adm",
+				action: "chat",
+				run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+					return r.handler.HandleAdminChatCallback(ctx, userID, "srv", arg)
+				},
+			}, true
+		}
+
+	case "mnt":
+		if len(parts) == 2 && (parts[0] == "ask" || parts[0] == "set") &&
+			(parts[1] == "on" || parts[1] == "off") {
+			action, arg := parts[0], parts[1]
+			return callbackRouteEntry{
+				module: "adm",
+				action: "mnt",
+				run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+					return r.handler.HandleAdminMaintenanceCallback(ctx, userID, action, arg)
+				},
+			}, true
+		}
+	}
+
+	return callbackRouteEntry{}, false
+}
+
+func isAdminReportFilter(value string) bool {
+	return value == "new" || value == "investigating" || value == "all"
 }
 
 func (r *CallbackRouter) register(
@@ -314,6 +474,9 @@ func (r *CallbackRouter) Handle(ctx context.Context, _ *bot.Bot, update *models.
 	}
 
 	entry, found := r.routes[callback.Data]
+	if !found && r.handler != nil && route.Module == "adm" {
+		entry, found = r.matchAdminRoute(route, callback)
+	}
 	if !found && r.handler != nil && route.Module == "sup" {
 		switch route.Action {
 		case "append":
@@ -354,6 +517,21 @@ func (r *CallbackRouter) Handle(ctx context.Context, _ *bot.Bot, update *models.
 		)
 		answer("Кнопка устарела.", false)
 		return
+	}
+
+	// Show that the ban submission is in progress and strip the inline buttons before the
+	// handler performs the potentially slow download + multipart upload.
+	if route.Module == "adm" && route.Action == "ban" && route.Arg == "confirm" && r.messenger != nil {
+		if chatID, messageID, canEdit := callbackMessageTarget(callback); canEdit {
+			progressKeyboard := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{}}
+			if err := r.messenger.EditMessage(ctx, chatID, messageID,
+				"Отправляю доказательства и применяю блокировку...", progressKeyboard); err != nil {
+				r.logger.DebugContext(ctx, "failed to show telegram ban progress screen",
+					"update_id", update.ID,
+					"error", err,
+				)
+			}
+		}
 	}
 
 	result := entry.run(ctx, callback.From.ID)

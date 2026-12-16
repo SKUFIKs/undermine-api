@@ -146,6 +146,7 @@ func (h *Handler) supportStartScreen(ctx context.Context, userID int64) Callback
 		}
 	}
 
+	h.clearAdminFSMForUser(userID)
 	h.supportState.setState(userID, supportFSMCreate, 0, h.supportFSMTTL, time.Now())
 	return CallbackResult{
 		Text: "Обращение в техподдержку UnderMine\n\n" +
@@ -177,6 +178,7 @@ func (h *Handler) HandleSupportCallback(
 		if !h.supportEnabled() {
 			return CallbackResult{Text: supportUnavailableMessage, Result: "user_error"}
 		}
+		h.clearAdminFSMForUser(userID)
 		h.supportState.setState(userID, supportFSMAppend, ticketID, h.supportFSMTTL, time.Now())
 		text := fmt.Sprintf(
 			"Дополнение к обращению #%d\n\nОтправьте уточнение одним сообщением (от 5 до 2000 символов).\nПри необходимости прикрепите скриншот или файл с описанием в подписи.",
@@ -201,8 +203,17 @@ func (h *Handler) Cancel(ctx context.Context, _ *bot.Bot, update *models.Update)
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type == models.ChatTypePrivate {
+		h.clearAdminFSMForUser(message.From.ID)
+	}
 	h.supportState.clearState(message.From.ID)
 	h.send(ctx, message.Chat.ID, supportCancelDone, commandCancel, "success")
+}
+
+func (h *Handler) clearAdminFSMForUser(userID int64) {
+	if h.adminFSM != nil {
+		h.adminFSM.Clear(userID, h.now())
+	}
 }
 
 // handleSupportMessage returns true when the update belonged to a support flow.

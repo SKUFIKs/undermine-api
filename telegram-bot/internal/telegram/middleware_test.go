@@ -162,6 +162,7 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 		"profile:open", "servers:open", "servers:refresh",
 		"notify:open", "notify:toggle:login_new_ip", "notify:toggle:password_changed",
 		"notify:toggle:ban_events", "unlink:ask", "unlink:confirm", "unlink:cancel",
+		"adm:menu", "adm:close", "adm:rep:list:new:1", "adm:ban:confirm", "adm:fsm:cancel",
 	}
 	expected := called
 	for _, data := range newStageCallbacks {
@@ -180,7 +181,7 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 		}
 	}
 
-	for _, command := range []string{"/servers", "/unlink", "/settings"} {
+	for _, command := range []string{"/servers", "/unlink", "/settings", "/user", "/reports", "/chat", "/maintenance"} {
 		groupCmd := privateUpdate(command)
 		groupCmd.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
 		wrapped(context.Background(), nil, groupCmd)

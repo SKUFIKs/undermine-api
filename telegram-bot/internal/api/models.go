@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"time"
 )
 
@@ -328,4 +330,175 @@ type UpdateNotificationPrefsRequest struct {
 	LoginNewIP      *bool `json:"loginNewIp,omitempty"`
 	PasswordChanged *bool `json:"passwordChanged,omitempty"`
 	BanEvents       *bool `json:"banEvents,omitempty"`
+}
+
+// AdminMe is the bot admin menu capability and state snapshot.
+type AdminMe struct {
+	UserID                 int64    `json:"userId"`
+	Username               string   `json:"username"`
+	RealName               string   `json:"realName"`
+	Role                   string   `json:"role"`
+	Permissions            []string `json:"permissions"`
+	MaintenanceEnabled     bool     `json:"maintenanceEnabled"`
+	ClientDownloadsEnabled bool     `json:"clientDownloadsEnabled"`
+	NewReportsCount        *int     `json:"newReportsCount"`
+}
+
+// AdminReportFile is attachment metadata without binary data.
+type AdminReportFile struct {
+	ID          int64  `json:"id"`
+	Kind        string `json:"kind"`
+	FileName    string `json:"fileName"`
+	ContentType string `json:"contentType"`
+	Size        int64  `json:"size"`
+	Sha256      string `json:"sha256"`
+	CreatedAt   int64  `json:"createdAt"`
+}
+
+// AdminReportListItem is one crash-report row in the admin list.
+type AdminReportListItem struct {
+	ID               int64   `json:"id"`
+	UserID           *int64  `json:"userId"`
+	Username         *string `json:"username"`
+	DeviceID         string  `json:"deviceId"`
+	Kind             string  `json:"kind"`
+	Title            string  `json:"title"`
+	LauncherVersion  *string `json:"launcherVersion"`
+	MinecraftVersion *string `json:"minecraftVersion"`
+	Loader           *string `json:"loader"`
+	ServerName       *string `json:"serverName"`
+	Status           string  `json:"status"`
+	CreatedAt        int64   `json:"createdAt"`
+	FileCount        int     `json:"fileCount"`
+	TotalBytes       int64   `json:"totalBytes"`
+}
+
+// AdminReportPage is the paginated crash-report list.
+type AdminReportPage struct {
+	Items      []AdminReportListItem `json:"items"`
+	TotalCount int                   `json:"totalCount"`
+	Page       int                   `json:"page"`
+	PageSize   int                   `json:"pageSize"`
+	TotalPages int                   `json:"totalPages"`
+}
+
+// AdminReportDetails is the full report card without binary attachments.
+type AdminReportDetails struct {
+	ID               int64             `json:"id"`
+	UserID           *int64            `json:"userId"`
+	Username         *string           `json:"username"`
+	DeviceID         string            `json:"deviceId"`
+	Kind             string            `json:"kind"`
+	Title            string            `json:"title"`
+	Summary          string            `json:"summary"`
+	LauncherVersion  *string           `json:"launcherVersion"`
+	MinecraftVersion *string           `json:"minecraftVersion"`
+	Loader           *string           `json:"loader"`
+	ServerName       *string           `json:"serverName"`
+	Os               *string           `json:"os"`
+	IP               *string           `json:"ip"`
+	Status           string            `json:"status"`
+	AdminNote        *string           `json:"adminNote"`
+	ConsentVersion   string            `json:"consentVersion"`
+	CreatedAt        int64             `json:"createdAt"`
+	ResolvedAt       *int64            `json:"resolvedAt"`
+	ResolvedBy       *string           `json:"resolvedBy"`
+	FileCount        int               `json:"fileCount"`
+	TotalBytes       int64             `json:"totalBytes"`
+	Files            []AdminReportFile `json:"files"`
+}
+
+// UpdateAdminReportRequest updates a report status and/or admin note.
+type UpdateAdminReportRequest struct {
+	ActorTelegramID int64   `json:"actorTelegramId"`
+	Status          *string `json:"status,omitempty"`
+	AdminNote       *string `json:"adminNote,omitempty"`
+}
+
+// AdminUserSearchItem is one user search match.
+type AdminUserSearchItem struct {
+	UserID   int64  `json:"userId"`
+	Username string `json:"username"`
+	RealName string `json:"realName"`
+	Role     string `json:"role"`
+	IsBanned bool   `json:"isBanned"`
+}
+
+// AdminUserCard is the moderation card for one player.
+type AdminUserCard struct {
+	UserID         int64   `json:"userId"`
+	Username       string  `json:"username"`
+	RealName       string  `json:"realName"`
+	UUID           string  `json:"uuid"`
+	Role           string  `json:"role"`
+	RegisteredAt   int64   `json:"registeredAt"`
+	LastLoginAt    *int64  `json:"lastLoginAt"`
+	PlayTime       int64   `json:"playTime"`
+	Murders        int     `json:"murders"`
+	Deaths         int     `json:"deaths"`
+	IsBanned       bool    `json:"isBanned"`
+	BanReason      *string `json:"banReason"`
+	BanExpiresAt   *int64  `json:"banExpiresAt"`
+	BannedBy       *string `json:"bannedBy"`
+	TotalBansCount int     `json:"totalBansCount"`
+	CanBan         bool    `json:"canBan"`
+	CanUnban       bool    `json:"canUnban"`
+}
+
+// AdminBanResponse confirms a successful ban.
+type AdminBanResponse struct {
+	Success   bool   `json:"success"`
+	BanID     int64  `json:"banId"`
+	Username  string `json:"username"`
+	ExpiresAt *int64 `json:"expiresAt"`
+}
+
+// AdminUnbanResponse confirms a successful unban.
+type AdminUnbanResponse struct {
+	Success          bool   `json:"success"`
+	Username         string `json:"username"`
+	RemovedBansCount int    `json:"removedBansCount"`
+}
+
+// AdminChatServer is one selectable chat server.
+type AdminChatServer struct {
+	ServerID   int64  `json:"serverId"`
+	ServerName string `json:"serverName"`
+}
+
+// AdminChatMessage is one chat message row.
+type AdminChatMessage struct {
+	ID         int64   `json:"id"`
+	ServerID   int64   `json:"serverId"`
+	ServerName string  `json:"serverName"`
+	PlayerUUID *string `json:"playerUuid"`
+	PlayerName string  `json:"playerName"`
+	Message    string  `json:"message"`
+	Source     string  `json:"source"`
+	SentAt     int64   `json:"sentAt"`
+	ReceivedAt int64   `json:"receivedAt"`
+}
+
+// AdminChatResponse is the paginated admin chat view with server choices.
+type AdminChatResponse struct {
+	Enabled    bool               `json:"enabled"`
+	Items      []AdminChatMessage `json:"items"`
+	TotalCount int                `json:"totalCount"`
+	Page       int                `json:"page"`
+	PageSize   int                `json:"pageSize"`
+	TotalPages int                `json:"totalPages"`
+	Servers    []AdminChatServer  `json:"servers"`
+}
+
+// AdminMaintenanceResponse reports maintenance mode.
+type AdminMaintenanceResponse struct {
+	Enabled bool `json:"enabled"`
+}
+
+// EvidenceUpload is one streamed ban-evidence attachment for multipart upload.
+type EvidenceUpload struct {
+	FileName    string
+	ContentType string
+	Size        int64
+	Open        func(context.Context) (io.ReadCloser, error)
 }

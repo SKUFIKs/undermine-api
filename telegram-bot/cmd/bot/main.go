@@ -37,7 +37,13 @@ func main() {
 
 func run(cfg config.Config, logger *slog.Logger) error {
 	collector := metrics.New()
-	apiClient := api.NewClient(cfg.APIBaseURL, cfg.APIInternalToken, cfg.APITimeout, collector)
+	apiClient := api.NewClientWithUploadTimeout(
+		cfg.APIBaseURL,
+		cfg.APIInternalToken,
+		cfg.APITimeout,
+		cfg.APIUploadTimeout,
+		collector,
+	)
 
 	botService, err := telegram.New(
 		cfg.BotToken,
@@ -49,6 +55,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		cfg.SupportThreadID,
 		cfg.SupportFSMTTL,
 		cfg.ServersRefreshCooldown,
+		cfg.AdminFSMTTL,
 	)
 	if err != nil {
 		return err

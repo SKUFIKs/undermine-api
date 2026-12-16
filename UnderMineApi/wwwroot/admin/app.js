@@ -123,6 +123,7 @@ const ACTIVITY_ACTION_LABELS = {
     create_build_directory: 'Create build folder',
     delete_build_directory: 'Delete build folder',
     update_build_settings: 'Update build settings',
+    update_report: 'Update crash report',
     update_client_report: 'Update crash report',
     delete_client_report: 'Delete crash report',
     delete_build_file: 'Delete build file',

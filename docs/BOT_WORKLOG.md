@@ -124,3 +124,38 @@
 - `.\run-tests.ps1 -NoRestore` — 235 тестов пройдено.
 - `dotnet ef migrations has-pending-model-changes` — pending изменений модели нет.
 - `cd telegram-bot && go vet ./... && go test -v -race ./...` — пройдено.
+
+## Stage 3 — Модерация и администрирование через бота
+
+Дата: 2026-12-16.
+
+### Серверная часть (`UnderMineApi`)
+
+- Добавлен `TelegramAdminAccessService` — единый резолвер `actorTelegramId` для всех `/api/internal/v1/telegram/admin/*`: несвязанный Telegram → `404 USER_NOT_FOUND`, забаненный актор → `403 ACCOUNT_BANNED`, отсутствие права → `403 FORBIDDEN`, для `admin` выдаются все `Permissions.AllKeys`; проверка иерархии ролей (`CANNOT_MODERATE_SELF` 400, равная/высшая роль для не-администратора → `403 FORBIDDEN`) и расчёт `canBan`/`canUnban` для карточки игрока.
+- Добавлен `InternalTelegramAdminController`:
+  - `GET /admin/me` (роль, права, техработы, состояние выдачи клиента, nullable `newReportsCount` без `reports.view`; не-админ во время техработ получает `503 MAINTENANCE`, админ допускается);
+  - `GET /admin/reports`, `GET /admin/reports/{id}`, `PATCH /admin/reports/{id}` (общий `ClientReportService`, заметка до 1000 символов, `update_report` с `via=telegram; ...` без текста заметки);
+  - `GET /admin/users/search`, `GET /admin/users/{id}`, `POST /admin/users/{id}/ban` (`multipart/form-data`, `RequestSizeLimit` 50 МБ, валидация через `BanEvidenceService`, 1–5 файлов), `POST /admin/users/{id}/unban`; все `userId` — `long`, аудит `via=telegram; ...` через переиспользуемые `UserService` и `BanEvidenceService`, уведомления Этапа 2 сохраняются;
+  - `GET /admin/chat` (`enabled`, активные серверы, хронологическая страница oldest→newest, пустой ответ при выключенном `ServerChat__Enabled`);
+  - `GET/POST /admin/maintenance` (только роль `admin`, `MaintenanceService` обновляет `global_settings`, сбрасывает кэш и публикует Redis `ConfigCache:Updated`, аудит `via=telegram`);
+  - существующие `admin/downloads` переведены на общий резолвер доступа.
+- `AdminReportsController` делегирует список/карточку/обновление в `ClientReportService`; унифицированное действие аудита `update_report` для веба и Telegram, в `wwwroot/admin/app.js` сохранена историческая подпись `update_client_report`.
+- `ApiLockMiddleware` точечно пропускает точные `/api/internal/v1/telegram/admin/me` и `/admin/maintenance`; остальные админ-ручки бота во время техработ остаются под `503 MAINTENANCE`.
+- Новых миграций БД нет.
+
+### Клиентская часть (`telegram-bot`)
+
+- Добавлены модели/методы API-клиента для всех админ-ручек и потоковый `BanAdminUser` (`io.Pipe` + `multipart.Writer`, лимиты 10 МБ/файл и 40 МБ суммарно с прерыванием загрузки без усечения, отдельный таймаут `API_UPLOAD_TIMEOUT=60s`, endpoint-метрики `get_admin_me` … `set_admin_maintenance`).
+- Команды `/admin`, `/user`, `/reports`, `/chat`, `/maintenance` скрыты из `SetMyCommands` и работают только в личных чатах; `/admin` собирает динамическое меню по правам из `/admin/me`, кнопки выдачи клиента и техработ видны только роли `admin`, остальные разделы — по правам (`reports.view`, `servers.view`, `users.ban`), `adm:usr:search` даёт подсказку с кнопкой «В админ-меню».
+- Модерация игроков: `/user <запрос>` (0/1/несколько результатов, экранированная карточка, разбан с подтверждением, бан 5-шаговым FSM: выбор срока, причина 10–2000, 1–5 файлов разрешённых форматов, подтверждение и потоковая отправка с доказательствами). Метаданные файлов хранятся только в памяти, медиа вне FSM отклоняется, `submitting` защищает от двойного подтверждения, любая ошибка финальной отправки сбрасывает блокировку, FSM и gauge. Ошибки скачивания Telegram маскируют токен (`[redacted]`).
+- In-memory `adminFSMStore`: TTL `FSM_TTL=10m` с продлением на каждом шаге, фоновая очистка раз в минуту, per-user мьютекс для альбомов, gauge `undermine_tg_bot_fsm_active`; админ-FSM и support-FSM взаимно исключают друг друга, `/cancel` и `adm:fsm:cancel` очищают оба.
+- `/reports` (фильтры new/investigating/all, пагинация, карточка, скрытие действий без `reports.manage`, смена статуса, 1-шаговый FSM заметки), `/chat` (выбор сервера, пагинация, экранирование и обрезка до 4096 символов, хронологический порядок, заглушка «Сообщений в чате пока нет.»), `/maintenance` (двухшаговое подтверждение переключения).
+- Метрики: `undermine_tg_bot_admin_actions_total{action,result}`, `undermine_tg_bot_fsm_active`, bounded action-labels callback-роутов (`adm:rep`, `adm:usr`, `adm:ban`, `adm:fsm`, `adm:chat`, `adm:mnt`), расширены allowlist endpoint-метрик API и callback-маршруты (парсер до 5 сегментов).
+- Конфиг/деплой: `API_UPLOAD_TIMEOUT=60s` и `FSM_TTL=10m` добавлены в `config.Config`, `.env.example`, `deploy/.env.bot.example`, Ansible defaults/tasks/`bot.env.j2`.
+- Добавлены тесты на API-клиент/загрузку, redaction токена, TTL/janitor/gauge FSM, конкурентные альбомы, пятишаговый бан и сброс при ошибках, лимиты файлов, взаимное исключение с поддержкой, `/user`, `/reports`, `/chat`, `/maintenance`, скрытие и privacy-ограничения.
+
+### Проверка
+
+- `.\run-tests.ps1 -NoRestore` — 245 тестов пройдено.
+- `dotnet ef migrations has-pending-model-changes` — pending изменений модели нет.
+- `cd telegram-bot && go vet ./... && go test -v -race ./...` — пройдено.

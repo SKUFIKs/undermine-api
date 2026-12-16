@@ -76,6 +76,58 @@ type fakeAPI struct {
 	updatePrefsCalls     int
 	lastPrefsRequest     api.UpdateNotificationPrefsRequest
 	lastPrefsTelegramID  int64
+
+	adminMe                 *api.AdminMe
+	adminMeErr              error
+	adminMeCalls            int
+	adminReports            *api.AdminReportPage
+	adminReportsErr         error
+	lastReportStatus        string
+	lastReportPage          int
+	lastReportPageSize      int
+	adminReport             *api.AdminReportDetails
+	adminReportErr          error
+	lastReportID            int64
+	updatedAdminReport      *api.AdminReportDetails
+	updateAdminReportErr    error
+	updateAdminReportCalls  int
+	lastUpdateReportRequest api.UpdateAdminReportRequest
+	adminSearchResults      []api.AdminUserSearchItem
+	adminSearchErr          error
+	adminSearchCalls        int
+	lastAdminSearchQuery    string
+	adminUserCard           *api.AdminUserCard
+	adminUserCardAfterBan   *api.AdminUserCard
+	adminUserCardAfterUnban *api.AdminUserCard
+	adminUserCardErr        error
+	adminUserCalls          int
+	lastAdminUserID         int64
+	banAdminResponse        *api.AdminBanResponse
+	banAdminErr             error
+	banAdminCalls           int
+	lastBanActor            int64
+	lastBanUser             int64
+	lastBanReason           string
+	lastBanExpiresAt        *int64
+	lastBanFiles            []api.EvidenceUpload
+	banReadFiles            bool
+	unbanResponse           *api.AdminUnbanResponse
+	unbanErr                error
+	unbanCalls              int
+	lastUnbanActor          int64
+	lastUnbanUser           int64
+	adminChatResponse       *api.AdminChatResponse
+	adminChatErr            error
+	adminChatCalls          int
+	lastChatServerID        *int64
+	lastChatPage            int
+	lastChatPageSize        int
+	adminMaintenance        *api.AdminMaintenanceResponse
+	adminMaintenanceErr     error
+	getMaintenanceCalls     int
+	setMaintenanceCalls     int
+	lastMaintenanceActor    int64
+	lastMaintenanceEnabled  bool
 }
 
 func (f *fakeAPI) IssueCode(_ context.Context, request api.IssueCodeRequest) (*api.IssueCodeResponse, error) {
@@ -213,6 +265,135 @@ func (f *fakeAPI) UpdateNotificationPrefs(
 	return f.updatedPrefs, f.updatePrefsErr
 }
 
+func (f *fakeAPI) GetAdminMe(_ context.Context, actorTelegramID int64) (*api.AdminMe, error) {
+	f.adminMeCalls++
+	f.lastAdminActor = actorTelegramID
+	return f.adminMe, f.adminMeErr
+}
+
+func (f *fakeAPI) GetAdminReports(
+	_ context.Context,
+	actorTelegramID int64,
+	status string,
+	page, pageSize int,
+) (*api.AdminReportPage, error) {
+	f.lastAdminActor = actorTelegramID
+	f.lastReportStatus = status
+	f.lastReportPage = page
+	f.lastReportPageSize = pageSize
+	return f.adminReports, f.adminReportsErr
+}
+
+func (f *fakeAPI) GetAdminReport(ctx context.Context, actorTelegramID, reportID int64) (*api.AdminReportDetails, error) {
+	f.lastAdminActor = actorTelegramID
+	f.lastReportID = reportID
+	return f.adminReport, f.adminReportErr
+}
+
+func (f *fakeAPI) UpdateAdminReport(
+	ctx context.Context,
+	actorTelegramID, reportID int64,
+	request api.UpdateAdminReportRequest,
+) (*api.AdminReportDetails, error) {
+	f.updateAdminReportCalls++
+	f.lastAdminActor = actorTelegramID
+	f.lastReportID = reportID
+	f.lastUpdateReportRequest = request
+	return f.updatedAdminReport, f.updateAdminReportErr
+}
+
+func (f *fakeAPI) SearchAdminUsers(ctx context.Context, actorTelegramID int64, query string) ([]api.AdminUserSearchItem, error) {
+	f.adminSearchCalls++
+	f.lastAdminActor = actorTelegramID
+	f.lastAdminSearchQuery = query
+	return f.adminSearchResults, f.adminSearchErr
+}
+
+func (f *fakeAPI) GetAdminUser(ctx context.Context, actorTelegramID, userID int64) (*api.AdminUserCard, error) {
+	f.adminUserCalls++
+	f.lastAdminActor = actorTelegramID
+	f.lastAdminUserID = userID
+	if f.banAdminCalls > 0 && f.adminUserCardAfterBan != nil {
+		return f.adminUserCardAfterBan, f.adminUserCardErr
+	}
+	if f.unbanCalls > 0 && f.adminUserCardAfterUnban != nil {
+		return f.adminUserCardAfterUnban, f.adminUserCardErr
+	}
+	return f.adminUserCard, f.adminUserCardErr
+}
+
+func (f *fakeAPI) BanAdminUser(
+	ctx context.Context,
+	actorTelegramID, userID int64,
+	reason string,
+	expiresAt *int64,
+	files []api.EvidenceUpload,
+) (*api.AdminBanResponse, error) {
+	f.banAdminCalls++
+	f.lastBanActor = actorTelegramID
+	f.lastBanUser = userID
+	f.lastBanReason = reason
+	f.lastBanExpiresAt = expiresAt
+	f.lastBanFiles = append([]api.EvidenceUpload(nil), files...)
+	if f.banReadFiles {
+		for _, file := range files {
+			reader, err := file.Open(ctx)
+			if err != nil {
+				return nil, err
+			}
+			_, readErr := io.ReadAll(reader)
+			closeErr := reader.Close()
+			if readErr != nil {
+				return nil, readErr
+			}
+			if closeErr != nil {
+				return nil, closeErr
+			}
+		}
+	}
+	return f.banAdminResponse, f.banAdminErr
+}
+
+func (f *fakeAPI) UnbanAdminUser(ctx context.Context, actorTelegramID, userID int64) (*api.AdminUnbanResponse, error) {
+	f.unbanCalls++
+	f.lastUnbanActor = actorTelegramID
+	f.lastUnbanUser = userID
+	return f.unbanResponse, f.unbanErr
+}
+
+func (f *fakeAPI) GetAdminChat(
+	ctx context.Context,
+	actorTelegramID int64,
+	serverID *int64,
+	page, pageSize int,
+) (*api.AdminChatResponse, error) {
+	f.adminChatCalls++
+	f.lastAdminActor = actorTelegramID
+	f.lastChatServerID = serverID
+	f.lastChatPage = page
+	f.lastChatPageSize = pageSize
+	return f.adminChatResponse, f.adminChatErr
+}
+
+func (f *fakeAPI) GetAdminMaintenance(ctx context.Context, actorTelegramID int64) (*api.AdminMaintenanceResponse, error) {
+	f.getMaintenanceCalls++
+	f.lastAdminActor = actorTelegramID
+	return f.adminMaintenance, f.adminMaintenanceErr
+}
+
+func (f *fakeAPI) SetAdminMaintenance(ctx context.Context, actorTelegramID int64, enabled bool) (*api.AdminMaintenanceResponse, error) {
+	f.setMaintenanceCalls++
+	f.lastMaintenanceActor = actorTelegramID
+	f.lastMaintenanceEnabled = enabled
+	if f.adminMaintenanceErr != nil {
+		return nil, f.adminMaintenanceErr
+	}
+	if f.adminMaintenance != nil {
+		return &api.AdminMaintenanceResponse{Enabled: enabled}, nil
+	}
+	return &api.AdminMaintenanceResponse{Enabled: enabled}, nil
+}
+
 type sentMessage struct {
 	chatID     int64
 	text       string
@@ -336,10 +517,17 @@ type observedSupportEvent struct {
 	result string
 }
 
+type observedAdminEvent struct {
+	action string
+	result string
+}
+
 type fakeObserver struct {
 	events        []observedCommand
 	views         []string
 	supportEvents []observedSupportEvent
+	adminEvents   []observedAdminEvent
+	fsmActive     int
 }
 
 func (f *fakeObserver) Command(command, result string) {
@@ -352,6 +540,14 @@ func (f *fakeObserver) DownloadsView(platform string) {
 
 func (f *fakeObserver) SupportEvent(action, result string) {
 	f.supportEvents = append(f.supportEvents, observedSupportEvent{action: action, result: result})
+}
+
+func (f *fakeObserver) AdminAction(action, result string) {
+	f.adminEvents = append(f.adminEvents, observedAdminEvent{action: action, result: result})
+}
+
+func (f *fakeObserver) SetFSMActive(count int) {
+	f.fsmActive = count
 }
 
 func newTestHandler() (*Handler, *fakeAPI, *fakeMessenger, *fakeObserver) {

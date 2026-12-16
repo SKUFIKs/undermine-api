@@ -8,17 +8,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	userAgent        = "UnderMineTgBot/1.0"
-	maxResponseBytes = 1 << 20
-	maxErrorBody     = 512
+	userAgent                = "UnderMineTgBot/1.0"
+	maxResponseBytes         = 1 << 20
+	maxErrorBody             = 512
+	maxBanEvidenceFileBytes  = 10 * 1024 * 1024
+	maxBanEvidenceTotalBytes = 40 * 1024 * 1024
 )
 
 // Observer receives API request telemetry. Metrics implements it; tests may use nil.
@@ -29,16 +33,29 @@ type Observer interface {
 
 // Client talks only to the internal UnderMineApi endpoints.
 type Client struct {
-	baseURL    string
-	token      string
-	httpClient *http.Client
-	observer   Observer
+	baseURL          string
+	token            string
+	httpClient       *http.Client
+	uploadHTTPClient *http.Client
+	observer         Observer
 }
 
 // NewClient builds a client with the shared bot token and a bounded request timeout.
 func NewClient(baseURL, token string, timeout time.Duration, observer Observer) *Client {
+	return NewClientWithUploadTimeout(baseURL, token, timeout, 60*time.Second, observer)
+}
+
+// NewClientWithUploadTimeout builds a client with a separate timeout for multipart uploads.
+func NewClientWithUploadTimeout(
+	baseURL, token string,
+	timeout, uploadTimeout time.Duration,
+	observer Observer,
+) *Client {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
+	}
+	if uploadTimeout <= 0 {
+		uploadTimeout = 60 * time.Second
 	}
 
 	return &Client{
@@ -46,6 +63,9 @@ func NewClient(baseURL, token string, timeout time.Duration, observer Observer) 
 		token:   token,
 		httpClient: &http.Client{
 			Timeout: timeout,
+		},
+		uploadHTTPClient: &http.Client{
+			Timeout: uploadTimeout,
 		},
 		observer: observer,
 	}
@@ -379,6 +399,280 @@ func (c *Client) GetNotificationPrefs(ctx context.Context, telegramID int64) (*N
 		return nil, fmt.Errorf("get notification prefs: %w", err)
 	}
 	return &response, nil
+}
+
+// GetAdminMe returns the acting admin's capabilities and menu state.
+func (c *Client) GetAdminMe(ctx context.Context, actorTelegramID int64) (*AdminMe, error) {
+	var response AdminMe
+	path := adminPath("me", actorTelegramID)
+	if err := c.do(ctx, http.MethodGet, "get_admin_me", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get admin me: %w", err)
+	}
+	return &response, nil
+}
+
+// GetAdminReports returns a filtered page of crash reports.
+func (c *Client) GetAdminReports(
+	ctx context.Context,
+	actorTelegramID int64,
+	status string,
+	page, pageSize int,
+) (*AdminReportPage, error) {
+	var response AdminReportPage
+	values := url.Values{}
+	values.Set("actorTelegramId", strconv.FormatInt(actorTelegramID, 10))
+	if status != "" {
+		values.Set("status", status)
+	}
+	values.Set("page", strconv.Itoa(page))
+	values.Set("pageSize", strconv.Itoa(pageSize))
+	path := "/api/internal/v1/telegram/admin/reports?" + values.Encode()
+	if err := c.do(ctx, http.MethodGet, "get_admin_reports", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get admin reports: %w", err)
+	}
+	return &response, nil
+}
+
+// GetAdminReport returns one crash report with file metadata only.
+func (c *Client) GetAdminReport(ctx context.Context, actorTelegramID, reportID int64) (*AdminReportDetails, error) {
+	var response AdminReportDetails
+	path := "/api/internal/v1/telegram/admin/reports/" + strconv.FormatInt(reportID, 10) +
+		"?actorTelegramId=" + strconv.FormatInt(actorTelegramID, 10)
+	if err := c.do(ctx, http.MethodGet, "get_admin_report", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get admin report: %w", err)
+	}
+	return &response, nil
+}
+
+// UpdateAdminReport changes report status and/or admin note.
+func (c *Client) UpdateAdminReport(
+	ctx context.Context,
+	actorTelegramID, reportID int64,
+	request UpdateAdminReportRequest,
+) (*AdminReportDetails, error) {
+	var response AdminReportDetails
+	request.ActorTelegramID = actorTelegramID
+	path := "/api/internal/v1/telegram/admin/reports/" + strconv.FormatInt(reportID, 10)
+	if err := c.do(ctx, http.MethodPatch, "update_admin_report", path, request, &response); err != nil {
+		return nil, fmt.Errorf("update admin report: %w", err)
+	}
+	return &response, nil
+}
+
+// SearchAdminUsers searches players for moderation.
+func (c *Client) SearchAdminUsers(
+	ctx context.Context,
+	actorTelegramID int64,
+	query string,
+) ([]AdminUserSearchItem, error) {
+	var response []AdminUserSearchItem
+	path := adminPath("users/search", actorTelegramID) + "&query=" + url.QueryEscape(query)
+	if err := c.do(ctx, http.MethodGet, "search_admin_users", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("search admin users: %w", err)
+	}
+	return response, nil
+}
+
+// GetAdminUser returns a player's moderation card.
+func (c *Client) GetAdminUser(ctx context.Context, actorTelegramID, userID int64) (*AdminUserCard, error) {
+	var response AdminUserCard
+	path := "/api/internal/v1/telegram/admin/users/" + strconv.FormatInt(userID, 10) +
+		"?actorTelegramId=" + strconv.FormatInt(actorTelegramID, 10)
+	if err := c.do(ctx, http.MethodGet, "get_admin_user", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get admin user: %w", err)
+	}
+	return &response, nil
+}
+
+// BanAdminUser streams evidence files in multipart form data to the API.
+func (c *Client) BanAdminUser(
+	ctx context.Context,
+	actorTelegramID, userID int64,
+	reason string,
+	expiresAt *int64,
+	files []EvidenceUpload,
+) (*AdminBanResponse, error) {
+	pr, pw := io.Pipe()
+	writer := multipart.NewWriter(pw)
+	writeDone := make(chan error, 1)
+
+	go func() {
+		err := func() error {
+			if err := writer.WriteField("actorTelegramId", strconv.FormatInt(actorTelegramID, 10)); err != nil {
+				return err
+			}
+			if err := writer.WriteField("reason", reason); err != nil {
+				return err
+			}
+			if expiresAt != nil {
+				if err := writer.WriteField("expiresAt", strconv.FormatInt(*expiresAt, 10)); err != nil {
+					return err
+				}
+			}
+			var total int64
+			for _, file := range files {
+				if file.Open == nil {
+					return fmt.Errorf("evidence file %q has no opener", file.FileName)
+				}
+				part, err := writer.CreateFormFile("evidence", file.FileName)
+				if err != nil {
+					return err
+				}
+				reader, err := file.Open(ctx)
+				if err != nil {
+					return err
+				}
+				written, copyErr := io.Copy(part, io.LimitReader(reader, maxBanEvidenceFileBytes+1))
+				closeErr := reader.Close()
+				if copyErr != nil {
+					return copyErr
+				}
+				if closeErr != nil {
+					return closeErr
+				}
+				if written > maxBanEvidenceFileBytes {
+					return fmt.Errorf("evidence file %q exceeds 10 MB limit", file.FileName)
+				}
+				total += written
+				if total > maxBanEvidenceTotalBytes {
+					return fmt.Errorf("evidence files exceed 40 MB total limit")
+				}
+			}
+			return writer.Close()
+		}()
+
+		if err != nil {
+			_ = pw.CloseWithError(err)
+		} else {
+			_ = pw.Close()
+		}
+		writeDone <- err
+	}()
+
+	path := "/api/internal/v1/telegram/admin/users/" + strconv.FormatInt(userID, 10) + "/ban"
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, pr)
+	if err != nil {
+		_ = pw.CloseWithError(err)
+		_ = pr.Close()
+		<-writeDone
+		return nil, fmt.Errorf("ban user upload: build request: %w", err)
+	}
+	request.Header.Set("X-Internal-Token", c.token)
+	request.Header.Set("User-Agent", userAgent)
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+
+	started := time.Now()
+	response, err := c.uploadHTTPClient.Do(request)
+	if err != nil {
+		_ = pr.Close()
+		writeErr := <-writeDone
+		c.observe("ban_admin_user", statusFromError(err), time.Since(started))
+		if writeErr != nil {
+			return nil, fmt.Errorf("ban user upload: %w", writeErr)
+		}
+		return nil, fmt.Errorf("ban user upload: http request: %w", err)
+	}
+	defer response.Body.Close()
+
+	c.observe("ban_admin_user", strconv.Itoa(response.StatusCode), time.Since(started))
+
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		_ = pr.Close()
+		writeErr := <-writeDone
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
+		if readErr != nil {
+			return nil, fmt.Errorf("ban user upload: read error response: %w", readErr)
+		}
+		apiErr := parseAPIError(response.StatusCode, body)
+		if writeErr != nil {
+			return nil, fmt.Errorf("ban user upload: %w", writeErr)
+		}
+		return nil, apiErr
+	}
+
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
+	writeErr := <-writeDone
+	if readErr != nil {
+		return nil, fmt.Errorf("ban user upload: read response: %w", readErr)
+	}
+	if writeErr != nil {
+		return nil, fmt.Errorf("ban user upload: %w", writeErr)
+	}
+
+	var result AdminBanResponse
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("ban user upload: decode response: %w", err)
+	}
+	return &result, nil
+}
+
+// UnbanAdminUser removes active bans from a player.
+func (c *Client) UnbanAdminUser(ctx context.Context, actorTelegramID, userID int64) (*AdminUnbanResponse, error) {
+	var response AdminUnbanResponse
+	request := struct {
+		ActorTelegramID int64 `json:"actorTelegramId"`
+	}{ActorTelegramID: actorTelegramID}
+	path := "/api/internal/v1/telegram/admin/users/" + strconv.FormatInt(userID, 10) + "/unban"
+	if err := c.do(ctx, http.MethodPost, "unban_admin_user", path, request, &response); err != nil {
+		return nil, fmt.Errorf("unban admin user: %w", err)
+	}
+	return &response, nil
+}
+
+// GetAdminChat returns chat messages and selectable servers for the admin view.
+func (c *Client) GetAdminChat(
+	ctx context.Context,
+	actorTelegramID int64,
+	serverID *int64,
+	page, pageSize int,
+) (*AdminChatResponse, error) {
+	var response AdminChatResponse
+	values := url.Values{}
+	values.Set("actorTelegramId", strconv.FormatInt(actorTelegramID, 10))
+	if serverID != nil {
+		values.Set("serverId", strconv.FormatInt(*serverID, 10))
+	}
+	values.Set("page", strconv.Itoa(page))
+	values.Set("pageSize", strconv.Itoa(pageSize))
+	path := "/api/internal/v1/telegram/admin/chat?" + values.Encode()
+	if err := c.do(ctx, http.MethodGet, "get_admin_chat", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get admin chat: %w", err)
+	}
+	return &response, nil
+}
+
+// GetAdminMaintenance returns the maintenance mode state.
+func (c *Client) GetAdminMaintenance(ctx context.Context, actorTelegramID int64) (*AdminMaintenanceResponse, error) {
+	var response AdminMaintenanceResponse
+	if err := c.do(ctx, http.MethodGet, "get_admin_maintenance",
+		adminPath("maintenance", actorTelegramID), nil, &response); err != nil {
+		return nil, fmt.Errorf("get admin maintenance: %w", err)
+	}
+	return &response, nil
+}
+
+// SetAdminMaintenance toggles maintenance mode.
+func (c *Client) SetAdminMaintenance(
+	ctx context.Context,
+	actorTelegramID int64,
+	enabled bool,
+) (*AdminMaintenanceResponse, error) {
+	var response AdminMaintenanceResponse
+	request := struct {
+		ActorTelegramID int64 `json:"actorTelegramId"`
+		Enabled         bool  `json:"enabled"`
+	}{ActorTelegramID: actorTelegramID, Enabled: enabled}
+	if err := c.do(ctx, http.MethodPost, "set_admin_maintenance",
+		"/api/internal/v1/telegram/admin/maintenance", request, &response); err != nil {
+		return nil, fmt.Errorf("set admin maintenance: %w", err)
+	}
+	return &response, nil
+}
+
+func adminPath(resource string, actorTelegramID int64) string {
+	return "/api/internal/v1/telegram/admin/" + resource +
+		"?actorTelegramId=" + strconv.FormatInt(actorTelegramID, 10)
 }
 
 // UpdateNotificationPrefs updates selected notification subscription flags.

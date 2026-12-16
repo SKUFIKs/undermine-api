@@ -63,6 +63,8 @@ app_bot_env_file: .env.bot
 app_bot_env_dest: "{{ app_dir }}/{{ app_bot_env_file }}"
 app_bot_api_base_url: "http://127.0.0.1:5000"
 app_bot_api_timeout: "10s"
+app_bot_api_upload_timeout: "60s"
+app_bot_fsm_ttl: "10m"
 app_bot_metrics_enabled: true
 app_bot_metrics_addr: "127.0.0.1:9091"
 app_bot_log_level: "info"
