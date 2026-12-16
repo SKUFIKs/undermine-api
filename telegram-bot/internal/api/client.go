@@ -328,3 +328,23 @@ func (c *Client) MarkSupportReplyDelivered(ctx context.Context, ticketID int, me
 	}
 	return &response, nil
 }
+
+// GetServers returns active game servers for the public /servers command.
+func (c *Client) GetServers(ctx context.Context) (*ServersResponse, error) {
+	var response ServersResponse
+	if err := c.do(ctx, http.MethodGet, "get_servers",
+		"/api/internal/v1/telegram/servers", nil, &response); err != nil {
+		return nil, fmt.Errorf("get servers: %w", err)
+	}
+	return &response, nil
+}
+
+// UnlinkUser unlinks the Telegram account linked to telegramID.
+func (c *Client) UnlinkUser(ctx context.Context, telegramID int64) (*UnlinkUserResponse, error) {
+	var response UnlinkUserResponse
+	path := "/api/internal/v1/telegram/users/" + strconv.FormatInt(telegramID, 10) + "/unlink"
+	if err := c.do(ctx, http.MethodPost, "unlink_user", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("unlink telegram user: %w", err)
+	}
+	return &response, nil
+}

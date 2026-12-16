@@ -18,6 +18,8 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 	collector.DownloadsView("not-a-real-platform")
 	collector.Callback("dl", "open", "success")
 	collector.Callback("dl", "raw-secret", "success")
+	collector.Callback("servers", "refresh", "cooldown")
+	collector.Callback("unlink", "confirm", "success")
 	collector.SupportEvent("create", "success")
 	collector.SupportEvent("raw-secret", "something")
 	server := NewServer("127.0.0.1:0", collector, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -43,6 +45,11 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 		`result="success"`,
 		`action="open"`,
 		`module="dl"`,
+		`module="servers"`,
+		`action="refresh"`,
+		`result="cooldown"`,
+		`module="unlink"`,
+		`action="confirm"`,
 		`action="unknown"`,
 		`platform="menu"`,
 	} {

@@ -564,3 +564,61 @@ func TestSupportEndpointsAndMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestServersUnlinkAndExtendedProfile(t *testing.T) {
+	t.Parallel()
+
+	observer := &fakeObserver{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Internal-Token") != testToken {
+			t.Errorf("missing internal token")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/internal/v1/telegram/servers":
+			_, _ = w.Write([]byte(`{"servers":[{"serverId":1,"serverName":"Main","gameVersion":"1.21.1","loaderType":"neoforge","isOnline":true,"playersOnline":14,"playersMax":50,"latencyMs":38,"uptimeSeconds":273600,"lastCheckedAt":1796400000}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/internal/v1/telegram/users/123/unlink":
+			_, _ = w.Write([]byte(`{"success":true,"username":"steve","realName":"Steve","verificationRequired":true}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/internal/v1/telegram/users/123":
+			_, _ = w.Write([]byte(`{"userId":42,"username":"steve","realName":"Steve","uuid":"x","role":"user","registeredAt":1793556600,"lastLoginAt":1797367320,"isBanned":false,"banReason":null,"banExpiresAt":null,"totalBansCount":2,"telegramLinkedAt":"2026-12-03T13:20:00Z","verificationRequired":true,"statistics":{"playTime":10,"murders":2,"deaths":3}}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewClient(server.URL, testToken, time.Second, observer)
+	servers, err := client.GetServers(context.Background())
+	if err != nil || len(servers.Servers) != 1 {
+		t.Fatalf("GetServers = %+v err=%v", servers, err)
+	}
+	info := servers.Servers[0]
+	if info.ServerID != 1 || info.ServerName != "Main" || !info.IsOnline ||
+		info.PlayersOnline == nil || *info.PlayersOnline != 14 ||
+		info.UptimeSeconds == nil || *info.UptimeSeconds != 273600 ||
+		info.LastCheckedAt == nil || *info.LastCheckedAt != 1796400000 {
+		t.Fatalf("unexpected server info: %+v", info)
+	}
+	unlink, err := client.UnlinkUser(context.Background(), 123)
+	if err != nil || !unlink.Success || unlink.Username != "steve" || !unlink.VerificationRequired {
+		t.Fatalf("UnlinkUser = %+v err=%v", unlink, err)
+	}
+	profile, err := client.GetUserByTelegramID(context.Background(), 123)
+	if err != nil || profile.RegisteredAt == nil || *profile.RegisteredAt != 1793556600 ||
+		profile.LastLoginAt == nil || *profile.LastLoginAt != 1797367320 ||
+		profile.TotalBansCount != 2 || !profile.VerificationRequired {
+		t.Fatalf("profile = %+v err=%v", profile, err)
+	}
+	for _, endpoint := range []string{"get_servers", "unlink_user", "get_user"} {
+		found := false
+		for _, req := range observer.requests {
+			if req.endpoint == endpoint && req.status == "200" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("endpoint %q missing from %+v", endpoint, observer.requests)
+		}
+	}
+}

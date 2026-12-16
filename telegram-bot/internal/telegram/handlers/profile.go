@@ -2,9 +2,6 @@ package handlers
 
 import (
 	"context"
-	"fmt"
-	"html"
-	"strings"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -29,9 +26,9 @@ func (h *Handler) Profile(ctx context.Context, _ *bot.Bot, update *models.Update
 
 		switch {
 		case isAPIErrorCode(err, "USER_NOT_FOUND"):
-			h.send(ctx, message.Chat.ID,
+			h.sendWithKeyboard(ctx, message.Chat.ID,
 				startUnlinkedMessage,
-				commandProfile, "user_error")
+				hUnlinkedKeyboard(), commandProfile, "user_error")
 		case isMaintenance(err):
 			h.send(ctx, message.Chat.ID, maintenanceMessage, commandProfile, "api_error")
 		default:
@@ -46,42 +43,6 @@ func (h *Handler) Profile(ctx context.Context, _ *bot.Bot, update *models.Update
 		return
 	}
 
-	status := "Активен"
-	if profile.IsBanned {
-		reason := "не указана"
-		if profile.BanReason != nil && strings.TrimSpace(*profile.BanReason) != "" {
-			reason = html.EscapeString(*profile.BanReason)
-		}
-
-		expires := "навсегда"
-		if profile.BanExpiresAt != nil {
-			expires = "до " + formatDate(profile.BanExpiresAt)
-		}
-
-		status = fmt.Sprintf(
-			"Заблокирован\nПричина: %s\nБлокировка: %s",
-			reason,
-			expires,
-		)
-	}
-
-	text := fmt.Sprintf(
-		"Профиль\n\n"+
-			"Ник: %s\n"+
-			"Роль: %s\n"+
-			"Время в игре: %s\n"+
-			"Убийства: %d\n"+
-			"Смерти: %d\n"+
-			"Telegram привязан: %s\n\n"+
-			"Статус: %s",
-		escapedName(profile.RealName, profile.Username),
-		roleLabel(profile.Role),
-		formatPlayTime(profile.Statistics.PlayTime),
-		profile.Statistics.Murders,
-		profile.Statistics.Deaths,
-		formatDate(profile.TelegramLinkedAt),
-		status,
-	)
-
-	h.sendWithKeyboard(ctx, message.Chat.ID, text, h.supportOnlyKeyboard(), commandProfile, "success")
+	h.sendWithKeyboard(ctx, message.Chat.ID, renderProfileText(profile),
+		h.profileKeyboard(profile), commandProfile, "success")
 }

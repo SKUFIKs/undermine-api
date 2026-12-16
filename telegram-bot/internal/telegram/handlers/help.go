@@ -10,9 +10,11 @@ import (
 
 const helpMessage = "Команды:\n" +
 	"/download — скачать клиент\n" +
-	"/support — обратиться в техподдержку\n" +
-	"/start — подтверждение аккаунта\n" +
+	"/servers — статус игровых серверов\n" +
 	"/profile — профиль\n" +
+	"/support — обратиться в техподдержку\n" +
+	"/unlink — отвязать Telegram\n" +
+	"/start — подтверждение аккаунта\n" +
 	"/help — справка\n\n" +
 	"Для подтверждения аккаунта отправьте команду /start link_…, полученную при авторизации.\n\n" +
 	"Команды работают только в личных сообщениях."
@@ -52,7 +54,7 @@ func (h *Handler) Default(ctx context.Context, b *bot.Bot, update *models.Update
 	}
 
 	const text = "Неизвестная команда.\n\n" +
-		"Доступные команды: /download, /support, /start, /profile, /help."
+		"Доступные команды: /download, /servers, /profile, /support, /unlink, /start, /help."
 
 	h.send(ctx, message.Chat.ID, text, commandUnknown, "user_error")
 }

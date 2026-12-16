@@ -15,18 +15,19 @@ import (
 
 // Config is the complete runtime configuration of undermine-tg-bot.
 type Config struct {
-	BotToken           string        `env:"BOT_TOKEN,required"`
-	APIBaseURL         string        `env:"API_BASE_URL,required"`
-	APIInternalToken   string        `env:"API_INTERNAL_TOKEN,required"`
-	APITimeout         time.Duration `env:"API_TIMEOUT" envDefault:"10s"`
-	MetricsEnabled     bool          `env:"METRICS_ENABLED" envDefault:"true"`
-	MetricsAddr        string        `env:"METRICS_ADDR" envDefault:"127.0.0.1:9091"`
-	LogLevel           string        `env:"LOG_LEVEL" envDefault:"info"`
-	LogFormat          string        `env:"LOG_FORMAT" envDefault:"text"`
-	RateLimitPerMinute int           `env:"RATE_LIMIT_PER_MINUTE" envDefault:"20"`
-	SupportGroupID     int64         `env:"SUPPORT_GROUP_ID" envDefault:"0"`
-	SupportThreadID    int64         `env:"SUPPORT_THREAD_ID" envDefault:"0"`
-	SupportFSMTTL      time.Duration `env:"SUPPORT_FSM_TTL" envDefault:"10m"`
+	BotToken               string        `env:"BOT_TOKEN,required"`
+	APIBaseURL             string        `env:"API_BASE_URL,required"`
+	APIInternalToken       string        `env:"API_INTERNAL_TOKEN,required"`
+	APITimeout             time.Duration `env:"API_TIMEOUT" envDefault:"10s"`
+	MetricsEnabled         bool          `env:"METRICS_ENABLED" envDefault:"true"`
+	MetricsAddr            string        `env:"METRICS_ADDR" envDefault:"127.0.0.1:9091"`
+	LogLevel               string        `env:"LOG_LEVEL" envDefault:"info"`
+	LogFormat              string        `env:"LOG_FORMAT" envDefault:"text"`
+	RateLimitPerMinute     int           `env:"RATE_LIMIT_PER_MINUTE" envDefault:"20"`
+	SupportGroupID         int64         `env:"SUPPORT_GROUP_ID" envDefault:"0"`
+	SupportThreadID        int64         `env:"SUPPORT_THREAD_ID" envDefault:"0"`
+	SupportFSMTTL          time.Duration `env:"SUPPORT_FSM_TTL" envDefault:"10m"`
+	ServersRefreshCooldown time.Duration `env:"SERVERS_REFRESH_COOLDOWN" envDefault:"5s"`
 }
 
 // Load reads an optional .env file and then parses the process environment.
@@ -103,6 +104,10 @@ func (c *Config) Validate() error {
 
 	if c.SupportFSMTTL <= 0 {
 		return errors.New("SUPPORT_FSM_TTL must be greater than zero")
+	}
+
+	if c.ServersRefreshCooldown < 0 {
+		return errors.New("SERVERS_REFRESH_COOLDOWN cannot be negative")
 	}
 
 	c.LogLevel = strings.ToLower(strings.TrimSpace(c.LogLevel))

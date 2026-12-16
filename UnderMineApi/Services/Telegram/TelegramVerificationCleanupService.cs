@@ -112,6 +112,7 @@ public sealed class TelegramVerificationCleanupService : BackgroundService
                 .Where(u => !u.IsTelegramVerified &&
                             u.TelegramId == null &&
                             u.Role == "user" &&
+                            (u.LastLogin == null || u.LastLogin == 0) &&
                             u.RegDate < accountCutoff)
                 .ExecuteDeleteAsync(cancellationToken);
         }

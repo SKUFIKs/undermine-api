@@ -19,18 +19,21 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
     private readonly AppDbContext _context;
     private readonly IOptions<TelegramBotOptions> _options;
     private readonly IUserService _userService;
+    private readonly IUserAccessService? _access;
     private readonly ILogger<TelegramVerificationService> _logger;
 
     public TelegramVerificationService(
         AppDbContext context,
         IOptions<TelegramBotOptions> options,
         IUserService userService,
-        ILogger<TelegramVerificationService> logger)
+        ILogger<TelegramVerificationService> logger,
+        IUserAccessService? access = null)
     {
         _context = context;
         _options = options;
         _userService = userService;
         _logger = logger;
+        _access = access;
     }
 
     private TelegramBotOptions Options => _options.Value;
@@ -485,6 +488,8 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
                 u.RealName,
                 u.Uuid,
                 u.Role,
+                u.RegDate,
+                u.LastLogin,
                 u.TelegramLinkedAt,
                 PlayTime = u.Stats != null ? u.Stats.PlayTime : 0,
                 Murders = u.Stats != null ? u.Stats.Murders : 0,
@@ -496,6 +501,9 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
             return null;
 
         var ban = await GetActiveBanAsync(user.Id, cancellationToken);
+        var totalBans = await _context.UserBans
+            .AsNoTracking()
+            .CountAsync(b => b.UserId == user.Id, cancellationToken);
 
         return new TelegramUserProfileDto
         {
@@ -504,14 +512,18 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
             RealName = user.RealName,
             Uuid = user.Uuid,
             Role = user.Role,
+            RegisteredAt = user.RegDate > 0 ? user.RegDate : null,
+            LastLoginAt = user.LastLogin is long lastLogin && lastLogin > 0 ? lastLogin : null,
             IsBanned = ban.IsBanned,
             BanReason = ban.Reason,
             BanExpiresAt = ban.ExpiresAt.HasValue
                 ? DateTimeOffset.FromUnixTimeSeconds(ban.ExpiresAt.Value).UtcDateTime
                 : null,
+            TotalBansCount = totalBans,
             TelegramLinkedAt = user.TelegramLinkedAt.HasValue
                 ? DateTimeOffset.FromUnixTimeSeconds(user.TelegramLinkedAt.Value).UtcDateTime
                 : null,
+            VerificationRequired = Options.VerificationRequired,
             Statistics = new TelegramUserStatisticsDto
             {
                 PlayTime = user.PlayTime,
@@ -519,6 +531,114 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
                 Deaths = user.Deaths
             }
         };
+    }
+
+    public async Task<TelegramUnlinkResult> UnlinkAsync(
+        long telegramId,
+        CancellationToken cancellationToken = default)
+    {
+        var verificationRequired = Options.VerificationRequired;
+
+        if (!Options.Enabled)
+        {
+            AppMetrics.TelegramVerification("unlink", "error");
+            return TelegramUnlinkResult.Fail(
+                "TELEGRAM_BOT_DISABLED", "Telegram bot integration is disabled.", verificationRequired);
+        }
+
+        if (telegramId <= 0)
+        {
+            AppMetrics.TelegramVerification("unlink", "error");
+            return TelegramUnlinkResult.Fail(
+                "INVALID_REQUEST", "telegramId must be positive.", verificationRequired);
+        }
+
+        try
+        {
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
+            var user = await _context.McAuthAccounts
+                .FirstOrDefaultAsync(u => u.TelegramId == telegramId, cancellationToken);
+
+            if (user == null)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                AppMetrics.TelegramVerification("unlink", "not_found");
+                return TelegramUnlinkResult.Fail(
+                    "USER_NOT_FOUND", "Telegram is not linked to any account.", verificationRequired);
+            }
+
+            var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (_access != null)
+            {
+                var snapshot = await _access.GetSnapshotAsync(user.Id, cancellationToken);
+                if (!snapshot.Exists)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    AppMetrics.TelegramVerification("unlink", "not_found");
+                    return TelegramUnlinkResult.Fail(
+                        "USER_NOT_FOUND", "User not found.", verificationRequired);
+                }
+
+                if (snapshot.Ban.IsBanned)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    AppMetrics.TelegramVerification("unlink", "banned");
+                    return TelegramUnlinkResult.Fail(
+                        "ACCOUNT_BANNED", "Account is banned.", verificationRequired);
+                }
+            }
+            else
+            {
+                var banned = await _context.UserBans
+                    .AsNoTracking()
+                    .AnyAsync(b => b.UserId == user.Id &&
+                                   b.IsActive &&
+                                   (b.ExpiresAt == null || b.ExpiresAt > nowUnix), cancellationToken);
+                if (banned)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    AppMetrics.TelegramVerification("unlink", "banned");
+                    return TelegramUnlinkResult.Fail(
+                        "ACCOUNT_BANNED", "Account is banned.", verificationRequired);
+                }
+            }
+
+            var nowUtc = DateTime.UtcNow;
+            user.TelegramId = null;
+            user.TelegramUsername = null;
+            user.TelegramLinkedAt = null;
+            if (verificationRequired)
+                user.IsTelegramVerified = false;
+
+            await _context.TelegramVerifications
+                .Where(v => v.UserId == user.Id && v.ConsumedAt == null)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(v => v.ConsumedAt, nowUtc),
+                    cancellationToken);
+
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            _logger.LogInformation(
+                "Unlinked Telegram account from user {UserId} (verificationRequired={VerificationRequired})",
+                user.Id,
+                verificationRequired);
+
+            AppMetrics.TelegramVerification("unlink", "success");
+            return TelegramUnlinkResult.Ok(user.Username, user.RealName, verificationRequired);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to unlink Telegram account");
+            AppMetrics.TelegramVerification("unlink", "error");
+            return TelegramUnlinkResult.Fail(
+                "INTERNAL_ERROR", "Could not unlink Telegram account.", verificationRequired);
+        }
     }
 
     private async Task<TelegramChallengeResult> CreateChallengeCoreAsync(

@@ -110,6 +110,13 @@ func TestParseCallbackRoute(t *testing.T) {
 		{"adm:dl:view", "adm", "dl", "view", "adm", "view"},
 		{"adm:dl:ask:on", "adm", "dl", "ask:on", "adm", "ask_on"},
 		{"adm:dl:set:off", "adm", "dl", "set:off", "adm", "set_off"},
+		{"profile:open", "profile", "open", "", "profile", "open"},
+		{"servers:open", "servers", "open", "", "servers", "open"},
+		{"servers:refresh", "servers", "refresh", "", "servers", "refresh"},
+		{"notify:stub", "notify", "stub", "", "notify", "stub"},
+		{"unlink:ask", "unlink", "ask", "", "unlink", "ask"},
+		{"unlink:confirm", "unlink", "confirm", "", "unlink", "confirm"},
+		{"unlink:cancel", "unlink", "cancel", "", "unlink", "cancel"},
 	}
 
 	for _, test := range valid {
@@ -371,5 +378,29 @@ func TestCallbackRouterAnswersEvenOnPanic(t *testing.T) {
 
 	if len(messenger.answers) != 1 || messenger.answers[0].callbackID != "callback-7" {
 		t.Fatalf("callback must be answered during panic unwinding: %+v", messenger.answers)
+	}
+}
+
+func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
+	t.Parallel()
+
+	withoutSupport := botCommands(0)
+	got := make([]string, 0, len(withoutSupport))
+	for _, command := range withoutSupport {
+		got = append(got, command.Command)
+	}
+	want := []string{"download", "servers", "profile", "unlink", "help"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("commands without support = %v, want %v", got, want)
+	}
+
+	withSupport := botCommands(-100500)
+	got = got[:0]
+	for _, command := range withSupport {
+		got = append(got, command.Command)
+	}
+	want = []string{"download", "servers", "profile", "support", "unlink", "help"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("commands with support = %v, want %v", got, want)
 	}
 }

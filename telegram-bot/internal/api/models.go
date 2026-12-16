@@ -21,16 +21,20 @@ type IssueCodeResponse struct {
 
 // UserProfile is the read-only player profile exposed by the internal bot API.
 type UserProfile struct {
-	UserID           int64          `json:"userId"`
-	Username         string         `json:"username"`
-	RealName         string         `json:"realName"`
-	UUID             string         `json:"uuid"`
-	Role             string         `json:"role"`
-	IsBanned         bool           `json:"isBanned"`
-	BanReason        *string        `json:"banReason"`
-	BanExpiresAt     *time.Time     `json:"banExpiresAt"`
-	TelegramLinkedAt *time.Time     `json:"telegramLinkedAt"`
-	Statistics       UserStatistics `json:"statistics"`
+	UserID               int64          `json:"userId"`
+	Username             string         `json:"username"`
+	RealName             string         `json:"realName"`
+	UUID                 string         `json:"uuid"`
+	Role                 string         `json:"role"`
+	RegisteredAt         *int64         `json:"registeredAt"`
+	LastLoginAt          *int64         `json:"lastLoginAt"`
+	IsBanned             bool           `json:"isBanned"`
+	BanReason            *string        `json:"banReason"`
+	BanExpiresAt         *time.Time     `json:"banExpiresAt"`
+	TotalBansCount       int            `json:"totalBansCount"`
+	TelegramLinkedAt     *time.Time     `json:"telegramLinkedAt"`
+	VerificationRequired bool           `json:"verificationRequired"`
+	Statistics           UserStatistics `json:"statistics"`
 }
 
 // UserStatistics contains the player's aggregate game statistics.
@@ -238,4 +242,31 @@ type SupportDeliveryUpdateResponse struct {
 	TicketID  int   `json:"ticketId"`
 	MessageID int64 `json:"messageId"`
 	Delivered bool  `json:"delivered"`
+}
+
+// ServersResponse is the public active-server list returned to the bot.
+type ServersResponse struct {
+	Servers []ServerInfo `json:"servers"`
+}
+
+// ServerInfo is a public server status item with no internal endpoints or errors.
+type ServerInfo struct {
+	ServerID      int64  `json:"serverId"`
+	ServerName    string `json:"serverName"`
+	GameVersion   string `json:"gameVersion"`
+	LoaderType    string `json:"loaderType"`
+	IsOnline      bool   `json:"isOnline"`
+	PlayersOnline *int   `json:"playersOnline"`
+	PlayersMax    *int   `json:"playersMax"`
+	LatencyMs     *int   `json:"latencyMs"`
+	UptimeSeconds *int64 `json:"uptimeSeconds"`
+	LastCheckedAt *int64 `json:"lastCheckedAt"`
+}
+
+// UnlinkUserResponse confirms successful Telegram unlinking.
+type UnlinkUserResponse struct {
+	Success              bool   `json:"success"`
+	Username             string `json:"username"`
+	RealName             string `json:"realName"`
+	VerificationRequired bool   `json:"verificationRequired"`
 }

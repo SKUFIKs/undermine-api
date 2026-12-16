@@ -106,16 +106,19 @@ func (m *Metrics) Command(command, result string) {
 
 var (
 	allowedCallbackModules = map[string]struct{}{
-		"dl": {}, "adm": {}, "sup": {}, "unknown": {},
+		"dl": {}, "adm": {}, "sup": {}, "profile": {}, "servers": {},
+		"notify": {}, "unlink": {}, "unknown": {},
 	}
 	allowedCallbackActions = map[string]struct{}{
 		"open": {}, "windows": {}, "macos": {}, "macos_arm64": {}, "macos_x64": {},
 		"linux": {}, "manual": {}, "view": {}, "ask_on": {}, "ask_off": {},
 		"set_on": {}, "set_off": {}, "start": {}, "append": {}, "cancel": {},
-		"reply": {}, "close": {}, "unknown": {},
+		"reply": {}, "close": {}, "refresh": {}, "stub": {}, "ask": {},
+		"confirm": {}, "unknown": {},
 	}
 	allowedCallbackResults = map[string]struct{}{
-		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {}, "unknown": {},
+		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {},
+		"cooldown": {}, "unknown": {},
 	}
 	allowedDownloadViews = map[string]struct{}{
 		"menu": {}, "closed": {}, "windows": {}, "macos_arm64": {},

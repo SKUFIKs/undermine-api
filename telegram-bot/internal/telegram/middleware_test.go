@@ -158,6 +158,33 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 		t.Fatal("foreign group callback must be ignored")
 	}
 
+	newStageCallbacks := []string{"profile:open", "servers:open", "servers:refresh", "notify:stub", "unlink:ask", "unlink:confirm", "unlink:cancel"}
+	expected := called
+	for _, data := range newStageCallbacks {
+		groupCb := callbackUpdate(data)
+		groupCb.CallbackQuery.Message.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
+		wrapped(context.Background(), nil, groupCb)
+		if called != expected {
+			t.Fatalf("callback %s must be ignored in support group", data)
+		}
+		privateCb := callbackUpdate(data)
+		privateCb.CallbackQuery.Message.Message.Chat = models.Chat{ID: 42, Type: models.ChatTypePrivate}
+		wrapped(context.Background(), nil, privateCb)
+		expected++
+		if called != expected {
+			t.Fatalf("callback %s must be allowed in private chat", data)
+		}
+	}
+
+	for _, command := range []string{"/servers", "/unlink"} {
+		groupCmd := privateUpdate(command)
+		groupCmd.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
+		wrapped(context.Background(), nil, groupCmd)
+		if called != 10 {
+			t.Fatalf("command %s must be ignored in support group", command)
+		}
+	}
+
 	// Replies to the ticket card (contains #42 but not the prompt marker) are ignored.
 	cardReply := privateUpdate("reply to card")
 	cardReply.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
@@ -167,7 +194,7 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 		From: &models.User{ID: selfBotID, IsBot: true},
 	}
 	wrapped(context.Background(), nil, cardReply)
-	if called != 3 {
+	if called != 10 {
 		t.Fatal("reply to ticket card must be ignored")
 	}
 
@@ -179,7 +206,7 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 		From: &models.User{ID: selfBotID, IsBot: true},
 	}
 	wrapped(context.Background(), nil, promptReply)
-	if called != 4 {
+	if called != 11 {
 		t.Fatal("reply to support prompt must be allowed")
 	}
 
@@ -187,25 +214,25 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 	cancelReply.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
 	cancelReply.Message.ReplyToMessage = promptReply.Message.ReplyToMessage
 	wrapped(context.Background(), nil, cancelReply)
-	if called != 5 {
+	if called != 12 {
 		t.Fatal("/cancel reply to support prompt must be allowed")
 	}
 
 	plainCancel := privateUpdate("/cancel")
 	plainCancel.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}
 	wrapped(context.Background(), nil, plainCancel)
-	if called != 5 {
+	if called != 12 {
 		t.Fatal("plain /cancel in support group must be ignored")
 	}
 
 	privateOnly := ChatScopeGuard(discardLogger(), 0, selfBotID)(next)
 	privateOnly(context.Background(), nil, promptReply)
-	if called != 5 {
+	if called != 12 {
 		t.Fatal("support group must be ignored while SUPPORT_GROUP_ID is 0")
 	}
 
 	wrapped(context.Background(), nil, privateUpdate("/start"))
-	if called != 6 {
+	if called != 13 {
 		t.Fatal("private message must reach the handler")
 	}
 }

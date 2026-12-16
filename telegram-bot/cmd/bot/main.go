@@ -47,6 +47,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		cfg.SupportGroupID,
 		cfg.SupportThreadID,
 		cfg.SupportFSMTTL,
+		cfg.ServersRefreshCooldown,
 	)
 	if err != nil {
 		return err

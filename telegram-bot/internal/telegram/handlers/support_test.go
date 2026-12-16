@@ -48,7 +48,7 @@ func TestSupportButtonsHiddenWhenGroupNotConfiguredAndManualSupportUnavailable(t
 
 	messenger.messages = nil
 	handler.Profile(context.Background(), nil, updateWithText("/profile"))
-	if lastSent(t, messenger).keyboard != nil {
+	if hasCallbackButton(lastSent(t, messenger).keyboard, supportButtonLabel, "sup:start") {
 		t.Fatal("profile keyboard must not contain support button when disabled")
 	}
 

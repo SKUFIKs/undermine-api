@@ -93,6 +93,27 @@ func (r CallbackRoute) MetricLabels() (string, string) {
 		}
 	}
 
+	if r.Arg == "" {
+		switch r.Module {
+		case "profile":
+			if r.Action == "open" {
+				return "profile", "open"
+			}
+		case "servers":
+			if r.Action == "open" || r.Action == "refresh" {
+				return "servers", r.Action
+			}
+		case "notify":
+			if r.Action == "stub" {
+				return "notify", "stub"
+			}
+		case "unlink":
+			if r.Action == "ask" || r.Action == "confirm" || r.Action == "cancel" {
+				return "unlink", r.Action
+			}
+		}
+	}
+
 	return "unknown", "unknown"
 }
 
@@ -158,6 +179,27 @@ func newCallbackRouter(
 	})
 	router.register("sup:cancel", "sup", "cancel", func(ctx context.Context, userID int64) handlers.CallbackResult {
 		return handler.HandleSupportCallback(ctx, userID, "cancel", "")
+	})
+	router.register("profile:open", "profile", "open", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleProfileCallback(ctx, userID)
+	})
+	router.register("servers:open", "servers", "open", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleServersCallback(ctx, userID, "open")
+	})
+	router.register("servers:refresh", "servers", "refresh", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleServersCallback(ctx, userID, "refresh")
+	})
+	router.register("notify:stub", "notify", "stub", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleNotifyStubCallback(userID)
+	})
+	router.register("unlink:ask", "unlink", "ask", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleUnlinkCallback(ctx, userID, "ask")
+	})
+	router.register("unlink:confirm", "unlink", "confirm", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleUnlinkCallback(ctx, userID, "confirm")
+	})
+	router.register("unlink:cancel", "unlink", "cancel", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleUnlinkCallback(ctx, userID, "cancel")
 	})
 
 	router.register("dl:open", "dl", "open", func(ctx context.Context, userID int64) handlers.CallbackResult {

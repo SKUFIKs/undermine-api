@@ -69,3 +69,31 @@
 - `.\run-tests.ps1 -NoRestore` — 209 тестов пройдено.
 - `dotnet ef migrations has-pending-model-changes` — pending изменений модели нет.
 - `cd telegram-bot && go vet ./... && go test -v -race ./...` — пройдено.
+
+## Stage 1C — `/servers`, расширенный `/profile`, `/unlink` и фикс cleanup
+
+Дата: 2026-12-16.
+
+### Серверная часть (`UnderMineApi`)
+
+- Добавлен `GET /api/internal/v1/telegram/servers`: только активные серверы, безопасные поля без `lastError/metricsError/metricsUrl/IP`, `uptimeSeconds` с откатом на API-uptime из `online_since`, null для оффлайн/непроверенных полей; `lastCheckedAt` сохраняется для проверенного оффлайн-сервера.
+- Расширен `GET /api/internal/v1/telegram/users/{telegramId}`: `registeredAt`/`lastLoginAt` (Unix-секунды как есть, `null` при отсутствии), `totalBansCount`, `verificationRequired`; без `bannedBy` и доказательств.
+- Добавлен `POST /api/internal/v1/telegram/users/{telegramId}/unlink`: транзакционно, проверка активного бана через `UserAccessService` (`403 ACCOUNT_BANNED`), очистка Telegram-полей, `is_telegram_verified=false` при `VerificationRequired`, закрытие незакрытых `telegram_verifications`, метрика `undermine_telegram_verification_total` (`action="unlink"`).
+- `TelegramVerificationCleanupService`: удаляет только не входивших в игру аккаунтов (`lastlogin == null/0`), поэтому `/unlink` действующего игрока безопасен.
+- Новых миграций нет (`has-pending-model-changes` — чисто).
+
+### Клиентская часть (`telegram-bot`)
+
+- `SetMyCommands`: `/download`, `/servers`, `/profile`, `/support` (только при `SUPPORT_GROUP_ID != 0`), `/unlink`, `/help` (без `/admin`).
+- `/start`: быстрые кнопки `[ Скачать клиент ]`, `[ Серверы ]`, `[ Профиль ]` для привязанных; для непривязанных `[ Скачать клиент ]`, `[ Серверы ]`, `[ Техподдержка ]` при включённой поддержке.
+- `/servers`, `servers:open`, `servers:refresh`: HTML-сводка с экранированием, «Ожидает проверки», «Обновлено: HH:MM:SS UTC», кнопки `[ Обновить ]`/`[ Профиль ]`, in-memory cooldown `SERVERS_REFRESH_COOLDOWN=5s` на пользователя (toast без API-вызова).
+- `/profile`, `profile:open`: даты регистрации/входа/привязки, статистика, история банов, кнопки `[ Серверы ]`, `[ Уведомления ]` (toast-заглушка), `[ Обновить ]`, `[ Отвязать Telegram ]` (скрыта при бане), `[ Техподдержка ]`; для непривязанного — мягкая подсказка с кнопками скачивания и серверов.
+- `/unlink`, `unlink:ask/confirm/cancel`: двухшаговое подтверждение с динамическим текстом по `verificationRequired`, возврат к профилю/снятие кнопок при отмене, корректная обработка повторного `404 USER_NOT_FOUND`, `403 ACCOUNT_BANNED`, maintenance.
+- Callback-метрики расширены bounded labels для `profile/servers/notify/unlink` и результата `cooldown`; API-клиент добавил `get_servers` и `unlink_user`; `ux_state.go` с ленивой очисткой протухших записей.
+- Обновлены `.env.example`, `deploy/.env.bot.example` и Ansible-шаблоны опциональным `SERVERS_REFRESH_COOLDOWN`.
+
+### Проверка
+
+- `.\run-tests.ps1 -NoRestore` — 215 тестов пройдено.
+- `dotnet ef migrations has-pending-model-changes` — pending изменений модели нет.
+- `cd telegram-bot && go vet ./... && go test -v -race ./...` — пройдено.

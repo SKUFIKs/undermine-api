@@ -16,6 +16,8 @@ import (
 const (
 	commandStart    = "start"
 	commandProfile  = "profile"
+	commandServers  = "servers"
+	commandUnlink   = "unlink"
 	commandHelp     = "help"
 	commandDownload = "download"
 	commandAdmin    = "admin"

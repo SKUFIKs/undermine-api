@@ -66,6 +66,27 @@ public sealed record TelegramConfirmResult(
         new(false, error, message, null, remainingAttempts, retryAfterSeconds, ban);
 }
 
+public sealed record TelegramUnlinkResult(
+    bool Success,
+    string? Error,
+    string? Message,
+    string? Username,
+    string? RealName,
+    bool VerificationRequired)
+{
+    public static TelegramUnlinkResult Ok(
+        string username,
+        string realName,
+        bool verificationRequired) =>
+        new(true, null, null, username, realName, verificationRequired);
+
+    public static TelegramUnlinkResult Fail(
+        string error,
+        string message,
+        bool verificationRequired = false) =>
+        new(false, error, message, null, null, verificationRequired);
+}
+
 public interface ITelegramVerificationService
 {
     bool Enabled { get; }
@@ -109,6 +130,11 @@ public interface ITelegramVerificationService
 
     /// <summary>Read-only profile lookup used by future bot commands.</summary>
     Task<TelegramUserProfileDto?> GetUserByTelegramIdAsync(
+        long telegramId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Unlinks the player's Telegram account after checking active bans.</summary>
+    Task<TelegramUnlinkResult> UnlinkAsync(
         long telegramId,
         CancellationToken cancellationToken = default);
 }

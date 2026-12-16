@@ -18,9 +18,10 @@ import (
 
 // Service owns the long-polling Telegram bot.
 type Service struct {
-	bot    *bot.Bot
-	logger *slog.Logger
-	token  string
+	bot            *bot.Bot
+	logger         *slog.Logger
+	token          string
+	supportGroupID int64
 }
 
 type botMessenger struct {
@@ -258,6 +259,7 @@ func New(
 	supportGroupID int64,
 	supportThreadID int64,
 	supportFSMTTL time.Duration,
+	serversRefreshCooldown time.Duration,
 ) (*Service, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -267,6 +269,7 @@ func New(
 	messenger := &botMessenger{token: token}
 	handler := handlers.New(api, messenger, logger, metric)
 	handler.ConfigureSupport(supportGroupID, supportThreadID, supportFSMTTL, selfBotID)
+	handler.ConfigureServers(serversRefreshCooldown)
 	limiter := NewRateLimiter(rateLimitPerMinute, time.Minute)
 	callbackRouter := newCallbackRouter(handler, messenger, metric, logger)
 
@@ -298,17 +301,20 @@ func New(
 
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/start", bot.MatchTypePrefix, handler.Start)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/download", bot.MatchTypePrefix, handler.Download)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/servers", bot.MatchTypePrefix, handler.Servers)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/support", bot.MatchTypePrefix, handler.Support)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/profile", bot.MatchTypePrefix, handler.Profile)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/unlink", bot.MatchTypePrefix, handler.Unlink)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/admin", bot.MatchTypePrefix, handler.Admin)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/cancel", bot.MatchTypePrefix, handler.Cancel)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/help", bot.MatchTypePrefix, handler.Help)
 	sdkBot.RegisterHandler(bot.HandlerTypeCallbackQueryData, "", bot.MatchTypePrefix, callbackRouter.Handle)
 
 	return &Service{
-		bot:    sdkBot,
-		logger: logger,
-		token:  token,
+		bot:            sdkBot,
+		logger:         logger,
+		token:          token,
+		supportGroupID: supportGroupID,
 	}, nil
 }
 
@@ -322,17 +328,28 @@ func (s *Service) Start(ctx context.Context) {
 // a menu problem must not prevent the bot from serving requests.
 func (s *Service) SetMyCommands(ctx context.Context) {
 	_, err := s.bot.SetMyCommands(ctx, &bot.SetMyCommandsParams{
-		Commands: []models.BotCommand{
-			{Command: "download", Description: "Скачать клиент"},
-			{Command: "support", Description: "Техподдержка"},
-			{Command: "profile", Description: "Профиль игрока"},
-			{Command: "help", Description: "Справка по командам"},
-		},
+		Commands: botCommands(s.supportGroupID),
 	})
 	if err != nil {
 		s.logger.WarnContext(ctx, "failed to register telegram commands",
 			"error", redactToken(err.Error(), s.token))
 	}
+}
+
+func botCommands(supportGroupID int64) []models.BotCommand {
+	commands := []models.BotCommand{
+		{Command: "download", Description: "Скачать клиент"},
+		{Command: "servers", Description: "Статус серверов"},
+		{Command: "profile", Description: "Профиль игрока"},
+	}
+	if supportGroupID != 0 {
+		commands = append(commands, models.BotCommand{Command: "support", Description: "Техподдержка"})
+	}
+	commands = append(commands,
+		models.BotCommand{Command: "unlink", Description: "Отвязать Telegram"},
+		models.BotCommand{Command: "help", Description: "Справка по командам"},
+	)
+	return commands
 }
 
 func parseBotID(token string) int64 {

@@ -76,6 +76,8 @@
       {{ app_env_vars['SUPPORT_THREAD_ID'] | default(app_bot_support_thread_id) }}
     app_bot_effective_support_fsm_ttl: >-
       {{ app_env_vars['SUPPORT_FSM_TTL'] | default(app_bot_support_fsm_ttl) }}
+    app_bot_effective_servers_refresh_cooldown: >-
+      {{ app_env_vars['SERVERS_REFRESH_COOLDOWN'] | default(app_bot_servers_refresh_cooldown) }}
   no_log: true
 
 - name: Require Telegram bot credentials

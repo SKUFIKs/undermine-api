@@ -74,6 +74,9 @@ func TestParseDefaultsAndNormalization(t *testing.T) {
 	if cfg.SupportFSMTTL != 10*time.Minute {
 		t.Fatalf("SupportFSMTTL = %v, want 10m", cfg.SupportFSMTTL)
 	}
+	if cfg.ServersRefreshCooldown != 5*time.Second {
+		t.Fatalf("ServersRefreshCooldown = %v, want 5s", cfg.ServersRefreshCooldown)
+	}
 }
 
 func TestParseCustomValues(t *testing.T) {
@@ -89,6 +92,7 @@ func TestParseCustomValues(t *testing.T) {
 	environment["SUPPORT_GROUP_ID"] = "-1001234567890"
 	environment["SUPPORT_THREAD_ID"] = "42"
 	environment["SUPPORT_FSM_TTL"] = "15m"
+	environment["SERVERS_REFRESH_COOLDOWN"] = "2s"
 
 	cfg, err := parseFromMap(environment)
 	if err != nil {
@@ -112,6 +116,9 @@ func TestParseCustomValues(t *testing.T) {
 	}
 	if cfg.SupportThreadID != 42 || cfg.SupportFSMTTL != 15*time.Minute {
 		t.Fatalf("SupportThreadID=%d SupportFSMTTL=%v", cfg.SupportThreadID, cfg.SupportFSMTTL)
+	}
+	if cfg.ServersRefreshCooldown != 2*time.Second {
+		t.Fatalf("ServersRefreshCooldown=%v", cfg.ServersRefreshCooldown)
 	}
 }
 
@@ -173,13 +180,14 @@ func TestParseRejectsInvalidNumericValues(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]string{
-		"API_TIMEOUT":           "0s",
-		"RATE_LIMIT_PER_MINUTE": "0",
-		"METRICS_ADDR":          " ",
-		"LOG_LEVEL":             "verbose",
-		"LOG_FORMAT":            "yaml",
-		"SUPPORT_THREAD_ID":     "-1",
-		"SUPPORT_FSM_TTL":       "0s",
+		"API_TIMEOUT":              "0s",
+		"RATE_LIMIT_PER_MINUTE":    "0",
+		"METRICS_ADDR":             " ",
+		"LOG_LEVEL":                "verbose",
+		"LOG_FORMAT":               "yaml",
+		"SUPPORT_THREAD_ID":        "-1",
+		"SUPPORT_FSM_TTL":          "0s",
+		"SERVERS_REFRESH_COOLDOWN": "-1s",
 	}
 
 	for key, value := range tests {

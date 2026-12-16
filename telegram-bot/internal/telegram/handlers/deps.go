@@ -35,6 +35,8 @@ type VerificationAPI interface {
 	AddSupportAdminReply(ctx context.Context, ticketID int, request api.AdminReplySupportTicketRequest) (*api.AdminReplySupportTicketResponse, error)
 	CloseSupportTicket(ctx context.Context, ticketID int, actorTelegramID int64) (*api.CloseSupportTicketResponse, error)
 	MarkSupportReplyDelivered(ctx context.Context, ticketID int, messageID int64, actorTelegramID int64, delivered bool) (*api.SupportDeliveryUpdateResponse, error)
+	GetServers(ctx context.Context) (*api.ServersResponse, error)
+	UnlinkUser(ctx context.Context, telegramID int64) (*api.UnlinkUserResponse, error)
 }
 
 // Messenger sends HTML-formatted text/media to Telegram chats and edits messages.
@@ -78,6 +80,10 @@ type Handler struct {
 	supportFSMTTL   time.Duration
 	selfBotID       int64
 	supportState    *supportStateStore
+
+	serversRefreshCooldown time.Duration
+	uxState                *uxStateStore
+	now                    func() time.Time
 }
 
 // New builds a Handler. A nil logger falls back to slog.Default.
@@ -92,13 +98,24 @@ func New(
 	}
 
 	return &Handler{
-		api:           api,
-		messenger:     messenger,
-		logger:        logger,
-		observer:      observer,
-		supportFSMTTL: 10 * time.Minute,
-		supportState:  newSupportStateStore(),
+		api:                    api,
+		messenger:              messenger,
+		logger:                 logger,
+		observer:               observer,
+		supportFSMTTL:          10 * time.Minute,
+		supportState:           newSupportStateStore(),
+		serversRefreshCooldown: 5 * time.Second,
+		uxState:                newUXStateStore(),
+		now:                    time.Now,
 	}
+}
+
+// ConfigureServers sets the optional in-memory refresh cooldown for servers:refresh.
+func (h *Handler) ConfigureServers(cooldown time.Duration) {
+	if cooldown < 0 {
+		cooldown = 0
+	}
+	h.serversRefreshCooldown = cooldown
 }
 
 // ConfigureSupport injects support configuration and the bot id discovered at startup.

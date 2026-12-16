@@ -61,6 +61,13 @@ type fakeAPI struct {
 	deliveryCalls        int
 	lastReplyRequest     api.AdminReplySupportTicketRequest
 	lastDelivery         bool
+	serversResponse      *api.ServersResponse
+	serversErr           error
+	serversCalls         int
+	unlinkResponse       *api.UnlinkUserResponse
+	unlinkErr            error
+	unlinkCalls          int
+	unlinkTelegramID     int64
 }
 
 func (f *fakeAPI) IssueCode(_ context.Context, request api.IssueCodeRequest) (*api.IssueCodeResponse, error) {
@@ -168,6 +175,17 @@ func (f *fakeAPI) MarkSupportReplyDelivered(_ context.Context, ticketID int, mes
 	f.deliveryCalls++
 	f.lastDelivery = delivered
 	return &api.SupportDeliveryUpdateResponse{TicketID: ticketID, MessageID: messageID, Delivered: delivered}, f.markDeliveryErr
+}
+
+func (f *fakeAPI) GetServers(_ context.Context) (*api.ServersResponse, error) {
+	f.serversCalls++
+	return f.serversResponse, f.serversErr
+}
+
+func (f *fakeAPI) UnlinkUser(_ context.Context, telegramID int64) (*api.UnlinkUserResponse, error) {
+	f.unlinkCalls++
+	f.unlinkTelegramID = telegramID
+	return f.unlinkResponse, f.unlinkErr
 }
 
 type sentMessage struct {
