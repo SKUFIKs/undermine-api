@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // IssueCodeRequest asks UnderMineApi to issue a one-time code for a deep-link challenge.
 type IssueCodeRequest struct {
@@ -269,4 +272,60 @@ type UnlinkUserResponse struct {
 	Username             string `json:"username"`
 	RealName             string `json:"realName"`
 	VerificationRequired bool   `json:"verificationRequired"`
+}
+
+// LeaseNotificationsRequest asks the API for a batch of notifications.
+type LeaseNotificationsRequest struct {
+	Limit        int `json:"limit"`
+	LeaseSeconds int `json:"leaseSeconds"`
+}
+
+// NotificationItem is one leased outbox row with its raw JSON payload.
+type NotificationItem struct {
+	ID        int64           `json:"id"`
+	ChatID    int64           `json:"chatId"`
+	EventType string          `json:"eventType"`
+	Payload   json.RawMessage `json:"payload"`
+	Attempts  int             `json:"attempts"`
+	CreatedAt time.Time       `json:"createdAt"`
+}
+
+// LeaseNotificationsResponse contains the leased notification batch.
+type LeaseNotificationsResponse struct {
+	Items []NotificationItem `json:"items"`
+}
+
+// NotificationAckResult reports the delivery outcome for one leased notification.
+type NotificationAckResult struct {
+	ID                int64  `json:"id"`
+	Outcome           string `json:"outcome"`
+	RetryAfterSeconds int    `json:"retryAfterSeconds,omitempty"`
+	Error             string `json:"error,omitempty"`
+}
+
+// AckNotificationsRequest acknowledges a processed batch.
+type AckNotificationsRequest struct {
+	Results []NotificationAckResult `json:"results"`
+}
+
+// AckNotificationsResponse reports how many leased rows were updated.
+type AckNotificationsResponse struct {
+	Processed int `json:"processed"`
+}
+
+// NotificationPrefs is the player's personal notification subscription state.
+type NotificationPrefs struct {
+	Username        string `json:"username"`
+	RealName        string `json:"realName"`
+	LoginNewIP      bool   `json:"loginNewIp"`
+	PasswordChanged bool   `json:"passwordChanged"`
+	BanEvents       bool   `json:"banEvents"`
+	IsBotBlocked    bool   `json:"isBotBlocked"`
+}
+
+// UpdateNotificationPrefsRequest updates only the supplied subscription flags.
+type UpdateNotificationPrefsRequest struct {
+	LoginNewIP      *bool `json:"loginNewIp,omitempty"`
+	PasswordChanged *bool `json:"passwordChanged,omitempty"`
+	BanEvents       *bool `json:"banEvents,omitempty"`
 }

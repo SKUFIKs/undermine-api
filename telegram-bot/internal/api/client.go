@@ -348,3 +348,49 @@ func (c *Client) UnlinkUser(ctx context.Context, telegramID int64) (*UnlinkUserR
 	}
 	return &response, nil
 }
+
+// LeaseNotifications claims a batch of pending or lease-expired outbox rows.
+func (c *Client) LeaseNotifications(ctx context.Context, limit, leaseSeconds int) (*LeaseNotificationsResponse, error) {
+	var response LeaseNotificationsResponse
+	request := LeaseNotificationsRequest{Limit: limit, LeaseSeconds: leaseSeconds}
+	if err := c.do(ctx, http.MethodPost, "lease_notifications",
+		"/api/internal/v1/telegram/notifications/lease", request, &response); err != nil {
+		return nil, fmt.Errorf("lease notifications: %w", err)
+	}
+	return &response, nil
+}
+
+// AckNotifications acknowledges the outcomes of a leased notification batch.
+func (c *Client) AckNotifications(ctx context.Context, results []NotificationAckResult) (*AckNotificationsResponse, error) {
+	var response AckNotificationsResponse
+	request := AckNotificationsRequest{Results: results}
+	if err := c.do(ctx, http.MethodPost, "ack_notifications",
+		"/api/internal/v1/telegram/notifications/ack", request, &response); err != nil {
+		return nil, fmt.Errorf("ack notifications: %w", err)
+	}
+	return &response, nil
+}
+
+// GetNotificationPrefs returns a player's Telegram notification subscriptions.
+func (c *Client) GetNotificationPrefs(ctx context.Context, telegramID int64) (*NotificationPrefs, error) {
+	var response NotificationPrefs
+	path := "/api/internal/v1/telegram/users/" + strconv.FormatInt(telegramID, 10) + "/notifications"
+	if err := c.do(ctx, http.MethodGet, "get_notification_prefs", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get notification prefs: %w", err)
+	}
+	return &response, nil
+}
+
+// UpdateNotificationPrefs updates selected notification subscription flags.
+func (c *Client) UpdateNotificationPrefs(
+	ctx context.Context,
+	telegramID int64,
+	request UpdateNotificationPrefsRequest,
+) (*NotificationPrefs, error) {
+	var response NotificationPrefs
+	path := "/api/internal/v1/telegram/users/" + strconv.FormatInt(telegramID, 10) + "/notifications"
+	if err := c.do(ctx, http.MethodPatch, "update_notification_prefs", path, request, &response); err != nil {
+		return nil, fmt.Errorf("update notification prefs: %w", err)
+	}
+	return &response, nil
+}

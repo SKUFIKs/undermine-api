@@ -33,6 +33,8 @@ namespace UnderMineApi.Data
         public DbSet<ClientReport> ClientReports => Set<ClientReport>();
         public DbSet<ClientReportFile> ClientReportFiles => Set<ClientReportFile>();
         public DbSet<TelegramVerification> TelegramVerifications => Set<TelegramVerification>();
+        public DbSet<TelegramNotification> TelegramNotifications => Set<TelegramNotification>();
+        public DbSet<TelegramNotificationPrefs> TelegramNotificationPrefs => Set<TelegramNotificationPrefs>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -360,6 +362,49 @@ namespace UnderMineApi.Data
                 entity.Property(e => e.ContentType).HasMaxLength(100);
                 entity.Property(e => e.Sha256).HasMaxLength(64);
                 entity.HasIndex(e => e.ReportId);
+            });
+
+            modelBuilder.Entity<TelegramNotification>(entity =>
+            {
+                entity.ToTable("telegram_notifications");
+                entity.HasKey(n => n.Id);
+                entity.Property(n => n.EventType).HasMaxLength(64).IsRequired();
+                entity.Property(n => n.PayloadJson).HasColumnType("text").IsRequired();
+                entity.Property(n => n.Status)
+                    .HasMaxLength(16)
+                    .HasDefaultValue(TelegramNotificationStatuses.Pending)
+                    .IsRequired();
+                entity.Property(n => n.Attempts).HasDefaultValue(0);
+                entity.Property(n => n.DedupKey).HasMaxLength(128);
+                entity.Property(n => n.LastError).HasMaxLength(500);
+
+                entity.HasIndex(n => new { n.Status, n.NextAttemptAt });
+                entity.HasIndex(n => new { n.Status, n.LeasedUntil });
+                entity.HasIndex(n => n.ProcessedAt);
+                entity.HasIndex(n => n.DedupKey)
+                    .IsUnique()
+                    .HasFilter("dedup_key IS NOT NULL AND status IN ('pending', 'leased')");
+
+                entity.HasOne<UserAccount>()
+                    .WithMany()
+                    .HasForeignKey(n => n.UserId)
+                    .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            modelBuilder.Entity<TelegramNotificationPrefs>(entity =>
+            {
+                entity.ToTable("telegram_notification_prefs");
+                entity.HasKey(p => p.UserId);
+                entity.Property(p => p.LoginNewIp).HasDefaultValue(true);
+                entity.Property(p => p.PasswordChanged).HasDefaultValue(true);
+                entity.Property(p => p.BanEvents).HasDefaultValue(true);
+                entity.Property(p => p.IsBotBlocked).HasDefaultValue(false);
+                entity.Property(p => p.UpdatedAt).IsRequired();
+
+                entity.HasOne<UserAccount>()
+                    .WithMany()
+                    .HasForeignKey(p => p.UserId)
+                    .OnDelete(DeleteBehavior.Cascade);
             });
 
             modelBuilder.Entity<TelegramVerification>(entity =>

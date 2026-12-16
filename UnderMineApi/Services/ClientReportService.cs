@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using UnderMineApi.Data;
 using UnderMineApi.DTOs;
 using UnderMineApi.Models;
+using UnderMineApi.Services.Telegram;
 
 namespace UnderMineApi.Services;
 
@@ -51,11 +52,16 @@ public sealed class ClientReportService
 
     private readonly AppDbContext _context;
     private readonly ILogger<ClientReportService> _logger;
+    private readonly TelegramNotificationService? _notifications;
 
-    public ClientReportService(AppDbContext context, ILogger<ClientReportService> logger)
+    public ClientReportService(
+        AppDbContext context,
+        ILogger<ClientReportService> logger,
+        TelegramNotificationService? notifications = null)
     {
         _context = context;
         _logger = logger;
+        _notifications = notifications;
     }
 
     public async Task<long> CreateAsync(
@@ -188,8 +194,27 @@ public sealed class ClientReportService
             });
         }
 
-        _context.ClientReports.Add(report);
-        await _context.SaveChangesAsync(cancellationToken);
+        if (_notifications != null && _notifications.Enabled)
+        {
+            var username = userId.HasValue
+                ? await _context.McAuthAccounts
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId.Value)
+                    .Select(u => u.Username)
+                    .FirstOrDefaultAsync(cancellationToken)
+                : null;
+
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+            _context.ClientReports.Add(report);
+            await _context.SaveChangesAsync(cancellationToken);
+            await _notifications.NotifyReportCreatedAsync(report, username, now, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        else
+        {
+            _context.ClientReports.Add(report);
+            await _context.SaveChangesAsync(cancellationToken);
+        }
 
         // Never log the title/summary: they can contain player-provided text.
         _logger.LogInformation(

@@ -113,7 +113,10 @@ func TestParseCallbackRoute(t *testing.T) {
 		{"profile:open", "profile", "open", "", "profile", "open"},
 		{"servers:open", "servers", "open", "", "servers", "open"},
 		{"servers:refresh", "servers", "refresh", "", "servers", "refresh"},
-		{"notify:stub", "notify", "stub", "", "notify", "stub"},
+		{"notify:open", "notify", "open", "", "notify", "open"},
+		{"notify:toggle:login_new_ip", "notify", "toggle", "login_new_ip", "notify", "toggle"},
+		{"notify:toggle:password_changed", "notify", "toggle", "password_changed", "notify", "toggle"},
+		{"notify:toggle:ban_events", "notify", "toggle", "ban_events", "notify", "toggle"},
 		{"unlink:ask", "unlink", "ask", "", "unlink", "ask"},
 		{"unlink:confirm", "unlink", "confirm", "", "unlink", "confirm"},
 		{"unlink:cancel", "unlink", "cancel", "", "unlink", "cancel"},
@@ -151,9 +154,34 @@ func TestParseCallbackRoute(t *testing.T) {
 		}
 	}
 
-	module, action := CallbackRoute{Module: "dl", Action: "raw-secret"}.MetricLabels()
+	module, action := CallbackRoute{Module: "notify", Action: "toggle", Arg: "raw-secret"}.MetricLabels()
+	if module != "unknown" || action != "unknown" {
+		t.Fatalf("invalid notify toggle labels = %q/%q, want unknown/unknown", module, action)
+	}
+
+	module, action = CallbackRoute{Module: "dl", Action: "raw-secret"}.MetricLabels()
 	if module != "unknown" || action != "unknown" {
 		t.Fatalf("unknown route labels = %q/%q", module, action)
+	}
+}
+
+func TestCallbackRouterRegistersSettingsRoutes(t *testing.T) {
+	t.Parallel()
+
+	handler := handlers.New(nil, nil, discardLogger(), nil)
+	router := newCallbackRouter(handler, &fakeCallbackMessenger{}, metrics.New(), discardLogger())
+	for _, data := range []string{
+		"notify:open",
+		"notify:toggle:login_new_ip",
+		"notify:toggle:password_changed",
+		"notify:toggle:ban_events",
+	} {
+		if _, ok := router.routes[data]; !ok {
+			t.Fatalf("callback route %q is not registered", data)
+		}
+	}
+	if _, ok := router.routes["notify:stub"]; ok {
+		t.Fatal("notify:stub must not be registered anymore")
 	}
 }
 
@@ -389,7 +417,7 @@ func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
 	for _, command := range withoutSupport {
 		got = append(got, command.Command)
 	}
-	want := []string{"download", "servers", "profile", "unlink", "help"}
+	want := []string{"download", "servers", "profile", "settings", "unlink", "help"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands without support = %v, want %v", got, want)
 	}
@@ -399,7 +427,7 @@ func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
 	for _, command := range withSupport {
 		got = append(got, command.Command)
 	}
-	want = []string{"download", "servers", "profile", "support", "unlink", "help"}
+	want = []string{"download", "servers", "profile", "settings", "support", "unlink", "help"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands with support = %v, want %v", got, want)
 	}

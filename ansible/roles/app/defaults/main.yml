@@ -72,6 +72,10 @@ app_bot_support_group_id: 0
 app_bot_support_thread_id: 0
 app_bot_support_fsm_ttl: "10m"
 app_bot_servers_refresh_cooldown: "5s"
+app_bot_notifications_enabled: true
+app_bot_notifications_poll_interval: "3s"
+app_bot_notifications_batch_size: 20
+app_bot_notifications_global_rps: 20
 app_bot_env_extra: {}
 
 app_bot_health_url: "http://127.0.0.1:9091/healthz"

@@ -68,6 +68,14 @@ type fakeAPI struct {
 	unlinkErr            error
 	unlinkCalls          int
 	unlinkTelegramID     int64
+	prefs                *api.NotificationPrefs
+	prefsErr             error
+	updatedPrefs         *api.NotificationPrefs
+	updatePrefsErr       error
+	getPrefsCalls        int
+	updatePrefsCalls     int
+	lastPrefsRequest     api.UpdateNotificationPrefsRequest
+	lastPrefsTelegramID  int64
 }
 
 func (f *fakeAPI) IssueCode(_ context.Context, request api.IssueCodeRequest) (*api.IssueCodeResponse, error) {
@@ -186,6 +194,23 @@ func (f *fakeAPI) UnlinkUser(_ context.Context, telegramID int64) (*api.UnlinkUs
 	f.unlinkCalls++
 	f.unlinkTelegramID = telegramID
 	return f.unlinkResponse, f.unlinkErr
+}
+
+func (f *fakeAPI) GetNotificationPrefs(_ context.Context, telegramID int64) (*api.NotificationPrefs, error) {
+	f.getPrefsCalls++
+	f.lastPrefsTelegramID = telegramID
+	return f.prefs, f.prefsErr
+}
+
+func (f *fakeAPI) UpdateNotificationPrefs(
+	_ context.Context,
+	telegramID int64,
+	request api.UpdateNotificationPrefsRequest,
+) (*api.NotificationPrefs, error) {
+	f.updatePrefsCalls++
+	f.lastPrefsTelegramID = telegramID
+	f.lastPrefsRequest = request
+	return f.updatedPrefs, f.updatePrefsErr
 }
 
 type sentMessage struct {

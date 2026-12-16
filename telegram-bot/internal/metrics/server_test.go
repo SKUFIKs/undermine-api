@@ -20,8 +20,14 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 	collector.Callback("dl", "raw-secret", "success")
 	collector.Callback("servers", "refresh", "cooldown")
 	collector.Callback("unlink", "confirm", "success")
+	collector.Callback("notify", "open", "success")
+	collector.Callback("notify", "toggle", "success")
 	collector.SupportEvent("create", "success")
 	collector.SupportEvent("raw-secret", "something")
+	collector.Notification("server.down", "sent")
+	collector.Notification("raw-secret", "raw-result")
+	collector.NotificationLag(2.5)
+	collector.NotificationLag(-1)
 	server := NewServer("127.0.0.1:0", collector, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	health := httptest.NewRecorder()
@@ -52,12 +58,19 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 		`action="confirm"`,
 		`action="unknown"`,
 		`platform="menu"`,
+		`module="notify"`,
+		`action="toggle"`,
+		"undermine_tg_bot_notifications_total",
+		"undermine_tg_bot_notification_lag_seconds",
+		`event_type="server.down"`,
+		`result="sent"`,
+		`event_type="unknown"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics body does not contain %q", want)
 		}
 	}
-	for _, unwanted := range []string{"not-a-real-platform", "raw-secret"} {
+	for _, unwanted := range []string{"not-a-real-platform", "raw-secret", "raw-result"} {
 		if strings.Contains(body, unwanted) {
 			t.Fatalf("metrics body leaked unexpected label %q", unwanted)
 		}

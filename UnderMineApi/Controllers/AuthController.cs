@@ -36,6 +36,7 @@ public class AuthController : ControllerBase
     private readonly IPasswordHasher _passwordHasher;
     private readonly ITelegramVerificationService _telegram;
     private readonly IOptions<TelegramBotOptions> _telegramOptions;
+    private readonly TelegramNotificationService? _notifications;
 
     // Real BCrypt hash used to keep the "unknown user" path as slow as a real login attempt,
     // so user enumeration by response time is not practical.
@@ -51,7 +52,8 @@ public class AuthController : ControllerBase
         IOptions<RegistrationOptions> registrationOptions,
         IPasswordHasher passwordHasher,
         ITelegramVerificationService telegram,
-        IOptions<TelegramBotOptions> telegramOptions)
+        IOptions<TelegramBotOptions> telegramOptions,
+        TelegramNotificationService? notifications = null)
     {
         _context = context;
         _logger = logger;
@@ -62,6 +64,7 @@ public class AuthController : ControllerBase
         _passwordHasher = passwordHasher;
         _telegram = telegram;
         _telegramOptions = telegramOptions;
+        _notifications = notifications;
     }
 
     [HttpPost("register")]
@@ -398,7 +401,35 @@ public class AuthController : ControllerBase
                 }
 
                 var loginAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                await _userService.RecordLoginAsync(dbUser, ip, loginAt, HttpContext.RequestAborted);
+                var ct = HttpContext.RequestAborted;
+
+                if (_notifications != null && _notifications.Enabled)
+                {
+                    var notifyNewIp = false;
+                    if (!string.IsNullOrWhiteSpace(ip))
+                    {
+                        var hasHistory = await _context.UserIpHistory
+                            .AsNoTracking()
+                            .AnyAsync(h => h.UserId == dbUser.Id, ct);
+                        if (hasHistory)
+                        {
+                            var knownIp = await _context.UserIpHistory
+                                .AsNoTracking()
+                                .AnyAsync(h => h.UserId == dbUser.Id && h.Ip == ip, ct);
+                            notifyNewIp = !knownIp;
+                        }
+                    }
+
+                    await using var transaction = await _context.Database.BeginTransactionAsync(ct);
+                    await _userService.RecordLoginAsync(dbUser, ip, loginAt, ct);
+                    if (notifyNewIp)
+                        await _notifications.NotifyLoginNewIpAsync(dbUser, ip, loginAt, ct);
+                    await transaction.CommitAsync(ct);
+                }
+                else
+                {
+                    await _userService.RecordLoginAsync(dbUser, ip, loginAt, ct);
+                }
 
                 var token = _jwtService.GenerateToken(dbUser);
 

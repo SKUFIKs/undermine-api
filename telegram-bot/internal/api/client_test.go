@@ -622,3 +622,101 @@ func TestServersUnlinkAndExtendedProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestNotificationEndpointsAndMetrics(t *testing.T) {
+	t.Parallel()
+
+	observer := &fakeObserver{}
+	var sawLease, sawAck, sawPatch bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Internal-Token") != testToken {
+			t.Errorf("missing internal token")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/internal/v1/telegram/notifications/lease":
+			sawLease = true
+			var request LeaseNotificationsRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Errorf("decode lease request: %v", err)
+			}
+			if request.Limit != 20 || request.LeaseSeconds != 60 {
+				t.Errorf("lease request = %+v", request)
+			}
+			_, _ = w.Write([]byte(`{"items":[{"id":1042,"chatId":-100500,"eventType":"auth.login_new_ip","payload":{"username":"steve","ip":"203.0.113.42"},"attempts":0,"createdAt":"2026-12-16T14:05:00Z"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/internal/v1/telegram/notifications/ack":
+			sawAck = true
+			var request AckNotificationsRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Errorf("decode ack request: %v", err)
+			}
+			if len(request.Results) != 2 || request.Results[0].Outcome != "sent" ||
+				request.Results[1].Outcome != "retry" || request.Results[1].RetryAfterSeconds != 30 {
+				t.Errorf("ack request = %+v", request)
+			}
+			_, _ = w.Write([]byte(`{"processed":2}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/internal/v1/telegram/users/777/notifications":
+			_, _ = w.Write([]byte(`{"username":"steve","realName":"Steve","loginNewIp":true,"passwordChanged":false,"banEvents":true,"isBotBlocked":false}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/internal/v1/telegram/users/777/notifications":
+			sawPatch = true
+			var request map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Errorf("decode prefs request: %v", err)
+			}
+			if request["loginNewIp"] != false || len(request) != 1 {
+				t.Errorf("prefs request = %+v", request)
+			}
+			_, _ = w.Write([]byte(`{"username":"steve","realName":"Steve","loginNewIp":false,"passwordChanged":false,"banEvents":true,"isBotBlocked":false}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewClient(server.URL, testToken, time.Second, observer)
+	leased, err := client.LeaseNotifications(context.Background(), 20, 60)
+	if err != nil || len(leased.Items) != 1 {
+		t.Fatalf("LeaseNotifications = %+v err=%v", leased, err)
+	}
+	item := leased.Items[0]
+	if item.ID != 1042 || item.ChatID != -100500 || item.EventType != "auth.login_new_ip" ||
+		len(item.Payload) == 0 || item.CreatedAt.IsZero() {
+		t.Fatalf("unexpected notification item: %+v", item)
+	}
+
+	ack, err := client.AckNotifications(context.Background(), []NotificationAckResult{
+		{ID: 1042, Outcome: "sent"},
+		{ID: 1043, Outcome: "retry", RetryAfterSeconds: 30, Error: "telegram_429"},
+	})
+	if err != nil || ack.Processed != 2 {
+		t.Fatalf("AckNotifications = %+v err=%v", ack, err)
+	}
+
+	prefs, err := client.GetNotificationPrefs(context.Background(), 777)
+	if err != nil || prefs.Username != "steve" || !prefs.LoginNewIP || prefs.PasswordChanged {
+		t.Fatalf("GetNotificationPrefs = %+v err=%v", prefs, err)
+	}
+	flag := false
+	updated, err := client.UpdateNotificationPrefs(context.Background(), 777, UpdateNotificationPrefsRequest{LoginNewIP: &flag})
+	if err != nil || updated.LoginNewIP {
+		t.Fatalf("UpdateNotificationPrefs = %+v err=%v", updated, err)
+	}
+	if !sawLease || !sawAck || !sawPatch {
+		t.Fatalf("missing requests: lease=%v ack=%v patch=%v", sawLease, sawAck, sawPatch)
+	}
+
+	for _, endpoint := range []string{
+		"lease_notifications", "ack_notifications", "get_notification_prefs", "update_notification_prefs",
+	} {
+		found := false
+		for _, req := range observer.requests {
+			if req.endpoint == endpoint && req.status == "200" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("endpoint %q missing from %+v", endpoint, observer.requests)
+		}
+	}
+}

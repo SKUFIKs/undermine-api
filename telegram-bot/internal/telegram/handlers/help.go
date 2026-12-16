@@ -12,6 +12,7 @@ const helpMessage = "Команды:\n" +
 	"/download — скачать клиент\n" +
 	"/servers — статус игровых серверов\n" +
 	"/profile — профиль\n" +
+	"/settings — настройка уведомлений\n" +
 	"/support — обратиться в техподдержку\n" +
 	"/unlink — отвязать Telegram\n" +
 	"/start — подтверждение аккаунта\n" +
@@ -54,7 +55,7 @@ func (h *Handler) Default(ctx context.Context, b *bot.Bot, update *models.Update
 	}
 
 	const text = "Неизвестная команда.\n\n" +
-		"Доступные команды: /download, /servers, /profile, /support, /unlink, /start, /help."
+		"Доступные команды: /download, /servers, /profile, /settings, /support, /unlink, /start, /help."
 
 	h.send(ctx, message.Chat.ID, text, commandUnknown, "user_error")
 }

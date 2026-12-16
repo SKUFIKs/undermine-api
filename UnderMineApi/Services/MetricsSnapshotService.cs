@@ -145,6 +145,13 @@ public sealed class MetricsSnapshotService : BackgroundService
                 .AsNoTracking()
                 .CountAsync(t => t.Status == UnderMineApi.Models.SupportTicketStatuses.Open, ct));
 
+            AppMetrics.SetTelegramNotificationsPending(await db.TelegramNotifications
+                .AsNoTracking()
+                .CountAsync(n => n.Status == UnderMineApi.Models.TelegramNotificationStatuses.Pending, ct));
+            AppMetrics.SetTelegramNotificationsFailed(await db.TelegramNotifications
+                .AsNoTracking()
+                .CountAsync(n => n.Status == UnderMineApi.Models.TelegramNotificationStatuses.Failed, ct));
+
             var permissionCounts = await db.RolePermissions
                 .AsNoTracking()
                 .GroupBy(p => p.Role)

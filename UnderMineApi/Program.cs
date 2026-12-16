@@ -184,6 +184,8 @@ try
     // has no database access; every decision is made here.
     builder.Services.AddScoped<ITelegramVerificationService, TelegramVerificationService>();
     builder.Services.AddScoped<TelegramSupportService>();
+    builder.Services.AddScoped<TelegramNotificationService>();
+    builder.Services.AddSingleton<ServerAlertState>();
     builder.Services.AddScoped<InternalBotAuthFilter>();
     builder.Services.AddHostedService<TelegramVerificationCleanupService>();
 

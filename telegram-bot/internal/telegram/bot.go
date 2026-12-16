@@ -304,6 +304,7 @@ func New(
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/servers", bot.MatchTypePrefix, handler.Servers)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/support", bot.MatchTypePrefix, handler.Support)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/profile", bot.MatchTypePrefix, handler.Profile)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/settings", bot.MatchTypePrefix, handler.Settings)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/unlink", bot.MatchTypePrefix, handler.Unlink)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/admin", bot.MatchTypePrefix, handler.Admin)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/cancel", bot.MatchTypePrefix, handler.Cancel)
@@ -341,6 +342,7 @@ func botCommands(supportGroupID int64) []models.BotCommand {
 		{Command: "download", Description: "Скачать клиент"},
 		{Command: "servers", Description: "Статус серверов"},
 		{Command: "profile", Description: "Профиль игрока"},
+		{Command: "settings", Description: "Настройка уведомлений"},
 	}
 	if supportGroupID != 0 {
 		commands = append(commands, models.BotCommand{Command: "support", Description: "Техподдержка"})

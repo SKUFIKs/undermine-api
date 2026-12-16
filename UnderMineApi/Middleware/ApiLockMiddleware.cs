@@ -41,6 +41,15 @@ namespace UnderMineApi.Middleware
                 return;
             }
 
+            // The notification worker must keep draining server/build alerts during maintenance.
+            var requestPath = context.Request.Path.Value;
+            if (string.Equals(requestPath, "/api/internal/v1/telegram/notifications/lease", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(requestPath, "/api/internal/v1/telegram/notifications/ack", StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context);
+                return;
+            }
+
             // Authenticated admins bypass the lock. Without this the admin panel could not
             // be used to switch maintenance off again.
             if (context.User?.Identity?.IsAuthenticated == true && context.User.IsInRole("admin"))

@@ -28,6 +28,10 @@ type Config struct {
 	SupportThreadID        int64         `env:"SUPPORT_THREAD_ID" envDefault:"0"`
 	SupportFSMTTL          time.Duration `env:"SUPPORT_FSM_TTL" envDefault:"10m"`
 	ServersRefreshCooldown time.Duration `env:"SERVERS_REFRESH_COOLDOWN" envDefault:"5s"`
+	NotificationsEnabled   bool          `env:"NOTIFICATIONS_ENABLED" envDefault:"true"`
+	NotificationsPoll      time.Duration `env:"NOTIFICATIONS_POLL_INTERVAL" envDefault:"3s"`
+	NotificationsBatchSize int           `env:"NOTIFICATIONS_BATCH_SIZE" envDefault:"20"`
+	NotificationsGlobalRPS int           `env:"NOTIFICATIONS_GLOBAL_RPS" envDefault:"20"`
 }
 
 // Load reads an optional .env file and then parses the process environment.
@@ -108,6 +112,18 @@ func (c *Config) Validate() error {
 
 	if c.ServersRefreshCooldown < 0 {
 		return errors.New("SERVERS_REFRESH_COOLDOWN cannot be negative")
+	}
+
+	if c.NotificationsPoll <= 0 {
+		return errors.New("NOTIFICATIONS_POLL_INTERVAL must be greater than zero")
+	}
+
+	if c.NotificationsBatchSize < 1 || c.NotificationsBatchSize > 50 {
+		return errors.New("NOTIFICATIONS_BATCH_SIZE must be between 1 and 50")
+	}
+
+	if c.NotificationsGlobalRPS <= 0 {
+		return errors.New("NOTIFICATIONS_GLOBAL_RPS must be greater than zero")
 	}
 
 	c.LogLevel = strings.ToLower(strings.TrimSpace(c.LogLevel))

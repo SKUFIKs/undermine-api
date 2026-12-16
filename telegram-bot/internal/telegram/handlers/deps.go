@@ -37,6 +37,8 @@ type VerificationAPI interface {
 	MarkSupportReplyDelivered(ctx context.Context, ticketID int, messageID int64, actorTelegramID int64, delivered bool) (*api.SupportDeliveryUpdateResponse, error)
 	GetServers(ctx context.Context) (*api.ServersResponse, error)
 	UnlinkUser(ctx context.Context, telegramID int64) (*api.UnlinkUserResponse, error)
+	GetNotificationPrefs(ctx context.Context, telegramID int64) (*api.NotificationPrefs, error)
+	UpdateNotificationPrefs(ctx context.Context, telegramID int64, request api.UpdateNotificationPrefsRequest) (*api.NotificationPrefs, error)
 }
 
 // Messenger sends HTML-formatted text/media to Telegram chats and edits messages.

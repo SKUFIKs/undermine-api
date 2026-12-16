@@ -5,6 +5,7 @@ using UnderMineApi.Data;
 using UnderMineApi.Domain.Entities;
 using UnderMineApi.DTOs;
 using UnderMineApi.Metrics;
+using UnderMineApi.Models;
 using UnderMineApi.Options;
 using UnderMineApi.Services.Interfaces;
 
@@ -443,6 +444,14 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
         user.TelegramLinkedAt = nowUnix;
         user.IsTelegramVerified = true;
 
+        var prefs = await _context.TelegramNotificationPrefs
+            .FirstOrDefaultAsync(p => p.UserId == user.Id, cancellationToken);
+        if (prefs != null)
+        {
+            prefs.IsBotBlocked = false;
+            prefs.UpdatedAt = now;
+        }
+
         try
         {
             // Saves the account plus the login IP history row inside the same transaction.
@@ -499,6 +508,13 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
 
         if (user == null)
             return null;
+
+        var prefsResetAt = DateTimeOffset.UtcNow;
+        await _context.TelegramNotificationPrefs
+            .Where(p => p.UserId == user.Id && p.IsBotBlocked)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(p => p.IsBotBlocked, false)
+                .SetProperty(p => p.UpdatedAt, prefsResetAt), cancellationToken);
 
         var ban = await GetActiveBanAsync(user.Id, cancellationToken);
         var totalBans = await _context.UserBans
@@ -616,6 +632,9 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
                 .ExecuteUpdateAsync(
                     setters => setters.SetProperty(v => v.ConsumedAt, nowUtc),
                     cancellationToken);
+
+            await TelegramNotificationService.MarkPendingUnlinkedAsync(
+                _context, user.Id, telegramId, nowUtc, cancellationToken);
 
             await _context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);

@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	notifyPlaceholderText = "Настройка уведомлений появится в следующем обновлении"
 	unlinkUnavailableText = "Отвязка Telegram недоступна во время блокировки аккаунта."
 	unlinkUnlinkedText    = "Ваш Telegram не привязан ни к одному аккаунту."
 	unlinkAlreadyText     = "Telegram уже отвязан."
@@ -84,7 +83,7 @@ func (h *Handler) startKeyboard(linked bool) *models.InlineKeyboardMarkup {
 func (h *Handler) profileKeyboard(profile *api.UserProfile) *models.InlineKeyboardMarkup {
 	rows := [][]models.InlineKeyboardButton{{
 		callbackButton("Серверы", "servers:open"),
-		callbackButton("Уведомления", "notify:stub"),
+		callbackButton("Уведомления", "notify:open"),
 	}}
 	second := []models.InlineKeyboardButton{callbackButton("Обновить", "profile:open")}
 	if profile != nil && !profile.IsBanned {
@@ -239,14 +238,6 @@ func (h *Handler) HandleUnlinkCallback(ctx context.Context, userID int64, action
 		}
 	}
 	return CallbackResult{Text: temporaryMessage, Result: "user_error"}
-}
-
-func (h *Handler) HandleNotifyStubCallback(_ int64) CallbackResult {
-	return CallbackResult{
-		SkipEdit:   true,
-		AnswerText: notifyPlaceholderText,
-		Result:     "success",
-	}
 }
 
 func emptyInlineKeyboard() *models.InlineKeyboardMarkup {

@@ -93,6 +93,16 @@ func (r CallbackRoute) MetricLabels() (string, string) {
 		}
 	}
 
+	if r.Module == "notify" {
+		switch {
+		case r.Action == "open" && r.Arg == "":
+			return "notify", "open"
+		case r.Action == "toggle" &&
+			(r.Arg == "login_new_ip" || r.Arg == "password_changed" || r.Arg == "ban_events"):
+			return "notify", "toggle"
+		}
+	}
+
 	if r.Arg == "" {
 		switch r.Module {
 		case "profile":
@@ -189,9 +199,15 @@ func newCallbackRouter(
 	router.register("servers:refresh", "servers", "refresh", func(ctx context.Context, userID int64) handlers.CallbackResult {
 		return handler.HandleServersCallback(ctx, userID, "refresh")
 	})
-	router.register("notify:stub", "notify", "stub", func(ctx context.Context, userID int64) handlers.CallbackResult {
-		return handler.HandleNotifyStubCallback(userID)
+	router.register("notify:open", "notify", "open", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleNotifyCallback(ctx, userID, "open", "")
 	})
+	for _, field := range []string{"login_new_ip", "password_changed", "ban_events"} {
+		field := field
+		router.register("notify:toggle:"+field, "notify", "toggle", func(ctx context.Context, userID int64) handlers.CallbackResult {
+			return handler.HandleNotifyCallback(ctx, userID, "toggle", field)
+		})
+	}
 	router.register("unlink:ask", "unlink", "ask", func(ctx context.Context, userID int64) handlers.CallbackResult {
 		return handler.HandleUnlinkCallback(ctx, userID, "ask")
 	})

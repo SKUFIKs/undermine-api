@@ -140,7 +140,7 @@ func TestProfileExtendedFieldsKeyboardAndUnlinked(t *testing.T) {
 	}
 	for _, button := range []struct{ label, data string }{
 		{"Серверы", "servers:open"},
-		{"Уведомления", "notify:stub"},
+		{"Уведомления", "notify:open"},
 		{"Обновить", "profile:open"},
 		{"Отвязать Telegram", "unlink:ask"},
 		{supportButtonLabel, "sup:start"},
@@ -309,15 +309,8 @@ func TestUnlinkTwoStepCancelConfirmAndErrors(t *testing.T) {
 	}
 }
 
-func TestNotifyStubAndUxStateCleanup(t *testing.T) {
+func TestUxStateCleanup(t *testing.T) {
 	t.Parallel()
-
-	handler, _, _, _ := newTestHandler()
-	stub := handler.HandleNotifyStubCallback(123)
-	if !stub.SkipEdit || stub.Result != "success" ||
-		stub.AnswerText != notifyPlaceholderText {
-		t.Fatalf("unexpected notify stub: %+v", stub)
-	}
 
 	store := newUXStateStore()
 	now := time.Date(2026, 12, 16, 16, 0, 0, 0, time.UTC)

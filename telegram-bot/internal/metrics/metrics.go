@@ -11,14 +11,16 @@ import (
 
 // Metrics owns an isolated Prometheus registry so tests can create independent instances.
 type Metrics struct {
-	registry       *prometheus.Registry
-	commands       *prometheus.CounterVec
-	callbacks      *prometheus.CounterVec
-	downloadsViews *prometheus.CounterVec
-	supportEvents  *prometheus.CounterVec
-	apiRequests    *prometheus.CounterVec
-	apiDuration    *prometheus.HistogramVec
-	panics         prometheus.Counter
+	registry        *prometheus.Registry
+	commands        *prometheus.CounterVec
+	callbacks       *prometheus.CounterVec
+	downloadsViews  *prometheus.CounterVec
+	supportEvents   *prometheus.CounterVec
+	notifications   *prometheus.CounterVec
+	notificationLag prometheus.Histogram
+	apiRequests     *prometheus.CounterVec
+	apiDuration     *prometheus.HistogramVec
+	panics          prometheus.Counter
 }
 
 // New creates and registers the bot business metrics in a fresh registry.
@@ -55,6 +57,20 @@ func New() *Metrics {
 			},
 			[]string{"action", "result"},
 		),
+		notifications: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "undermine_tg_bot_notifications_total",
+				Help: "Telegram notification delivery attempts grouped by event type and result.",
+			},
+			[]string{"event_type", "result"},
+		),
+		notificationLag: prometheus.NewHistogram(
+			prometheus.HistogramOpts{
+				Name:    "undermine_tg_bot_notification_lag_seconds",
+				Help:    "Lag from notification creation until the send attempt.",
+				Buckets: []float64{0.5, 1, 3, 5, 10, 30, 60, 300, 900, 3600},
+			},
+		),
 		apiRequests: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "undermine_tg_bot_api_requests_total",
@@ -83,6 +99,8 @@ func New() *Metrics {
 		m.callbacks,
 		m.downloadsViews,
 		m.supportEvents,
+		m.notifications,
+		m.notificationLag,
 		m.apiRequests,
 		m.apiDuration,
 		m.panics,
@@ -114,7 +132,7 @@ var (
 		"linux": {}, "manual": {}, "view": {}, "ask_on": {}, "ask_off": {},
 		"set_on": {}, "set_off": {}, "start": {}, "append": {}, "cancel": {},
 		"reply": {}, "close": {}, "refresh": {}, "stub": {}, "ask": {},
-		"confirm": {}, "unknown": {},
+		"confirm": {}, "toggle": {}, "unknown": {},
 	}
 	allowedCallbackResults = map[string]struct{}{
 		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {},
@@ -129,6 +147,14 @@ var (
 	}
 	allowedSupportResults = map[string]struct{}{
 		"success": {}, "user_blocked": {}, "cooldown": {}, "api_error": {}, "unknown": {},
+	}
+	allowedNotificationEvents = map[string]struct{}{
+		"auth.login_new_ip": {}, "auth.password_changed": {}, "account.banned": {},
+		"account.unbanned": {}, "server.down": {}, "server.up": {}, "server.low_tps": {},
+		"build.completed": {}, "build.failed": {}, "report.created": {}, "unknown": {},
+	}
+	allowedNotificationResults = map[string]struct{}{
+		"sent": {}, "retry": {}, "blocked": {}, "failed": {}, "unknown": {},
 	}
 )
 
@@ -176,6 +202,31 @@ func (m *Metrics) SupportEvent(action, result string) {
 		result = "unknown"
 	}
 	m.supportEvents.WithLabelValues(action, result).Inc()
+}
+
+// Notification records one notification delivery attempt with bounded labels.
+func (m *Metrics) Notification(eventType, result string) {
+	if m == nil {
+		return
+	}
+	if _, ok := allowedNotificationEvents[eventType]; !ok {
+		eventType = "unknown"
+	}
+	if _, ok := allowedNotificationResults[result]; !ok {
+		result = "unknown"
+	}
+	m.notifications.WithLabelValues(eventType, result).Inc()
+}
+
+// NotificationLag records seconds between notification creation and the send attempt.
+func (m *Metrics) NotificationLag(seconds float64) {
+	if m == nil {
+		return
+	}
+	if seconds < 0 {
+		seconds = 0
+	}
+	m.notificationLag.Observe(seconds)
 }
 
 // APIRequest records one internal API call status ("200", "401", "timeout", ...).

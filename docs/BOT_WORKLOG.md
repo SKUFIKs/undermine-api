@@ -97,3 +97,30 @@
 - `.\run-tests.ps1 -NoRestore` — 215 тестов пройдено.
 - `dotnet ef migrations has-pending-model-changes` — pending изменений модели нет.
 - `cd telegram-bot && go vet ./... && go test -v -race ./...` — пройдено.
+
+## Stage 2 — Подсистема уведомлений API → Bot
+
+Дата: 2026-12-16.
+
+### Серверная часть (`UnderMineApi`)
+
+- Добавлены модели и миграции `AddTelegramNotifications` (`telegram_notifications`) и `AddTelegramNotificationPrefs` (`telegram_notification_prefs`): `user_id` — `bigint` (`long?`/`long`), partial unique index по `dedup_key` для `pending/leased`, FK `SET NULL`/`CASCADE`, без backfill.
+- `TelegramNotificationService`: transactional outbox с сохранением через savepoint и отсоединением сущности при ошибке/уникальном конфликте (Warning не ломает основную операцию); `NormalizeDedupKey` ограничивает ключ 128 символами; lease с `FOR UPDATE SKIP LOCKED` для PostgreSQL и fallback для SQLite; ack с backoff `15s→60s→5m→15m→30m`, `max(backoff, Retry-After)`, переводом в `failed` по `NotificationMaxAttempts`, `blocked` для чата/пользователя и `is_bot_blocked=true` только при наличии `user_id` (групповой blocked логируется с `chat_id`).
+- `GET/PATCH /api/internal/v1/telegram/users/{telegramId}/notifications` с ленивыми дефолтами префов и сбросом `is_bot_blocked=false`; `GET /users/{telegramId}` и успешная привязка Telegram также сбрасывают флаг. `/unlink` переводит pending-уведомления пользователя в `failed` с `last_error="unlinked"`.
+- `ApiLockMiddleware` пропускает точные пути `notifications/lease` и `notifications/ack` во время техработ; пользовательские настройки остаются под `503 MAINTENANCE`.
+- События: `auth.login_new_ip` (только новый IP при непустой истории), `auth.password_changed` (`self`/`admin`), `account.banned`/`account.unbanned` (без `bannedBy` и доказательств), `server.down/up/low_tps` (singleton `ServerAlertState`, антифлаппинг, cooldown, сброс неактивных серверов), `build.completed`/финальный `build.failed` (ошибка ≤300), `report.created` (dedup `report.created:<reportId>`; в fallback-рассылке нескольким получателям добавляется `:<chatId>`).
+- Метрики API: `undermine_telegram_notifications_enqueued_total{event_type}`, gauges `undermine_telegram_notifications_pending`/`failed` в `MetricsSnapshotService`; retention-очистка финальных уведомлений добавлена в `TelegramVerificationCleanupService` (`NotificationRetentionDays=7`, `0` — выкл).
+
+### Клиентская часть (`telegram-bot`)
+
+- API-клиент: `LeaseNotifications`, `AckNotifications`, `GetNotificationPrefs`, `UpdateNotificationPrefs` с endpoint-метками `lease_notifications`, `ack_notifications`, `get_notification_prefs`, `update_notification_prefs`.
+- `internal/notifications`: безопасный HTML-рендер всех 10 типов с экранированием и обрезкой; pull-воркер `lease → rate limit → send → ack`; глобальный RPS + per-chat лимиты (ЛС 1/с, группа 1/3с) с TTL-очисткой карты; обработка `429/403/400/сеть/5xx`; graceful shutdown с `ack` по отправленным через фоновый контекст.
+- `/settings` и `notify:open`/`notify:toggle:*`: экран подписок, редактирование на месте, замена заглушки `notify:stub` в `/profile`; `SetMyCommands` дополнен `/settings` в порядке `/download, /servers, /profile, /settings, [/support], /unlink, /help`; `ChatScopeGuard` оставляет новые команды/callback только в ЛС.
+- Метрики бота: `undermine_tg_bot_notifications_total{event_type,result}`, `undermine_tg_bot_notification_lag_seconds`, callback labels `notify/open` и `notify/toggle`.
+- Конфиг/деплой: `NOTIFICATIONS_ENABLED`, `NOTIFICATIONS_POLL_INTERVAL`, `NOTIFICATIONS_BATCH_SIZE`, `NOTIFICATIONS_GLOBAL_RPS` в `config.Config`, `.env.example`, `deploy/.env.bot.example`, Ansible defaults/tasks/`bot.env.j2` и `bot_only_keys`; в примерах Vault/env добавлены `TelegramBot__*` (включая отдельный `AdminAlertChatId` для staging/production). На standby/DR `tg-bot` остаётся под профилем `failover-only` и не запускается вместе с API.
+
+### Проверка
+
+- `.\run-tests.ps1 -NoRestore` — 235 тестов пройдено.
+- `dotnet ef migrations has-pending-model-changes` — pending изменений модели нет.
+- `cd telegram-bot && go vet ./... && go test -v -race ./...` — пройдено.

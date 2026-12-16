@@ -2,9 +2,12 @@ using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using UnderMineApi.Data;
 using UnderMineApi.DTOs;
 using UnderMineApi.Models;
+using UnderMineApi.Options;
+using UnderMineApi.Services.Telegram;
 
 namespace UnderMineApi.Services;
 
@@ -21,6 +24,9 @@ public sealed class ServerStatusService
     private readonly IMinecraftServerPingService _ping;
     private readonly IMinecraftMetricsService _metrics;
     private readonly ILogger<ServerStatusService> _logger;
+    private readonly IOptions<TelegramBotOptions>? _telegramOptions;
+    private readonly ServerAlertState? _alertState;
+    private readonly TelegramNotificationService? _notifications;
     private readonly int _concurrency;
 
     public ServerStatusService(
@@ -28,12 +34,18 @@ public sealed class ServerStatusService
         IMinecraftServerPingService ping,
         IMinecraftMetricsService metrics,
         IConfiguration configuration,
-        ILogger<ServerStatusService> logger)
+        ILogger<ServerStatusService> logger,
+        IOptions<TelegramBotOptions>? telegramOptions = null,
+        ServerAlertState? alertState = null,
+        TelegramNotificationService? notifications = null)
     {
         _context = context;
         _ping = ping;
         _metrics = metrics;
         _logger = logger;
+        _telegramOptions = telegramOptions;
+        _alertState = alertState;
+        _notifications = notifications;
         _concurrency = Math.Clamp(
             configuration.GetValue("ServerPing:Concurrency", 4), 1, 16);
     }
@@ -65,6 +77,7 @@ public sealed class ServerStatusService
         _context.ServerMetricSamples.Add(CreateSample(serverId, status, ping, metrics, now));
 
         await _context.SaveChangesAsync(ct);
+        await RaiseNotificationsAsync(server, status, ping, metrics, now, ct);
         return ServerStatusDto.From(server, status, now);
     }
 
@@ -135,6 +148,17 @@ public sealed class ServerStatusService
 
         await _context.SaveChangesAsync(ct);
 
+        foreach (var server in servers)
+        {
+            if (!results.TryGetValue(server.Id, out var result) ||
+                !statuses.TryGetValue(server.Id, out var status))
+            {
+                continue;
+            }
+
+            await RaiseNotificationsAsync(server, status, result.Ping, result.Metrics, now, ct);
+        }
+
         if (failed > 0)
         {
             _logger.LogInformation(
@@ -143,6 +167,70 @@ public sealed class ServerStatusService
         }
 
         return new ServerPingCycleResult(servers.Count, online, failed);
+    }
+
+    private async Task RaiseNotificationsAsync(
+        ServerManifest server,
+        ServerStatus status,
+        MinecraftPingResult ping,
+        MinecraftMetricsResult? metrics,
+        long now,
+        CancellationToken ct)
+    {
+        if (_alertState == null || _notifications == null)
+            return;
+
+        if (!server.IsActive)
+        {
+            _alertState.Reset(server.Id);
+            return;
+        }
+
+        var options = _telegramOptions?.Value ?? new TelegramBotOptions();
+        var tracker = _alertState.GetTracker(server.Id);
+
+        var transition = tracker.ObservePing(
+            ping.IsOnline,
+            now,
+            status.LastSuccessAt,
+            options.ServerDownFailureThreshold);
+
+        if (transition.EmitDown)
+        {
+            await _notifications.NotifyServerDownAsync(
+                server, transition.LastSuccessAt, now, ct);
+        }
+
+        if (transition.EmitUp)
+        {
+            await _notifications.NotifyServerUpAsync(
+                server,
+                transition.OutageToken ?? now,
+                transition.DowntimeSeconds ?? 0,
+                status.LatencyMs,
+                now,
+                ct);
+        }
+
+        var hasMetricsSample = ping.IsOnline && metrics?.Success == true && metrics.Tps.HasValue;
+        var lowTps = tracker.ObserveTps(
+            hasMetricsSample,
+            metrics?.Tps,
+            options.ServerLowTpsThreshold,
+            options.ServerLowTpsSamples,
+            options.ServerLowTpsCooldownMinutes,
+            now,
+            out var triggeredAt);
+        if (lowTps)
+        {
+            await _notifications.NotifyServerLowTpsAsync(
+                server,
+                metrics?.Tps ?? status.Tps ?? 0,
+                status.Mspt,
+                status.PlayersOnline,
+                triggeredAt,
+                ct);
+        }
     }
 
     /// <summary>Current status of every active server, including "not checked yet".</summary>

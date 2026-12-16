@@ -159,6 +159,19 @@ public static class AppMetrics
         "undermine_telegram_support_tickets_open",
         "Number of open Telegram support tickets awaiting an admin reply.");
 
+    private static readonly Counter TelegramNotificationsEnqueuedCounter = PromMetrics.CreateCounter(
+        "undermine_telegram_notifications_enqueued_total",
+        "Telegram notification rows enqueued in the transactional outbox by event type.",
+        new[] { "event_type" });
+
+    private static readonly Gauge TelegramNotificationsPendingGauge = PromMetrics.CreateGauge(
+        "undermine_telegram_notifications_pending",
+        "Current number of Telegram notifications waiting for delivery.");
+
+    private static readonly Gauge TelegramNotificationsFailedGauge = PromMetrics.CreateGauge(
+        "undermine_telegram_notifications_failed",
+        "Current number of Telegram notifications in the terminal failed status.");
+
     private static readonly Gauge StorageUpGauge = PromMetrics.CreateGauge(
         "undermine_storage_up",
         "1 when the last S3/MinIO health probe succeeded, 0 otherwise.");
@@ -195,6 +208,19 @@ public static class AppMetrics
 
     public static void TelegramVerification(string action, string result) =>
         TelegramVerificationCounter.WithLabels(action, result).Inc();
+
+    public static void TelegramNotificationEnqueued(string eventType)
+    {
+        if (!UnderMineApi.Models.TelegramNotificationEventTypes.All.Contains(eventType))
+            eventType = "unknown";
+        TelegramNotificationsEnqueuedCounter.WithLabels(eventType).Inc();
+    }
+
+    public static void SetTelegramNotificationsPending(int count) =>
+        TelegramNotificationsPendingGauge.Set(count);
+
+    public static void SetTelegramNotificationsFailed(int count) =>
+        TelegramNotificationsFailedGauge.Set(count);
 
     public static void BuildEvent(string eventName, string type) =>
         BuildEventCounter.WithLabels(eventName, type).Inc();

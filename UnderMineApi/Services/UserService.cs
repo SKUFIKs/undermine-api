@@ -7,6 +7,7 @@ using UnderMineApi.Services.Interfaces;
 using UnderMineApi.Metrics;
 using UnderMineApi.Services.PasswordHasher;
 using UnderMineApi.Services.Security;
+using UnderMineApi.Services.Telegram;
 
 namespace UnderMineApi.Services
 {
@@ -20,6 +21,7 @@ namespace UnderMineApi.Services
         private readonly AdminAuditService _audit;
         private readonly IUserAccessService _access;
         private readonly IJwtService _jwtService;
+        private readonly TelegramNotificationService? _notifications;
 
         public UserService(
             AppDbContext context,
@@ -27,7 +29,8 @@ namespace UnderMineApi.Services
             ILogger<UserService> logger,
             AdminAuditService audit,
             IUserAccessService access,
-            IJwtService jwtService)
+            IJwtService jwtService,
+            TelegramNotificationService? notifications = null)
         {
             _context = context;
             _hasher = hasher;
@@ -35,6 +38,7 @@ namespace UnderMineApi.Services
             _audit = audit;
             _access = access;
             _jwtService = jwtService;
+            _notifications = notifications;
         }
 
         public async Task<object> GetPagedUsersAsync(int page, int pageSize, CancellationToken cancellationToken = default)
@@ -488,8 +492,10 @@ namespace UnderMineApi.Services
             if (evidence == null || evidence.Count == 0)
                 return (false, "EVIDENCE_REQUIRED");
 
-            var exists = await _context.McAuthAccounts.AsNoTracking().AnyAsync(u => u.Id == id, cancellationToken);
-            if (!exists) return (false, "USER_NOT_FOUND");
+            var user = await _context.McAuthAccounts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+            if (user == null) return (false, "USER_NOT_FOUND");
 
             await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
 
@@ -521,6 +527,13 @@ namespace UnderMineApi.Services
             }));
 
             await _context.SaveChangesAsync(cancellationToken);
+
+            if (_notifications != null)
+            {
+                await _notifications.NotifyAccountBannedAsync(
+                    user, ban.Id, cleanReason, request.ExpiresAt, nowUnix, cancellationToken);
+            }
+
             await transaction.CommitAsync(cancellationToken);
 
             AppMetrics.Ban("ban");
@@ -546,11 +559,34 @@ namespace UnderMineApi.Services
 
         public async Task<(bool Success, string? Error)> UnbanUserAsync(long id, string actor, CancellationToken cancellationToken = default)
         {
-            var activeBans = await _context.UserBans.Where(b => b.UserId == id && b.IsActive).ToListAsync(cancellationToken);
-            if (!activeBans.Any()) return (false, "USER_NOT_BANNED");
+            var user = await _context.McAuthAccounts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
+            var activeBans = await _context.UserBans
+                .Where(b => b.UserId == id && b.IsActive)
+                .ToListAsync(cancellationToken);
+            if (activeBans.Count == 0)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return (false, "USER_NOT_BANNED");
+            }
 
             foreach (var ban in activeBans) ban.IsActive = false;
             await _context.SaveChangesAsync(cancellationToken);
+
+            if (_notifications != null && user != null)
+            {
+                await _notifications.NotifyAccountUnbannedAsync(
+                    user,
+                    activeBans.Max(b => b.Id),
+                    DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
 
             AppMetrics.Ban("unban");
             _access.Invalidate(id);
@@ -568,9 +604,23 @@ namespace UnderMineApi.Services
             var user = await _context.McAuthAccounts.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
             if (user == null) return (false, "USER_NOT_FOUND");
 
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
             user.HashPassword = _hasher.HashPassword(newPassword);
             user.TokenVersion++;
             await _context.SaveChangesAsync(cancellationToken);
+
+            if (_notifications != null)
+            {
+                await _notifications.NotifyPasswordChangedAsync(
+                    user,
+                    "admin",
+                    user.TokenVersion,
+                    DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
             _access.Invalidate(id);
 
             _logger.LogInformation("Password for user {UserId} changed by {Actor}", id, actor);
@@ -597,9 +647,23 @@ namespace UnderMineApi.Services
             if (_hasher.VerifyPassword(newPassword, user.HashPassword))
                 return new ChangeOwnPasswordResult(false, "SAME_PASSWORD", "The new password must differ from the current one.", null, 0);
 
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
             user.HashPassword = _hasher.HashPassword(newPassword);
             user.TokenVersion++;
             await _context.SaveChangesAsync(cancellationToken);
+
+            if (_notifications != null)
+            {
+                await _notifications.NotifyPasswordChangedAsync(
+                    user,
+                    "self",
+                    user.TokenVersion,
+                    DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
             _access.Invalidate(user.Id);
 
             _logger.LogInformation("Password for user {UserId} changed by the user", userId);

@@ -77,6 +77,18 @@ func TestParseDefaultsAndNormalization(t *testing.T) {
 	if cfg.ServersRefreshCooldown != 5*time.Second {
 		t.Fatalf("ServersRefreshCooldown = %v, want 5s", cfg.ServersRefreshCooldown)
 	}
+	if !cfg.NotificationsEnabled {
+		t.Fatal("NotificationsEnabled = false, want true by default")
+	}
+	if cfg.NotificationsPoll != 3*time.Second {
+		t.Fatalf("NotificationsPoll = %v, want 3s", cfg.NotificationsPoll)
+	}
+	if cfg.NotificationsBatchSize != 20 {
+		t.Fatalf("NotificationsBatchSize = %d, want 20", cfg.NotificationsBatchSize)
+	}
+	if cfg.NotificationsGlobalRPS != 20 {
+		t.Fatalf("NotificationsGlobalRPS = %d, want 20", cfg.NotificationsGlobalRPS)
+	}
 }
 
 func TestParseCustomValues(t *testing.T) {
@@ -93,6 +105,10 @@ func TestParseCustomValues(t *testing.T) {
 	environment["SUPPORT_THREAD_ID"] = "42"
 	environment["SUPPORT_FSM_TTL"] = "15m"
 	environment["SERVERS_REFRESH_COOLDOWN"] = "2s"
+	environment["NOTIFICATIONS_ENABLED"] = "false"
+	environment["NOTIFICATIONS_POLL_INTERVAL"] = "7s"
+	environment["NOTIFICATIONS_BATCH_SIZE"] = "30"
+	environment["NOTIFICATIONS_GLOBAL_RPS"] = "10"
 
 	cfg, err := parseFromMap(environment)
 	if err != nil {
@@ -119,6 +135,18 @@ func TestParseCustomValues(t *testing.T) {
 	}
 	if cfg.ServersRefreshCooldown != 2*time.Second {
 		t.Fatalf("ServersRefreshCooldown=%v", cfg.ServersRefreshCooldown)
+	}
+	if cfg.NotificationsEnabled {
+		t.Fatal("NotificationsEnabled = true, want false")
+	}
+	if cfg.NotificationsPoll != 7*time.Second {
+		t.Fatalf("NotificationsPoll=%v, want 7s", cfg.NotificationsPoll)
+	}
+	if cfg.NotificationsBatchSize != 30 {
+		t.Fatalf("NotificationsBatchSize=%d, want 30", cfg.NotificationsBatchSize)
+	}
+	if cfg.NotificationsGlobalRPS != 10 {
+		t.Fatalf("NotificationsGlobalRPS=%d, want 10", cfg.NotificationsGlobalRPS)
 	}
 }
 
@@ -180,14 +208,17 @@ func TestParseRejectsInvalidNumericValues(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]string{
-		"API_TIMEOUT":              "0s",
-		"RATE_LIMIT_PER_MINUTE":    "0",
-		"METRICS_ADDR":             " ",
-		"LOG_LEVEL":                "verbose",
-		"LOG_FORMAT":               "yaml",
-		"SUPPORT_THREAD_ID":        "-1",
-		"SUPPORT_FSM_TTL":          "0s",
-		"SERVERS_REFRESH_COOLDOWN": "-1s",
+		"API_TIMEOUT":                 "0s",
+		"RATE_LIMIT_PER_MINUTE":       "0",
+		"METRICS_ADDR":                " ",
+		"LOG_LEVEL":                   "verbose",
+		"LOG_FORMAT":                  "yaml",
+		"SUPPORT_THREAD_ID":           "-1",
+		"SUPPORT_FSM_TTL":             "0s",
+		"SERVERS_REFRESH_COOLDOWN":    "-1s",
+		"NOTIFICATIONS_POLL_INTERVAL": "0s",
+		"NOTIFICATIONS_BATCH_SIZE":    "0",
+		"NOTIFICATIONS_GLOBAL_RPS":    "0",
 	}
 
 	for key, value := range tests {
@@ -202,6 +233,12 @@ func TestParseRejectsInvalidNumericValues(t *testing.T) {
 				t.Fatalf("expected an error for %s=%q", key, value)
 			}
 		})
+	}
+
+	tooLargeBatch := validEnvironment()
+	tooLargeBatch["NOTIFICATIONS_BATCH_SIZE"] = "51"
+	if _, err := parseFromMap(tooLargeBatch); err == nil {
+		t.Fatal("expected an error for NOTIFICATIONS_BATCH_SIZE=51")
 	}
 }
 

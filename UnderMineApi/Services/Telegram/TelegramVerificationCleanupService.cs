@@ -43,6 +43,8 @@ public sealed class TelegramVerificationCleanupService : BackgroundService
                     "TelegramBot:UnverifiedAccountRetentionHours", 24));
                 var supportRetentionDays = Math.Max(0, _configuration.GetValue(
                     "TelegramBot:SupportRetentionDays", 90));
+                var notificationRetentionDays = Math.Max(0, _configuration.GetValue(
+                    "TelegramBot:NotificationRetentionDays", 7));
 
                 var result = await CleanupAsync(
                     context,
@@ -50,15 +52,18 @@ public sealed class TelegramVerificationCleanupService : BackgroundService
                     retentionHours,
                     DateTime.UtcNow,
                     supportRetentionDays,
-                    stoppingToken);
+                    stoppingToken,
+                    notificationRetentionDays);
 
-                if (result.Challenges > 0 || result.Accounts > 0 || result.SupportTickets > 0)
+                if (result.Challenges > 0 || result.Accounts > 0 ||
+                    result.SupportTickets > 0 || result.Notifications > 0)
                 {
                     _logger.LogInformation(
-                        "Telegram cleanup removed {Challenges} challenge(s), {Accounts} unverified account(s) and {SupportTickets} support ticket(s)",
+                        "Telegram cleanup removed {Challenges} challenge(s), {Accounts} unverified account(s), {SupportTickets} support ticket(s) and {Notifications} notification(s)",
                         result.Challenges,
                         result.Accounts,
-                        result.SupportTickets);
+                        result.SupportTickets,
+                        result.Notifications);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -86,13 +91,14 @@ public sealed class TelegramVerificationCleanupService : BackgroundService
     /// Unverified accounts are removed only when verification is required and the configured
     /// retention is non-zero; confirmed accounts and administrators are never touched.
     /// </summary>
-    internal static async Task<(int Challenges, int Accounts, int SupportTickets)> CleanupAsync(
+    internal static async Task<(int Challenges, int Accounts, int SupportTickets, int Notifications)> CleanupAsync(
         AppDbContext context,
         bool verificationRequired,
         int unverifiedAccountRetentionHours,
         DateTime nowUtc,
         int supportRetentionDays = 0,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int notificationRetentionDays = 7)
     {
         var cutoff = nowUtc.AddHours(-ChallengeRetentionHours);
 
@@ -144,6 +150,33 @@ public sealed class TelegramVerificationCleanupService : BackgroundService
             }
         }
 
-        return (challenges, accounts, supportTickets);
+        var notifications = 0;
+        if (notificationRetentionDays > 0)
+        {
+            var notificationCutoff = new DateTimeOffset(nowUtc).AddDays(-notificationRetentionDays);
+            // SQLite (test provider) cannot compare DateTimeOffset in SQL; filter client-side.
+            var candidates = await context.TelegramNotifications
+                .AsNoTracking()
+                .Where(n => n.ProcessedAt != null &&
+                            (n.Status == UnderMineApi.Models.TelegramNotificationStatuses.Sent ||
+                             n.Status == UnderMineApi.Models.TelegramNotificationStatuses.Failed ||
+                             n.Status == UnderMineApi.Models.TelegramNotificationStatuses.Blocked))
+                .Select(n => new { n.Id, n.ProcessedAt })
+                .ToListAsync(cancellationToken);
+
+            var notificationIds = candidates
+                .Where(n => n.ProcessedAt.HasValue && n.ProcessedAt.Value < notificationCutoff)
+                .Select(n => n.Id)
+                .ToList();
+
+            if (notificationIds.Count > 0)
+            {
+                notifications = await context.TelegramNotifications
+                    .Where(n => notificationIds.Contains(n.Id))
+                    .ExecuteDeleteAsync(cancellationToken);
+            }
+        }
+
+        return (challenges, accounts, supportTickets, notifications);
     }
 }

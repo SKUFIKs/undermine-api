@@ -78,6 +78,14 @@
       {{ app_env_vars['SUPPORT_FSM_TTL'] | default(app_bot_support_fsm_ttl) }}
     app_bot_effective_servers_refresh_cooldown: >-
       {{ app_env_vars['SERVERS_REFRESH_COOLDOWN'] | default(app_bot_servers_refresh_cooldown) }}
+    app_bot_effective_notifications_enabled: >-
+      {{ (app_env_vars['NOTIFICATIONS_ENABLED'] | default(app_bot_notifications_enabled) | bool) | ternary('true', 'false') }}
+    app_bot_effective_notifications_poll_interval: >-
+      {{ app_env_vars['NOTIFICATIONS_POLL_INTERVAL'] | default(app_bot_notifications_poll_interval) }}
+    app_bot_effective_notifications_batch_size: >-
+      {{ app_env_vars['NOTIFICATIONS_BATCH_SIZE'] | default(app_bot_notifications_batch_size) }}
+    app_bot_effective_notifications_global_rps: >-
+      {{ app_env_vars['NOTIFICATIONS_GLOBAL_RPS'] | default(app_bot_notifications_global_rps) }}
   no_log: true
 
 - name: Require Telegram bot credentials
