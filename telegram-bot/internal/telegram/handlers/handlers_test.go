@@ -20,10 +20,23 @@ type fakeAPI struct {
 	profile       *api.UserProfile
 	profileErr    error
 
+	downloads      *api.DownloadsResponse
+	downloadsErr   error
+	adminStatus    *api.AdminDownloadsStatus
+	adminStatusErr error
+	toggleResponse *api.ToggleDownloadsResponse
+	toggleErr      error
+	refreshStatus  *api.AdminDownloadsStatus
+
 	issueCalls     int
 	profileCalls   int
+	downloadCalls  int
+	adminCalls     int
+	toggleCalls    int
 	lastIssue      api.IssueCodeRequest
 	lastTelegramID int64
+	lastToggle     api.ToggleDownloadsRequest
+	lastAdminActor int64
 }
 
 func (f *fakeAPI) IssueCode(_ context.Context, request api.IssueCodeRequest) (*api.IssueCodeResponse, error) {
@@ -38,9 +51,39 @@ func (f *fakeAPI) GetUserByTelegramID(_ context.Context, telegramID int64) (*api
 	return f.profile, f.profileErr
 }
 
+func (f *fakeAPI) GetDownloads(_ context.Context) (*api.DownloadsResponse, error) {
+	f.downloadCalls++
+	return f.downloads, f.downloadsErr
+}
+
+func (f *fakeAPI) GetAdminDownloads(_ context.Context, actorTelegramID int64) (*api.AdminDownloadsStatus, error) {
+	f.adminCalls++
+	f.lastAdminActor = actorTelegramID
+	if f.refreshStatus != nil && f.toggleCalls > 0 {
+		return f.refreshStatus, f.adminStatusErr
+	}
+	return f.adminStatus, f.adminStatusErr
+}
+
+func (f *fakeAPI) ToggleDownloads(
+	_ context.Context,
+	actorTelegramID int64,
+	enabled bool,
+	disabledMessage string,
+) (*api.ToggleDownloadsResponse, error) {
+	f.toggleCalls++
+	f.lastToggle = api.ToggleDownloadsRequest{
+		ActorTelegramID: actorTelegramID,
+		Enabled:         enabled,
+		DisabledMessage: disabledMessage,
+	}
+	return f.toggleResponse, f.toggleErr
+}
+
 type sentMessage struct {
-	chatID int64
-	text   string
+	chatID   int64
+	text     string
+	keyboard *models.InlineKeyboardMarkup
 }
 
 type fakeMessenger struct {
@@ -48,11 +91,20 @@ type fakeMessenger struct {
 	err      error
 }
 
-func (f *fakeMessenger) SendMessage(_ context.Context, chatID int64, text string) error {
+func (f *fakeMessenger) SendMessage(ctx context.Context, chatID int64, text string) error {
+	return f.SendMessageWithKeyboard(ctx, chatID, text, nil)
+}
+
+func (f *fakeMessenger) SendMessageWithKeyboard(
+	_ context.Context,
+	chatID int64,
+	text string,
+	keyboard *models.InlineKeyboardMarkup,
+) error {
 	if f.err != nil {
 		return f.err
 	}
-	f.messages = append(f.messages, sentMessage{chatID: chatID, text: text})
+	f.messages = append(f.messages, sentMessage{chatID: chatID, text: text, keyboard: keyboard})
 	return nil
 }
 
@@ -63,10 +115,15 @@ type observedCommand struct {
 
 type fakeObserver struct {
 	events []observedCommand
+	views  []string
 }
 
 func (f *fakeObserver) Command(command, result string) {
 	f.events = append(f.events, observedCommand{command: command, result: result})
+}
+
+func (f *fakeObserver) DownloadsView(platform string) {
+	f.views = append(f.views, platform)
 }
 
 func newTestHandler() (*Handler, *fakeAPI, *fakeMessenger, *fakeObserver) {
@@ -86,6 +143,25 @@ func updateWithText(text string) *models.Update {
 			Text: text,
 			Chat: models.Chat{ID: 42, Type: models.ChatTypePrivate},
 			From: &models.User{ID: 123, Username: "skuf"},
+		},
+	}
+}
+
+func callbackUpdate(data string) *models.Update {
+	return &models.Update{
+		ID: 11,
+		CallbackQuery: &models.CallbackQuery{
+			ID:   "cb-1",
+			From: models.User{ID: 123, Username: "skuf"},
+			Message: models.MaybeInaccessibleMessage{
+				Type: models.MaybeInaccessibleMessageTypeMessage,
+				Message: &models.Message{
+					ID:   25,
+					Chat: models.Chat{ID: 42, Type: models.ChatTypePrivate},
+					From: &models.User{ID: 999},
+				},
+			},
+			Data: data,
 		},
 	}
 }

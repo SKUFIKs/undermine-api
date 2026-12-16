@@ -128,7 +128,9 @@ const ACTIVITY_ACTION_LABELS = {
     delete_build_file: 'Delete build file',
     rename_build_file: 'Rename build file',
     upload_build_file: 'Upload build file',
-    create_build_file: 'Create build file'
+    create_build_file: 'Create build file',
+    set_client_downloads: 'Set client downloads',
+    update_download_artifact: 'Update download artifact'
 };
 
 function activityActionLabel(action) {
@@ -281,7 +283,18 @@ const API_ERROR_TEXT = {
     'FORBIDDEN': 'You do not have permission to perform this action.',
     'NOT_FOUND': 'The requested record was not found.',
     'RATE_LIMITED': 'Too many requests — wait a few seconds and try again.',
-    'MAINTENANCE': 'The API is in maintenance mode.'
+    'MAINTENANCE': 'The API is in maintenance mode.',
+    'INVALID_URL': 'URL must be an absolute https:// address without credentials.',
+    'INVALID_MESSAGE': 'The disabled-screen message must be at most 500 characters.',
+    'INVALID_PLATFORM': 'Unknown download platform.',
+    'INVALID_VARIANT': 'Unknown artifact variant for this platform.',
+    'ARTIFACT_NOT_FOUND': 'Download artifact not found.',
+    'FILE_REQUIRED': 'Choose a non-empty file to upload.',
+    'GITHUB_RELEASE_NOT_FOUND': 'No matching launcher release was found (the repository may be private).',
+    'GITHUB_RATE_LIMITED': 'GitHub API rate limit exceeded. Try again later.',
+    'GITHUB_TIMEOUT': 'GitHub API request timed out. Try again later.',
+    'GITHUB_UNAVAILABLE': 'Could not reach GitHub Releases.',
+    'GITHUB_INVALID_RESPONSE': 'GitHub Releases returned an unexpected response.'
 };
 
 function friendlyError(message) {
@@ -421,6 +434,7 @@ function pageAllowed(page) {
         case 'servers': return can('servers.view') || can('servers.create') || can('servers.edit');
         case 'chat': return can('servers.view');
         case 'builds': return can('builds.upload');
+        case 'downloads': return can('builds.upload');
         case 'presets': return can('presets.create');
         case 'users': return can('users.view');
         case 'reports': return can('reports.view');
@@ -453,6 +467,9 @@ function applyAccess() {
     toggle('add-build-btn', can('builds.upload'));
     toggle('import-modpack-btn', can('builds.upload'));
     toggle('repack-all-builds-btn', can('builds.upload'));
+    toggle('downloads-sync-btn', can('builds.upload'));
+    toggle('downloads-add-btn', can('builds.upload'));
+    toggle('downloads-settings-group', isAdmin);
     toggle('add-preset-btn', can('presets.create'));
 
     if (!pageAllowed(currentPage)) {
@@ -481,6 +498,7 @@ async function loadPage(page) {
             }
             break;
         case 'builds': await loadBuilds(); startBuildsRefresh(); break;
+        case 'downloads': await loadDownloads(); break;
         case 'presets': await loadPresets(); break;
         case 'users': await loadUsers(); break;
         case 'reports': await loadReports(); break;
@@ -2949,6 +2967,279 @@ function clearActivityFilters() {
     loadActivity(true);
 }
 
+// ---------- downloads ----------
+
+const DOWNLOAD_PLATFORMS = [
+    { value: 'windows', label: 'Windows' },
+    { value: 'macos_arm64', label: 'macOS Apple Silicon (arm64)' },
+    { value: 'macos_x64', label: 'macOS Intel (x64)' },
+    { value: 'linux', label: 'Linux' },
+    { value: 'manual', label: 'Clean build (manual)' }
+];
+
+const DOWNLOAD_VARIANTS = {
+    windows: [
+        { value: 'setup_exe', label: 'Setup.exe' },
+        { value: 'setup_msi', label: 'Setup.msi' },
+        { value: 'portable_zip', label: 'Portable.zip' }
+    ],
+    macos_arm64: [
+        { value: 'pkg', label: '.pkg' },
+        { value: 'portable_zip', label: 'portable.zip' }
+    ],
+    macos_x64: [
+        { value: 'pkg', label: '.pkg' },
+        { value: 'portable_zip', label: 'portable.zip' }
+    ],
+    linux: [{ value: 'appimage', label: '.AppImage' }],
+    manual: [{ value: 'archive', label: 'Archive (.mrpack / .zip)' }]
+};
+
+let downloadsData = null;
+let pendingDownloadUploadId = null;
+
+function downloadPlatformLabel(value) {
+    const entry = DOWNLOAD_PLATFORMS.find(p => p.value === value);
+    return entry ? entry.label : value;
+}
+
+function downloadVariantLabel(value) {
+    for (const list of Object.values(DOWNLOAD_VARIANTS)) {
+        const entry = list.find(v => v.value === value);
+        if (entry) return entry.label;
+    }
+    return value;
+}
+
+function downloadVariantOptions(platform, selected) {
+    const list = DOWNLOAD_VARIANTS[platform] || [];
+    return list.map(v =>
+        `<option value="${esc(v.value)}" ${v.value === selected ? 'selected' : ''}>${esc(v.label)}</option>`
+    ).join('');
+}
+
+function populateDownloadVariants(platform, selected) {
+    const select = document.getElementById('download-artifact-variant');
+    if (!select) return;
+    select.innerHTML = downloadVariantOptions(platform, selected);
+}
+
+function downloadStateLabel(enabled) {
+    const state = document.getElementById('downloads-state');
+    if (!state) return;
+    state.textContent = enabled ? 'ON' : 'OFF';
+    state.className = 'status ' + (enabled ? 'status-active' : 'status-inactive');
+}
+
+async function loadDownloads() {
+    try {
+        const data = await api('/admin/downloads');
+        downloadsData = data || {};
+        const enabled = !!downloadsData.enabled;
+        const toggle = document.getElementById('downloads-enabled-toggle');
+        if (toggle) toggle.checked = enabled;
+        downloadStateLabel(enabled);
+
+        const message = document.getElementById('downloads-disabled-message');
+        if (message) message.value = downloadsData.disabledMessage || '';
+
+        renderDownloadsTable(downloadsData.artifacts || []);
+    } catch (e) {
+        toast('error', 'Failed to load downloads: ' + e.message);
+    }
+}
+
+function renderDownloadsTable(items) {
+    const tbody = document.querySelector('#downloads-table tbody');
+    if (!tbody) return;
+
+    if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">No download artifacts yet. Add an artifact or sync GitHub Releases.</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = items.map(a => {
+        const fileInfo = a.fileName
+            ? `<div>${esc(a.fileName)}</div>` +
+              `<small class="muted">${esc(fmtBytes(a.sizeBytes))}${a.sha256 ? ' · sha256 ' + esc(String(a.sha256).slice(0, 12)) + '…' : ''}</small>`
+            : '<small class="muted">External URL</small>';
+        const urlInfo = a.downloadUrl
+            ? `<div class="download-url-cell" title="${esc(a.downloadUrl)}">${esc(truncateText(a.downloadUrl, 46))}</div>`
+            : '';
+        const actions = [];
+        if (can('builds.upload')) {
+            actions.push(`<button class="btn btn-sm" data-action="edit-download-artifact" data-id="${a.id}">Edit</button>`);
+            actions.push(`<button class="btn btn-sm" data-action="upload-download-artifact" data-id="${a.id}">Upload</button>`);
+            actions.push(`<button class="btn btn-sm btn-danger" data-action="delete-download-artifact" data-id="${a.id}">Delete</button>`);
+        }
+        return `<tr>
+            <td>${esc(downloadPlatformLabel(a.platform))}</td>
+            <td>${esc(downloadVariantLabel(a.variant))}</td>
+            <td>${esc(a.title)}</td>
+            <td>${esc(a.version)}</td>
+            <td><span class="badge ${a.isEnabled ? 'badge-on' : 'badge-off'}">${a.isEnabled ? 'enabled' : 'disabled'}</span></td>
+            <td>${fileInfo}${urlInfo}</td>
+            <td>${esc(fmtTimestamp(a.updatedAt))}${a.updatedBy ? `<br><small class="muted">${esc(a.updatedBy)}</small>` : ''}</td>
+            <td><div class="btn-group">${actions.join('')}</div></td>
+        </tr>`;
+    }).join('');
+}
+
+async function saveDownloadSettings() {
+    const enabled = !!document.getElementById('downloads-enabled-toggle')?.checked;
+    const message = document.getElementById('downloads-disabled-message')?.value?.trim() || '';
+    try {
+        await api('/admin/downloads/settings', {
+            method: 'PUT',
+            body: JSON.stringify({ enabled, disabledMessage: message })
+        });
+        toast('success', 'Download settings saved.');
+        await loadDownloads();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+function showDownloadArtifactModal(artifactId) {
+    const existing = (downloadsData?.artifacts || []).find(a => a.id === Number(artifactId)) || null;
+    const isEdit = !!existing;
+    const platform = existing?.platform || 'windows';
+    const variant = existing?.variant || (DOWNLOAD_VARIANTS[platform]?.[0]?.value || 'setup_exe');
+
+    const platformOptions = DOWNLOAD_PLATFORMS.map(p =>
+        `<option value="${esc(p.value)}" ${p.value === platform ? 'selected' : ''}>${esc(p.label)}</option>`
+    ).join('');
+
+    const fileInfo = isEdit && existing.fileName
+        ? `<p class="hint">Uploaded file: <strong>${esc(existing.fileName)}</strong> (${esc(fmtBytes(existing.sizeBytes))})` +
+          `${existing.sha256 ? ` · sha256 <code>${esc(existing.sha256)}</code>` : ''}${existing.s3Key ? `<br>S3 key: <code>${esc(existing.s3Key)}</code>` : ''}</p>`
+        : '';
+
+    showModal(`
+        <h3>${isEdit ? 'Edit download artifact' : 'Add download artifact'}</h3>
+        <div class="form-group">
+            <label for="download-artifact-platform">Platform</label>
+            <select id="download-artifact-platform" ${isEdit ? 'disabled' : ''}>${platformOptions}</select>
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-variant">Variant</label>
+            <select id="download-artifact-variant" ${isEdit ? 'disabled' : ''}>${downloadVariantOptions(platform, variant)}</select>
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-title">Button title (max 80)</label>
+            <input type="text" id="download-artifact-title" maxlength="80" value="${esc(existing?.title || '')}">
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-version">Version (max 64)</label>
+            <input type="text" id="download-artifact-version" maxlength="64" value="${esc(existing?.version || '')}">
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-url">Download URL (https://)</label>
+            <input type="text" id="download-artifact-url" maxlength="1000" value="${esc(existing?.downloadUrl || '')}">
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-mirror">Mirror URL (optional, https://)</label>
+            <input type="text" id="download-artifact-mirror" maxlength="1000" value="${esc(existing?.mirrorUrl || '')}">
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-notes">Notes / platform instructions (optional)</label>
+            <textarea id="download-artifact-notes" rows="3" maxlength="4000">${esc(existing?.notes || '')}</textarea>
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-sort">Sort order</label>
+            <input type="number" id="download-artifact-sort" value="${existing?.sortOrder ?? 0}">
+        </div>
+        <div class="form-group check-row">
+            <input type="checkbox" id="download-artifact-enabled" ${existing?.isEnabled ? 'checked' : ''}>
+            <label class="inline" for="download-artifact-enabled">Enabled (shown in the bot when global switch is on)</label>
+        </div>
+        ${fileInfo}
+        <div class="btn-group">
+            <button class="btn btn-primary" data-action="save-download-artifact" data-id="${isEdit ? existing.id : ''}">${isEdit ? 'Save' : 'Create'}</button>
+            <button class="btn" data-action="close-modal">Cancel</button>
+        </div>
+    `);
+}
+
+async function saveDownloadArtifact(id) {
+    const payload = {
+        platform: val('download-artifact-platform'),
+        variant: val('download-artifact-variant'),
+        title: val('download-artifact-title'),
+        version: val('download-artifact-version'),
+        downloadUrl: val('download-artifact-url'),
+        mirrorUrl: val('download-artifact-mirror') || null,
+        notes: val('download-artifact-notes') || null,
+        sortOrder: Number(val('download-artifact-sort')) || 0,
+        isEnabled: !!document.getElementById('download-artifact-enabled')?.checked
+    };
+
+    try {
+        await api('/admin/downloads/artifacts', {
+            method: 'PUT',
+            body: JSON.stringify(payload)
+        });
+        closeModal();
+        toast('success', id ? 'Artifact saved.' : 'Artifact created.');
+        await loadDownloads();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+function triggerDownloadUpload(id) {
+    pendingDownloadUploadId = Number(id);
+    const input = document.getElementById('download-upload-input');
+    if (!input) return;
+    input.value = '';
+    input.click();
+}
+
+async function uploadDownloadFile(file) {
+    const id = pendingDownloadUploadId;
+    pendingDownloadUploadId = null;
+    if (!id || !file) return;
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+        toast('info', `Uploading ${file.name}…`);
+        const result = await api(`/admin/downloads/artifacts/${id}/upload`, {
+            method: 'POST',
+            body: formData
+        });
+        toast('success', `Uploaded ${result.fileName || 'file'}.`);
+        await loadDownloads();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function deleteDownloadArtifact(id) {
+    if (!confirm('Delete this download artifact? An object uploaded to S3 is removed too.')) return;
+    try {
+        await api(`/admin/downloads/artifacts/${id}`, { method: 'DELETE' });
+        toast('success', 'Artifact deleted.');
+        await loadDownloads();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function syncDownloadsFromGitHub() {
+    const includePrerelease = !!document.getElementById('downloads-include-prerelease')?.checked;
+    try {
+        const result = await api(`/admin/downloads/sync-github?includePrerelease=${includePrerelease ? 'true' : 'false'}`, {
+            method: 'POST'
+        });
+        toast('success', `Synced ${result.tag}: ${result.created} created, ${result.updated} updated.`);
+        await loadDownloads();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
 // ---------- settings ----------
 
 async function loadSettings() {
@@ -3916,6 +4207,23 @@ document.getElementById('add-server-btn').addEventListener('click', addServer);
 document.getElementById('add-build-btn').addEventListener('click', addBuild);
 document.getElementById('import-modpack-btn').addEventListener('click', importModpack);
 
+document.getElementById('downloads-save-settings-btn')?.addEventListener('click', saveDownloadSettings);
+document.getElementById('downloads-sync-btn')?.addEventListener('click', syncDownloadsFromGitHub);
+document.getElementById('downloads-add-btn')?.addEventListener('click', () => showDownloadArtifactModal(null));
+document.getElementById('downloads-enabled-toggle')?.addEventListener('change', (e) => {
+    downloadStateLabel(!!e.target.checked);
+});
+document.getElementById('download-upload-input')?.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) uploadDownloadFile(file);
+    e.target.value = '';
+});
+document.getElementById('modal-body')?.addEventListener('change', (e) => {
+    if (e.target && e.target.id === 'download-artifact-platform') {
+        populateDownloadVariants(e.target.value, null);
+    }
+});
+
 document.getElementById('user-search').addEventListener('input', (e) => {
     clearTimeout(searchTimer);
     const query = e.target.value.trim();
@@ -4034,6 +4342,10 @@ document.addEventListener('click', (event) => {
         case 'delete-user': deleteUser(button); break;
         case 'confirm-delete-user': confirmDeleteUser(Number(button.dataset.id)); break;
         case 'save-role-permissions': saveRolePermissions(button.dataset.role); break;
+        case 'edit-download-artifact': showDownloadArtifactModal(Number(button.dataset.id)); break;
+        case 'save-download-artifact': saveDownloadArtifact(Number(button.dataset.id) || null); break;
+        case 'upload-download-artifact': triggerDownloadUpload(Number(button.dataset.id)); break;
+        case 'delete-download-artifact': deleteDownloadArtifact(Number(button.dataset.id)); break;
         case 'close-modal': closeModal(); break;
         case 'view-build': viewBuild(button); break;
         case 'view-logs': viewBuildLogs(button); break;

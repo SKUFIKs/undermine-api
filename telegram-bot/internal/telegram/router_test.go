@@ -1,0 +1,375 @@
+package telegram
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-telegram/bot/models"
+
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/telegram/handlers"
+)
+
+type answerRecord struct {
+	callbackID string
+	text       string
+	alert      bool
+}
+
+type editRecord struct {
+	chatID    int64
+	messageID int
+	text      string
+	keyboard  *models.InlineKeyboardMarkup
+}
+
+type sendRecord struct {
+	chatID   int64
+	text     string
+	keyboard *models.InlineKeyboardMarkup
+}
+
+type fakeCallbackMessenger struct {
+	answers []answerRecord
+	edits   []editRecord
+	sends   []sendRecord
+
+	answerErr error
+	editErr   error
+	sendErr   error
+}
+
+func (f *fakeCallbackMessenger) AnswerCallbackQuery(
+	_ context.Context,
+	callbackID string,
+	text string,
+	alert bool,
+) error {
+	f.answers = append(f.answers, answerRecord{callbackID: callbackID, text: text, alert: alert})
+	return f.answerErr
+}
+
+func (f *fakeCallbackMessenger) EditMessage(
+	_ context.Context,
+	chatID int64,
+	messageID int,
+	text string,
+	keyboard *models.InlineKeyboardMarkup,
+) error {
+	f.edits = append(f.edits, editRecord{chatID: chatID, messageID: messageID, text: text, keyboard: keyboard})
+	return f.editErr
+}
+
+func (f *fakeCallbackMessenger) SendMessageWithKeyboard(
+	_ context.Context,
+	chatID int64,
+	text string,
+	keyboard *models.InlineKeyboardMarkup,
+) error {
+	f.sends = append(f.sends, sendRecord{chatID: chatID, text: text, keyboard: keyboard})
+	return f.sendErr
+}
+
+func routerCallbackUpdate(data string) *models.Update {
+	return &models.Update{
+		ID: 7,
+		CallbackQuery: &models.CallbackQuery{
+			ID:   "callback-7",
+			From: models.User{ID: 123, Username: "skuf"},
+			Message: models.MaybeInaccessibleMessage{
+				Type: models.MaybeInaccessibleMessageTypeMessage,
+				Message: &models.Message{
+					ID:   25,
+					Chat: models.Chat{ID: 42, Type: models.ChatTypePrivate},
+				},
+			},
+			Data: data,
+		},
+	}
+}
+
+func TestParseCallbackRoute(t *testing.T) {
+	t.Parallel()
+
+	valid := []struct {
+		data   string
+		module string
+		action string
+		arg    string
+		labelA string
+		labelB string
+	}{
+		{"dl:open", "dl", "open", "", "dl", "open"},
+		{"dl:os:windows", "dl", "os", "windows", "dl", "windows"},
+		{"dl:os:macos_arm64", "dl", "os", "macos_arm64", "dl", "macos_arm64"},
+		{"adm:dl:view", "adm", "dl", "view", "adm", "view"},
+		{"adm:dl:ask:on", "adm", "dl", "ask:on", "adm", "ask_on"},
+		{"adm:dl:set:off", "adm", "dl", "set:off", "adm", "set_off"},
+	}
+
+	for _, test := range valid {
+		route, ok := ParseCallbackRoute(test.data)
+		if !ok {
+			t.Fatalf("ParseCallbackRoute(%q) failed", test.data)
+		}
+		if route.Module != test.module || route.Action != test.action || route.Arg != test.arg {
+			t.Fatalf("route(%q) = %+v", test.data, route)
+		}
+		module, action := route.MetricLabels()
+		if module != test.labelA || action != test.labelB {
+			t.Fatalf("labels(%q) = %q/%q, want %q/%q", test.data, module, action, test.labelA, test.labelB)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"no-colon",
+		":open",
+		"dl:",
+		"dl::open",
+		"a:b:c:d:e",
+		"dl:os:windows\n",
+		"dl:os:windows ",
+		"dl:os:windows" + strings.Repeat("x", 60),
+		"dl:os:окна",
+	}
+	for _, data := range invalid {
+		if route, ok := ParseCallbackRoute(data); ok {
+			t.Fatalf("ParseCallbackRoute(%q) = %+v, want invalid", data, route)
+		}
+	}
+
+	module, action := CallbackRoute{Module: "dl", Action: "raw-secret"}.MetricLabels()
+	if module != "unknown" || action != "unknown" {
+		t.Fatalf("unknown route labels = %q/%q", module, action)
+	}
+}
+
+func TestCallbackRouterAlwaysAnswersAndEdits(t *testing.T) {
+	t.Parallel()
+
+	messenger := &fakeCallbackMessenger{}
+	collector := metrics.New()
+	router := newCallbackRouter(nil, messenger, collector, discardLogger())
+	router.routes["dl:open"] = callbackRouteEntry{
+		module: "dl",
+		action: "open",
+		run: func(context.Context, int64) handlers.CallbackResult {
+			return handlers.CallbackResult{
+				Text: "Download menu",
+				Keyboard: &models.InlineKeyboardMarkup{
+					InlineKeyboard: [][]models.InlineKeyboardButton{{
+						{Text: "Windows", CallbackData: "dl:os:windows"},
+					}},
+				},
+			}
+		},
+	}
+
+	router.Handle(context.Background(), nil, routerCallbackUpdate("dl:open"))
+
+	if len(messenger.answers) != 1 || messenger.answers[0].callbackID != "callback-7" {
+		t.Fatalf("answers = %+v", messenger.answers)
+	}
+	if len(messenger.edits) != 1 ||
+		messenger.edits[0].chatID != 42 ||
+		messenger.edits[0].messageID != 25 ||
+		messenger.edits[0].text != "Download menu" ||
+		messenger.edits[0].keyboard == nil {
+		t.Fatalf("edits = %+v", messenger.edits)
+	}
+	if len(messenger.sends) != 0 {
+		t.Fatalf("sends = %+v, want none", messenger.sends)
+	}
+
+	recorder := httptest.NewRecorder()
+	collector.Handler().ServeHTTP(recorder, httptest.NewRequest("GET", "/metrics", nil))
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`undermine_tg_bot_callbacks_total{action="open",module="dl",result="success"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metrics body missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestCallbackRouterMessageNotModifiedAndFallback(t *testing.T) {
+	t.Parallel()
+
+	t.Run("message not modified is success", func(t *testing.T) {
+		t.Parallel()
+		messenger := &fakeCallbackMessenger{
+			editErr: errors.New("Bad Request: message is not modified: specified new message content"),
+		}
+		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger())
+		router.routes["dl:open"] = callbackRouteEntry{
+			module: "dl", action: "open",
+			run: func(context.Context, int64) handlers.CallbackResult {
+				return handlers.CallbackResult{Text: "Same screen"}
+			},
+		}
+
+		router.Handle(context.Background(), nil, routerCallbackUpdate("dl:open"))
+
+		if len(messenger.answers) != 1 || len(messenger.edits) != 1 || len(messenger.sends) != 0 {
+			t.Fatalf("answers=%d edits=%d sends=%d", len(messenger.answers), len(messenger.edits), len(messenger.sends))
+		}
+	})
+
+	t.Run("edit error falls back to new message", func(t *testing.T) {
+		t.Parallel()
+		messenger := &fakeCallbackMessenger{
+			editErr: errors.New("Bad Request: message to edit not found"),
+		}
+		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger())
+		router.routes["dl:open"] = callbackRouteEntry{
+			module: "dl", action: "open",
+			run: func(context.Context, int64) handlers.CallbackResult {
+				return handlers.CallbackResult{
+					Text:       "Fallback screen",
+					AnswerText: "ok",
+				}
+			},
+		}
+
+		router.Handle(context.Background(), nil, routerCallbackUpdate("dl:open"))
+
+		if len(messenger.answers) != 1 || messenger.answers[0].text != "ok" {
+			t.Fatalf("answers = %+v", messenger.answers)
+		}
+		if len(messenger.edits) != 1 {
+			t.Fatalf("edits = %+v", messenger.edits)
+		}
+		if len(messenger.sends) != 1 || messenger.sends[0].chatID != 42 || messenger.sends[0].text != "Fallback screen" {
+			t.Fatalf("sends = %+v", messenger.sends)
+		}
+	})
+
+	t.Run("inaccessible message falls back without panic", func(t *testing.T) {
+		t.Parallel()
+		messenger := &fakeCallbackMessenger{
+			editErr: errors.New("Bad Request: message can't be edited"),
+		}
+		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger())
+		router.routes["dl:open"] = callbackRouteEntry{
+			module: "dl", action: "open",
+			run: func(context.Context, int64) handlers.CallbackResult {
+				return handlers.CallbackResult{Text: "Inaccessible fallback"}
+			},
+		}
+
+		update := routerCallbackUpdate("dl:open")
+		update.CallbackQuery.Message = models.MaybeInaccessibleMessage{
+			Type: models.MaybeInaccessibleMessageTypeInaccessibleMessage,
+			InaccessibleMessage: &models.InaccessibleMessage{
+				Chat:      models.Chat{ID: 42, Type: models.ChatTypePrivate},
+				MessageID: 9,
+			},
+		}
+
+		router.Handle(context.Background(), nil, update)
+
+		if len(messenger.answers) != 1 {
+			t.Fatalf("answers = %+v", messenger.answers)
+		}
+		if len(messenger.edits) != 1 || messenger.edits[0].messageID != 9 {
+			t.Fatalf("edits = %+v", messenger.edits)
+		}
+		if len(messenger.sends) != 1 || messenger.sends[0].chatID != 42 {
+			t.Fatalf("sends = %+v", messenger.sends)
+		}
+	})
+
+	t.Run("missing message sends to user chat", func(t *testing.T) {
+		t.Parallel()
+		messenger := &fakeCallbackMessenger{}
+		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger())
+		router.routes["dl:open"] = callbackRouteEntry{
+			module: "dl", action: "open",
+			run: func(context.Context, int64) handlers.CallbackResult {
+				return handlers.CallbackResult{Text: "Fresh message"}
+			},
+		}
+
+		update := routerCallbackUpdate("dl:open")
+		update.CallbackQuery.Message = models.MaybeInaccessibleMessage{}
+
+		router.Handle(context.Background(), nil, update)
+
+		if len(messenger.answers) != 1 || len(messenger.edits) != 0 {
+			t.Fatalf("answers=%d edits=%d", len(messenger.answers), len(messenger.edits))
+		}
+		if len(messenger.sends) != 1 || messenger.sends[0].chatID != 123 {
+			t.Fatalf("sends = %+v", messenger.sends)
+		}
+	})
+}
+
+func TestCallbackRouterUnknownAndBrokenDataNeverLeak(t *testing.T) {
+	t.Parallel()
+
+	messenger := &fakeCallbackMessenger{}
+	collector := metrics.New()
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	router := newCallbackRouter(nil, messenger, collector, logger)
+
+	router.Handle(context.Background(), nil, routerCallbackUpdate("secret:payload-that-should-not-leak"))
+	if len(messenger.answers) != 1 || messenger.answers[0].text != "Кнопка устарела." {
+		t.Fatalf("answers = %+v", messenger.answers)
+	}
+	if len(messenger.edits) != 0 || len(messenger.sends) != 0 {
+		t.Fatalf("unknown route must not edit or send")
+	}
+
+	messenger.answers = nil
+	router.Handle(context.Background(), nil, routerCallbackUpdate(strings.Repeat("x", 100)))
+	if len(messenger.answers) != 1 || messenger.answers[0].text != "Некорректная кнопка." {
+		t.Fatalf("broken callback answers = %+v", messenger.answers)
+	}
+
+	recorder := httptest.NewRecorder()
+	collector.Handler().ServeHTTP(recorder, httptest.NewRequest("GET", "/metrics", nil))
+	body := recorder.Body.String()
+	if !strings.Contains(body, `undermine_tg_bot_callbacks_total{action="unknown",module="unknown",result="user_error"} 2`) {
+		t.Fatalf("unknown callback metric missing:\n%s", body)
+	}
+	if strings.Contains(body, "payload-that-should-not-leak") {
+		t.Fatalf("metrics leaked raw callback data")
+	}
+	if strings.Contains(logs.String(), "payload-that-should-not-leak") {
+		t.Fatalf("logs leaked raw callback data: %s", logs.String())
+	}
+}
+
+func TestCallbackRouterAnswersEvenOnPanic(t *testing.T) {
+	t.Parallel()
+
+	messenger := &fakeCallbackMessenger{}
+	router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger())
+	router.routes["dl:open"] = callbackRouteEntry{
+		module: "dl", action: "open",
+		run: func(context.Context, int64) handlers.CallbackResult {
+			panic("boom")
+		},
+	}
+
+	func() {
+		defer func() {
+			if recovered := recover(); recovered == nil {
+				t.Fatal("expected panic to propagate to Recovery middleware")
+			}
+		}()
+		router.Handle(context.Background(), nil, routerCallbackUpdate("dl:open"))
+	}()
+
+	if len(messenger.answers) != 1 || messenger.answers[0].callbackID != "callback-7" {
+		t.Fatalf("callback must be answered during panic unwinding: %+v", messenger.answers)
+	}
+}

@@ -14,6 +14,10 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 
 	collector := New()
 	collector.Command("start", "success")
+	collector.DownloadsView("menu")
+	collector.DownloadsView("not-a-real-platform")
+	collector.Callback("dl", "open", "success")
+	collector.Callback("dl", "raw-secret", "success")
 	server := NewServer("127.0.0.1:0", collector, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	health := httptest.NewRecorder()
@@ -27,7 +31,23 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 	if metrics.Code != http.StatusOK {
 		t.Fatalf("metrics status = %d", metrics.Code)
 	}
-	if !strings.Contains(metrics.Body.String(), "undermine_tg_bot_commands_total") {
-		t.Fatalf("metrics body does not contain the command counter")
+	body := metrics.Body.String()
+	for _, want := range []string{
+		"undermine_tg_bot_commands_total",
+		"undermine_tg_bot_callbacks_total",
+		"undermine_tg_bot_downloads_views_total",
+		`action="open"`,
+		`module="dl"`,
+		`action="unknown"`,
+		`platform="menu"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metrics body does not contain %q", want)
+		}
+	}
+	for _, unwanted := range []string{"not-a-real-platform", "raw-secret"} {
+		if strings.Contains(body, unwanted) {
+			t.Fatalf("metrics body leaked unexpected label %q", unwanted)
+		}
 	}
 }

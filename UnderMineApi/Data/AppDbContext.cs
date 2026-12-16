@@ -16,6 +16,7 @@ namespace UnderMineApi.Data
         public DbSet<ServerStatus> ServerStatuses => Set<ServerStatus>();
         public DbSet<ServerMetricSample> ServerMetricSamples => Set<ServerMetricSample>();
         public DbSet<ServerChatMessage> ServerChatMessages => Set<ServerChatMessage>();
+        public DbSet<ClientDownloadArtifact> ClientDownloadArtifacts => Set<ClientDownloadArtifact>();
         public DbSet<UserBans> UserBans => Set<UserBans>();
         public DbSet<UserBanEvidence> UserBanEvidence => Set<UserBanEvidence>();
         public DbSet<UserData> UserData => Set<UserData>();
@@ -175,7 +176,33 @@ namespace UnderMineApi.Data
             {
                 entity.ToTable("global_settings");
                 entity.HasKey(e => e.Key);
-                entity.HasData(new GlobalSetting { Key = "Maintenance", Value = "false" });
+                entity.HasData(
+                    new GlobalSetting { Key = "Maintenance", Value = "false" },
+                    new GlobalSetting { Key = ClientDownloadDefaults.EnabledSettingKey, Value = "false" },
+                    new GlobalSetting
+                    {
+                        Key = ClientDownloadDefaults.DisabledMessageSettingKey,
+                        Value = ClientDownloadDefaults.DefaultDisabledMessage
+                    });
+            });
+
+            modelBuilder.Entity<ClientDownloadArtifact>(entity =>
+            {
+                entity.ToTable("client_download_artifacts");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Platform).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.Variant).HasMaxLength(32).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(80).IsRequired();
+                entity.Property(e => e.Version).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.DownloadUrl).HasMaxLength(1000).IsRequired();
+                entity.Property(e => e.MirrorUrl).HasMaxLength(1000);
+                entity.Property(e => e.S3Key).HasMaxLength(500);
+                entity.Property(e => e.FileName).HasMaxLength(255);
+                entity.Property(e => e.Notes).HasColumnType("text");
+                entity.Property(e => e.IsEnabled).HasDefaultValue(false);
+                entity.Property(e => e.SortOrder).HasDefaultValue(0);
+                entity.Property(e => e.UpdatedBy).HasMaxLength(64);
+                entity.HasIndex(e => new { e.Platform, e.Variant }).IsUnique();
             });
 
             modelBuilder.Entity<AdminAudit>(entity =>

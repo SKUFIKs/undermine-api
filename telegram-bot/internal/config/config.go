@@ -24,6 +24,7 @@ type Config struct {
 	LogLevel           string        `env:"LOG_LEVEL" envDefault:"info"`
 	LogFormat          string        `env:"LOG_FORMAT" envDefault:"text"`
 	RateLimitPerMinute int           `env:"RATE_LIMIT_PER_MINUTE" envDefault:"20"`
+	SupportGroupID     int64         `env:"SUPPORT_GROUP_ID" envDefault:"0"`
 }
 
 // Load reads an optional .env file and then parses the process environment.

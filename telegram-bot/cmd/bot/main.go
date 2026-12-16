@@ -44,6 +44,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		logger,
 		collector,
 		cfg.RateLimitPerMinute,
+		cfg.SupportGroupID,
 	)
 	if err != nil {
 		return err

@@ -336,6 +336,120 @@ func TestTimeoutIsReported(t *testing.T) {
 	}
 }
 
+func TestGetDownloadsSendsHeadersAndDecodesCatalog(t *testing.T) {
+	t.Parallel()
+
+	observer := &fakeObserver{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("method = %s, want GET", r.Method)
+		}
+		if r.URL.Path != "/api/internal/v1/telegram/downloads" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		if r.Header.Get("X-Internal-Token") != testToken {
+			t.Errorf("missing internal token header")
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"enabled": true,
+			"disabledMessage": "closed",
+			"platforms": [
+				{
+					"platform": "windows",
+					"notes": "smart screen",
+					"artifacts": [
+						{
+							"variant": "setup_exe",
+							"title": "Download Setup.exe",
+							"version": "v1.2.2",
+							"downloadUrl": "https://cdn.test/downloads/windows/setup_exe/setup.exe",
+							"mirrorUrl": null,
+							"fileName": "setup.exe",
+							"sizeBytes": 123,
+							"sha256": "abc"
+						}
+					]
+				}
+			]
+		}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewClient(server.URL, testToken, time.Second, observer)
+	catalog, err := client.GetDownloads(context.Background())
+	if err != nil {
+		t.Fatalf("GetDownloads: %v", err)
+	}
+	if !catalog.Enabled || catalog.DisabledMessage != "closed" || len(catalog.Platforms) != 1 {
+		t.Fatalf("unexpected catalog: %+v", catalog)
+	}
+	platform := catalog.Platforms[0]
+	if platform.Platform != "windows" || platform.Notes != "smart screen" || len(platform.Artifacts) != 1 {
+		t.Fatalf("unexpected platform: %+v", platform)
+	}
+	artifact := platform.Artifacts[0]
+	if artifact.DownloadURL != "https://cdn.test/downloads/windows/setup_exe/setup.exe" ||
+		artifact.MirrorURL != nil || artifact.SizeBytes == nil || *artifact.SizeBytes != 123 {
+		t.Fatalf("unexpected artifact: %+v", artifact)
+	}
+	if len(observer.requests) != 1 || observer.requests[0] != (observedRequest{"get_downloads", "200"}) {
+		t.Fatalf("observer requests = %+v", observer.requests)
+	}
+}
+
+func TestGetAdminDownloadsAndToggle(t *testing.T) {
+	t.Parallel()
+
+	observer := &fakeObserver{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/internal/v1/telegram/admin/downloads":
+			if r.URL.Query().Get("actorTelegramId") != "123456" {
+				t.Errorf("actorTelegramId = %q", r.URL.Query().Get("actorTelegramId"))
+			}
+			_, _ = w.Write([]byte(`{"enabled":false,"disabledMessage":"closed","activePlatformsCount":2}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/internal/v1/telegram/admin/downloads/toggle":
+			var request ToggleDownloadsRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Errorf("decode toggle request: %v", err)
+			}
+			if request.ActorTelegramID != 123456 || request.Enabled {
+				t.Errorf("unexpected toggle request: %+v", request)
+			}
+			_, _ = w.Write([]byte(`{"enabled":false,"disabledMessage":"closed"}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewClient(server.URL, testToken, time.Second, observer)
+	status, err := client.GetAdminDownloads(context.Background(), 123456)
+	if err != nil {
+		t.Fatalf("GetAdminDownloads: %v", err)
+	}
+	if status.Enabled || status.ActivePlatformsCount != 2 || status.DisabledMessage != "closed" {
+		t.Fatalf("unexpected status: %+v", status)
+	}
+
+	toggle, err := client.ToggleDownloads(context.Background(), 123456, false, "")
+	if err != nil {
+		t.Fatalf("ToggleDownloads: %v", err)
+	}
+	if toggle.Enabled || toggle.DisabledMessage != "closed" {
+		t.Fatalf("unexpected toggle response: %+v", toggle)
+	}
+	if len(observer.requests) != 2 ||
+		observer.requests[0] != (observedRequest{"get_admin_downloads", "200"}) ||
+		observer.requests[1] != (observedRequest{"toggle_downloads", "200"}) {
+		t.Fatalf("observer requests = %+v", observer.requests)
+	}
+}
+
 func TestErrorBodyIsTruncated(t *testing.T) {
 	t.Parallel()
 

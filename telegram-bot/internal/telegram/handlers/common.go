@@ -14,10 +14,12 @@ import (
 )
 
 const (
-	commandStart   = "start"
-	commandProfile = "profile"
-	commandHelp    = "help"
-	commandUnknown = "unknown"
+	commandStart    = "start"
+	commandProfile  = "profile"
+	commandHelp     = "help"
+	commandDownload = "download"
+	commandAdmin    = "admin"
+	commandUnknown  = "unknown"
 )
 
 func userMessage(update *models.Update) (*models.Message, bool) {
@@ -49,7 +51,25 @@ func parseCommand(text string) (string, string) {
 }
 
 func (h *Handler) send(ctx context.Context, chatID int64, text, command, result string) {
-	if err := h.messenger.SendMessage(ctx, chatID, text); err != nil {
+	h.sendWithKeyboard(ctx, chatID, text, nil, command, result)
+}
+
+func (h *Handler) sendWithKeyboard(
+	ctx context.Context,
+	chatID int64,
+	text string,
+	keyboard *models.InlineKeyboardMarkup,
+	command string,
+	result string,
+) {
+	var err error
+	if keyboard == nil {
+		err = h.messenger.SendMessage(ctx, chatID, text)
+	} else {
+		err = h.messenger.SendMessageWithKeyboard(ctx, chatID, text, keyboard)
+	}
+
+	if err != nil {
 		h.logger.ErrorContext(ctx, "failed to send telegram message",
 			"command", command,
 			"error", err,
@@ -64,6 +84,12 @@ func (h *Handler) send(ctx context.Context, chatID int64, text, command, result 
 func (h *Handler) observe(command, result string) {
 	if h.observer != nil {
 		h.observer.Command(command, result)
+	}
+}
+
+func (h *Handler) observeDownloadsView(platform string) {
+	if h.observer != nil {
+		h.observer.DownloadsView(platform)
 	}
 }
 

@@ -1,9 +1,14 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using UnderMineApi.Data;
 using UnderMineApi.DTOs;
 using UnderMineApi.Extensions;
 using UnderMineApi.Middleware;
+using UnderMineApi.Services;
+using UnderMineApi.Services.Interfaces;
+using UnderMineApi.Services.Security;
 using UnderMineApi.Services.Telegram;
 
 namespace UnderMineApi.Controllers;
@@ -20,13 +25,22 @@ namespace UnderMineApi.Controllers;
 public class InternalTelegramController : ControllerBase
 {
     private readonly ITelegramVerificationService _telegram;
+    private readonly ClientDownloadService _downloads;
+    private readonly AppDbContext _context;
+    private readonly IUserAccessService _access;
     private readonly ILogger<InternalTelegramController> _logger;
 
     public InternalTelegramController(
         ITelegramVerificationService telegram,
+        ClientDownloadService downloads,
+        AppDbContext context,
+        IUserAccessService access,
         ILogger<InternalTelegramController> logger)
     {
         _telegram = telegram;
+        _downloads = downloads;
+        _context = context;
+        _access = access;
         _logger = logger;
     }
 
@@ -121,4 +135,133 @@ public class InternalTelegramController : ControllerBase
 
         return Ok(user);
     }
+
+    /// <summary>
+    /// Public download catalog for the bot. Served from ConfigCacheService so a closed
+    /// switch never leaks URLs; returns platform list only when the catalog is enabled.
+    /// </summary>
+    [HttpGet("downloads")]
+    public async Task<IActionResult> GetDownloads(CancellationToken cancellationToken)
+    {
+        return Ok(await _downloads.GetPublicCatalogAsync(cancellationToken));
+    }
+
+    [HttpGet("admin/downloads")]
+    public async Task<IActionResult> GetAdminDownloads(
+        [FromQuery] long actorTelegramId,
+        CancellationToken cancellationToken)
+    {
+        if (actorTelegramId <= 0)
+        {
+            return Error(
+                StatusCodes.Status400BadRequest,
+                "INVALID_REQUEST",
+                "actorTelegramId must be positive.");
+        }
+
+        var (actor, error) = await ResolveAdminActorAsync(actorTelegramId, cancellationToken);
+        if (error != null)
+            return error;
+
+        _logger.LogDebug("Telegram admin {Actor} requested client download status.", actor);
+        return Ok(await _downloads.GetTelegramAdminStatusAsync(cancellationToken));
+    }
+
+    [HttpPost("admin/downloads/toggle")]
+    public async Task<IActionResult> ToggleDownloads(
+        [FromBody] TelegramAdminDownloadsToggleRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        if (request == null || request.ActorTelegramId <= 0)
+        {
+            return Error(
+                StatusCodes.Status400BadRequest,
+                "INVALID_REQUEST",
+                "actorTelegramId must be positive.");
+        }
+
+        var (actor, error) = await ResolveAdminActorAsync(request.ActorTelegramId, cancellationToken);
+        if (error != null)
+            return error;
+
+        try
+        {
+            var settings = await _downloads.UpdateSettingsAsync(
+                request.Enabled,
+                request.DisabledMessage,
+                actor!,
+                viaTelegram: true,
+                cancellationToken);
+
+            _logger.LogInformation(
+                "Telegram admin {Actor} changed client downloads (enabled={Enabled}).",
+                actor,
+                settings.Enabled);
+
+            return Ok(settings);
+        }
+        catch (ClientDownloadException ex)
+        {
+            return Error(ex.StatusCode, ex.ErrorCode, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Resolves the linked account behind actorTelegramId and verifies ban state and the
+    /// admin role using server-side services. Returns a ready error result on failure.
+    /// </summary>
+    private async Task<(string? Actor, IActionResult? Error)> ResolveAdminActorAsync(
+        long actorTelegramId,
+        CancellationToken cancellationToken)
+    {
+        var user = await _context.McAuthAccounts
+            .AsNoTracking()
+            .Where(u => u.TelegramId == actorTelegramId)
+            .Select(u => new { u.Id, u.Username })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (user == null)
+        {
+            return (null, Error(
+                StatusCodes.Status404NotFound,
+                "USER_NOT_FOUND",
+                "No user is linked to this Telegram account."));
+        }
+
+        var snapshot = await _access.GetSnapshotAsync(user.Id, cancellationToken);
+
+        if (!snapshot.Exists)
+        {
+            return (null, Error(
+                StatusCodes.Status404NotFound,
+                "USER_NOT_FOUND",
+                "The linked account no longer exists."));
+        }
+
+        if (snapshot.Ban.IsBanned)
+        {
+            return (null, Error(
+                StatusCodes.Status403Forbidden,
+                "ACCOUNT_BANNED",
+                "This account is banned."));
+        }
+
+        if (!string.Equals(snapshot.Role, Roles.Admin, StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, Error(
+                StatusCodes.Status403Forbidden,
+                "FORBIDDEN",
+                "Administrator role is required."));
+        }
+
+        return (user.Username, null);
+    }
+
+    private IActionResult Error(int status, string code, string message) =>
+        StatusCode(status, new
+        {
+            status,
+            error = code,
+            message
+        });
 }

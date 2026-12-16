@@ -15,6 +15,10 @@ namespace UnderMineApi.Services
 
         public virtual List<ServerManifest> CachedServers { get; set; } = new();
         public virtual bool IsApiLocked { get; set; }
+        public virtual bool ClientDownloadsEnabled { get; set; }
+        public virtual string ClientDownloadsDisabledMessage { get; set; } =
+            ClientDownloadDefaults.DefaultDisabledMessage;
+        public virtual List<ClientDownloadArtifact> CachedDownloadArtifacts { get; set; } = new();
         public ConfigCacheService(IServiceScopeFactory scopeFactory, ILogger<ConfigCacheService> logger, IConnectionMultiplexer? redis = null)
         {
             _scopeFactory = scopeFactory;
@@ -42,6 +46,19 @@ namespace UnderMineApi.Services
 
                     var maintenanceValue = settings.FirstOrDefault(s => s.Key == "Maintenance")?.Value == "true";
 
+                    ClientDownloadsEnabled = string.Equals(
+                        settings.FirstOrDefault(s => s.Key == ClientDownloadDefaults.EnabledSettingKey)?.Value,
+                        "true",
+                        StringComparison.OrdinalIgnoreCase);
+                    ClientDownloadsDisabledMessage =
+                        settings.FirstOrDefault(s => s.Key == ClientDownloadDefaults.DisabledMessageSettingKey)?.Value
+                        ?? ClientDownloadDefaults.DefaultDisabledMessage;
+                    CachedDownloadArtifacts = await dbContext.ClientDownloadArtifacts
+                        .AsNoTracking()
+                        .OrderBy(a => a.SortOrder)
+                        .ThenBy(a => a.Id)
+                        .ToListAsync(ct);
+
                     // ApiLockMiddleware reads these flags, so they must be refreshed together with
                     // the server list - otherwise switching maintenance mode in the admin panel has
                     // no effect until the application restarts.
@@ -49,9 +66,11 @@ namespace UnderMineApi.Services
                     IsApiLocked = maintenanceValue;
 
                     _logger.LogDebug(
-                        "Config cache refreshed. Servers: {ServersCount}, Maintenance: {IsMaintenance}",
+                        "Config cache refreshed. Servers: {ServersCount}, Maintenance: {IsMaintenance}, Downloads: {DownloadsEnabled} ({DownloadArtifactsCount} artifacts)",
                         CachedServers.Count,
-                        maintenanceValue);
+                        maintenanceValue,
+                        ClientDownloadsEnabled,
+                        CachedDownloadArtifacts.Count);
 
                     // Update Redis cache (for other instances)
                     if (_redis != null)
@@ -72,6 +91,30 @@ namespace UnderMineApi.Services
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to refresh config cache");
+            }
+        }
+
+        /// <summary>
+        /// Reloads the local snapshot immediately and notifies other API replicas through Redis
+        /// (when Redis is configured). Used after any download catalog mutation.
+        /// </summary>
+        public async Task RefreshAndNotifyAsync(CancellationToken ct = default)
+        {
+            await RefreshCacheAsync(ct);
+
+            if (_redis == null)
+                return;
+
+            try
+            {
+                var subscriber = _redis.GetSubscriber();
+                await subscriber.PublishAsync(
+                    RedisChannel.Literal("ConfigCache:Updated"),
+                    DateTimeOffset.UtcNow.ToString("o"));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to publish config cache update");
             }
         }
 

@@ -5,7 +5,10 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +29,24 @@ func privateUpdate(text string) *models.Update {
 			Text: text,
 			Chat: models.Chat{ID: 42, Type: models.ChatTypePrivate},
 			From: &models.User{ID: 123, Username: "skuf"},
+		},
+	}
+}
+
+func callbackUpdate(data string) *models.Update {
+	return &models.Update{
+		ID: 2,
+		CallbackQuery: &models.CallbackQuery{
+			ID:   "callback-1",
+			From: models.User{ID: 123, Username: "skuf"},
+			Message: models.MaybeInaccessibleMessage{
+				Type: models.MaybeInaccessibleMessageTypeMessage,
+				Message: &models.Message{
+					ID:   25,
+					Chat: models.Chat{ID: 42, Type: models.ChatTypePrivate},
+				},
+			},
+			Data: data,
 		},
 	}
 }
@@ -59,26 +80,178 @@ func TestRateLimiterAllowsAndBlocksPerUser(t *testing.T) {
 	}
 }
 
-func TestPrivateChatOnly(t *testing.T) {
+func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 	t.Parallel()
 
-	called := false
-	middleware := PrivateChatOnly(discardLogger())
+	called := 0
+	middleware := ChatScopeGuard(discardLogger(), -100555)
 	next := func(context.Context, *bot.Bot, *models.Update) {
-		called = true
+		called++
 	}
 	wrapped := middleware(next)
 
-	groupUpdate := privateUpdate("/start link_token")
-	groupUpdate.Message.Chat.Type = models.ChatTypeGroup
-	wrapped(context.Background(), nil, groupUpdate)
-	if called {
-		t.Fatal("group update must be ignored")
+	groupMessage := privateUpdate("/start link_token")
+	groupMessage.Message.Chat.Type = models.ChatTypeGroup
+	wrapped(context.Background(), nil, groupMessage)
+	if called != 0 {
+		t.Fatal("group message must be ignored")
+	}
+
+	// Private callback with an accessible message is allowed.
+	privateCallback := callbackUpdate("dl:open")
+	privateCallback.CallbackQuery.Message.Message.Chat = models.Chat{ID: 42, Type: models.ChatTypePrivate}
+	wrapped(context.Background(), nil, privateCallback)
+	if called != 1 {
+		t.Fatal("private callback must reach the handler")
+	}
+
+	// Inaccessible messages expose only Chat; private chats remain allowed.
+	inaccessible := callbackUpdate("dl:open")
+	inaccessible.CallbackQuery.Message = models.MaybeInaccessibleMessage{
+		Type: models.MaybeInaccessibleMessageTypeInaccessibleMessage,
+		InaccessibleMessage: &models.InaccessibleMessage{
+			Chat:      models.Chat{ID: 42, Type: models.ChatTypePrivate},
+			MessageID: 5,
+		},
+	}
+	wrapped(context.Background(), nil, inaccessible)
+	if called != 2 {
+		t.Fatal("private callback with an inaccessible message must be allowed")
+	}
+
+	// Missing message must not panic and must be ignored.
+	missing := callbackUpdate("dl:open")
+	missing.CallbackQuery.Message = models.MaybeInaccessibleMessage{}
+	wrapped(context.Background(), nil, missing)
+	if called != 2 {
+		t.Fatal("callback without a chat must be ignored")
+	}
+
+	// Group callbacks are ignored unless the group matches SUPPORT_GROUP_ID.
+	groupCallback := callbackUpdate("dl:open")
+	groupCallback.CallbackQuery.Message.Message.Chat = models.Chat{ID: -100555, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, groupCallback)
+	if called != 3 {
+		t.Fatal("configured support group callback must be allowed")
+	}
+
+	otherGroup := callbackUpdate("dl:open")
+	otherGroup.CallbackQuery.Message.Message.Chat = models.Chat{ID: -100777, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, otherGroup)
+	if called != 3 {
+		t.Fatal("foreign group callback must be ignored")
+	}
+
+	privateOnly := ChatScopeGuard(discardLogger(), 0)(next)
+	privateOnly(context.Background(), nil, groupCallback)
+	if called != 3 {
+		t.Fatal("support group must be ignored while SUPPORT_GROUP_ID is 0")
 	}
 
 	wrapped(context.Background(), nil, privateUpdate("/start"))
-	if !called {
-		t.Fatal("private update must reach the handler")
+	if called != 4 {
+		t.Fatal("private message must reach the handler")
+	}
+}
+
+func TestUserRateLimitRateLimitsCallback(t *testing.T) {
+	t.Parallel()
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	limiter := NewRateLimiter(1, time.Minute)
+	middleware := UserRateLimit(limiter, logger, metrics.New())
+
+	called := 0
+	wrapped := middleware(func(context.Context, *bot.Bot, *models.Update) {
+		called++
+	})
+
+	callback := callbackUpdate("dl:open")
+	wrapped(context.Background(), nil, callback)
+	if called != 1 {
+		t.Fatal("first callback must reach the handler")
+	}
+
+	// Second callback is rate limited; with a nil bot it must still shut down cleanly.
+	secret := callbackUpdate("secret:payload-that-must-not-leak")
+	wrapped(context.Background(), nil, secret)
+	if called != 1 {
+		t.Fatal("rate-limited callback must not reach the handler")
+	}
+	if strings.Contains(logs.String(), "payload-that-must-not-leak") {
+		t.Fatalf("logs leaked raw callback data: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "callback:unknown") {
+		t.Fatalf("rate limit log must use the bounded callback label: %s", logs.String())
+	}
+}
+
+func TestUserRateLimitCallbackAnswersCallbackQuery(t *testing.T) {
+	t.Parallel()
+
+	var answered atomic.Bool
+	var gotQueryID atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/answerCallbackQuery") {
+			_ = r.ParseMultipartForm(1 << 20)
+			if id := r.FormValue("callback_query_id"); id != "" {
+				gotQueryID.Store(id)
+			}
+			if text := r.FormValue("text"); text != "" {
+				answered.Store(true)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	sdkBot, err := bot.New("123:test-token",
+		bot.WithServerURL(server.URL),
+		bot.WithSkipGetMe())
+	if err != nil {
+		t.Fatalf("bot.New: %v", err)
+	}
+
+	limiter := NewRateLimiter(1, time.Minute)
+	called := 0
+	wrapped := UserRateLimit(limiter, discardLogger(), metrics.New())(
+		func(context.Context, *bot.Bot, *models.Update) {
+			called++
+		})
+
+	wrapped(context.Background(), sdkBot, callbackUpdate("dl:open"))
+	wrapped(context.Background(), sdkBot, callbackUpdate("dl:open"))
+
+	if called != 1 {
+		t.Fatalf("handler calls = %d, want 1", called)
+	}
+	if !answered.Load() || gotQueryID.Load() != "callback-1" {
+		t.Fatalf("callback query was not answered on rate limit (answered=%v id=%v)", answered.Load(), gotQueryID.Load())
+	}
+}
+
+func TestLoggingLogsSafeCallbackRoute(t *testing.T) {
+	t.Parallel()
+
+	var buffer bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	wrapped := Logging(logger)(func(context.Context, *bot.Bot, *models.Update) {})
+
+	wrapped(context.Background(), nil, callbackUpdate("dl:os:windows"))
+	logs := buffer.String()
+	if !strings.Contains(logs, "callback:dl:windows") {
+		t.Fatalf("safe callback route not logged: %s", logs)
+	}
+
+	buffer.Reset()
+	malicious := callbackUpdate("dl:secret-payload-that-must-not-leak")
+	wrapped(context.Background(), nil, malicious)
+	if strings.Contains(buffer.String(), "secret-payload") {
+		t.Fatalf("logs leaked raw callback data: %s", buffer.String())
 	}
 }
 

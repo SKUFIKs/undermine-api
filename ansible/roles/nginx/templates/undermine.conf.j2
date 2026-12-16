@@ -101,6 +101,16 @@ server {
         proxy_request_buffering off;
     }
 
+    location /downloads/ {
+        # Client/launcher downloads share the bucket's Garage s3_web endpoint.
+        proxy_pass http://garage_web_backend;
+        proxy_set_header Host {{ s3_bucket }}.{{ garage_web_root_domain }};
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_request_buffering off;
+    }
+
     location ~ /\.ht {
         deny all;
     }
@@ -133,6 +143,16 @@ server {
 
     location /builds/ {
         # Garage s3_web routes by Host: <bucket>.<root_domain>.
+        proxy_pass http://garage_web_backend;
+        proxy_set_header Host {{ s3_bucket }}.{{ garage_web_root_domain }};
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_request_buffering off;
+    }
+
+    location /downloads/ {
+        # Client/launcher downloads (cdn_url) share the Garage s3_web endpoint.
         proxy_pass http://garage_web_backend;
         proxy_set_header Host {{ s3_bucket }}.{{ garage_web_root_domain }};
         proxy_set_header X-Real-IP $remote_addr;
