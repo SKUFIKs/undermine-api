@@ -139,7 +139,10 @@ func (m *botMessenger) optionsParams(chatID int64, options handlers.SupportMessa
 		}
 	}
 	if options.ForceReply {
-		params.ReplyMarkup = &models.ForceReply{ForceReply: true, Selective: true}
+		// In a group, selective ForceReply only targets @mentioned users or the author of
+		// a replied-to user message. Our support prompt replies to the bot's own ticket card,
+		// so Selective must be false; otherwise Telegram does not force anyone to reply.
+		params.ReplyMarkup = &models.ForceReply{ForceReply: true, Selective: false}
 	}
 	return params
 }
