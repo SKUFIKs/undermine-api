@@ -83,5 +83,5 @@ func (h *Handler) Profile(ctx context.Context, _ *bot.Bot, update *models.Update
 		status,
 	)
 
-	h.send(ctx, message.Chat.ID, text, commandProfile, "success")
+	h.sendWithKeyboard(ctx, message.Chat.ID, text, h.supportOnlyKeyboard(), commandProfile, "success")
 }

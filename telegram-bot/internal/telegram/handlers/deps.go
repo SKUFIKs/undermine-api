@@ -5,11 +5,20 @@ package handlers
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
 )
+
+// SupportMessageOptions carries optional Telegram send options for support messages.
+type SupportMessageOptions struct {
+	ThreadID         int
+	Keyboard         *models.InlineKeyboardMarkup
+	ReplyToMessageID int
+	ForceReply       bool
+}
 
 // VerificationAPI is the subset of the UnderMineApi client used by the bot.
 type VerificationAPI interface {
@@ -18,18 +27,32 @@ type VerificationAPI interface {
 	GetDownloads(ctx context.Context) (*api.DownloadsResponse, error)
 	GetAdminDownloads(ctx context.Context, actorTelegramID int64) (*api.AdminDownloadsStatus, error)
 	ToggleDownloads(ctx context.Context, actorTelegramID int64, enabled bool, disabledMessage string) (*api.ToggleDownloadsResponse, error)
+	GetSupportStatus(ctx context.Context, telegramID int64) (*api.SupportStatus, error)
+	CreateSupportTicket(ctx context.Context, request api.CreateSupportTicketRequest) (*api.CreateSupportTicketResponse, error)
+	SetSupportGroupMessage(ctx context.Context, ticketID int, groupChatID int64, groupMessageID int) (*api.SupportGroupMessageResponse, error)
+	AppendSupportUserMessage(ctx context.Context, ticketID int, request api.AppendSupportUserMessageRequest) (*api.AppendSupportUserMessageResponse, error)
+	GetSupportTicket(ctx context.Context, ticketID int, actorTelegramID int64) (*api.SupportTicketDetails, error)
+	AddSupportAdminReply(ctx context.Context, ticketID int, request api.AdminReplySupportTicketRequest) (*api.AdminReplySupportTicketResponse, error)
+	CloseSupportTicket(ctx context.Context, ticketID int, actorTelegramID int64) (*api.CloseSupportTicketResponse, error)
+	MarkSupportReplyDelivered(ctx context.Context, ticketID int, messageID int64, actorTelegramID int64, delivered bool) (*api.SupportDeliveryUpdateResponse, error)
 }
 
-// Messenger sends HTML-formatted text to a Telegram chat, optionally with an inline keyboard.
+// Messenger sends HTML-formatted text/media to Telegram chats and edits messages.
 type Messenger interface {
 	SendMessage(ctx context.Context, chatID int64, text string) error
 	SendMessageWithKeyboard(ctx context.Context, chatID int64, text string, keyboard *models.InlineKeyboardMarkup) error
+	SendMessageWithOptions(ctx context.Context, chatID int64, text string, options SupportMessageOptions) (int, error)
+	SendPhoto(ctx context.Context, chatID int64, fileID string, caption string, options SupportMessageOptions) (int, error)
+	SendDocument(ctx context.Context, chatID int64, fileID string, caption string, options SupportMessageOptions) (int, error)
+	EditMessage(ctx context.Context, chatID int64, messageID int, text string, keyboard *models.InlineKeyboardMarkup) error
+	DeleteMessage(ctx context.Context, chatID int64, messageID int) error
 }
 
-// Observer receives command and download view counters.
+// Observer receives command, download view, callback and support counters.
 type Observer interface {
 	Command(command, result string)
 	DownloadsView(platform string)
+	SupportEvent(action, result string)
 }
 
 // CallbackResult is the screen returned by a callback route handler. The router in the
@@ -40,14 +63,21 @@ type CallbackResult struct {
 	AnswerText string
 	Alert      bool
 	Result     string
+	SkipEdit   bool
 }
 
-// Handler implements /start, /download, /profile, /admin, /help, callbacks and the fallback.
+// Handler implements /start, /download, /support, /profile, /admin, /help, callbacks and the fallback.
 type Handler struct {
 	api       VerificationAPI
 	messenger Messenger
 	logger    *slog.Logger
 	observer  Observer
+
+	supportGroupID  int64
+	supportThreadID int64
+	supportFSMTTL   time.Duration
+	selfBotID       int64
+	supportState    *supportStateStore
 }
 
 // New builds a Handler. A nil logger falls back to slog.Default.
@@ -62,9 +92,32 @@ func New(
 	}
 
 	return &Handler{
-		api:       api,
-		messenger: messenger,
-		logger:    logger,
-		observer:  observer,
+		api:           api,
+		messenger:     messenger,
+		logger:        logger,
+		observer:      observer,
+		supportFSMTTL: 10 * time.Minute,
+		supportState:  newSupportStateStore(),
+	}
+}
+
+// ConfigureSupport injects support configuration and the bot id discovered at startup.
+func (h *Handler) ConfigureSupport(groupID, threadID int64, fsmTTL time.Duration, selfBotID int64) {
+	if fsmTTL <= 0 {
+		fsmTTL = 10 * time.Minute
+	}
+	h.supportGroupID = groupID
+	h.supportThreadID = threadID
+	h.supportFSMTTL = fsmTTL
+	h.selfBotID = selfBotID
+}
+
+func (h *Handler) supportEnabled() bool {
+	return h != nil && h.supportGroupID != 0
+}
+
+func (h *Handler) observeSupport(action, result string) {
+	if h.observer != nil {
+		h.observer.SupportEvent(action, result)
 	}
 }

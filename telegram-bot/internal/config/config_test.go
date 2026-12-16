@@ -68,6 +68,12 @@ func TestParseDefaultsAndNormalization(t *testing.T) {
 	if cfg.SupportGroupID != 0 {
 		t.Fatalf("SupportGroupID = %d, want 0", cfg.SupportGroupID)
 	}
+	if cfg.SupportThreadID != 0 {
+		t.Fatalf("SupportThreadID = %d, want 0", cfg.SupportThreadID)
+	}
+	if cfg.SupportFSMTTL != 10*time.Minute {
+		t.Fatalf("SupportFSMTTL = %v, want 10m", cfg.SupportFSMTTL)
+	}
 }
 
 func TestParseCustomValues(t *testing.T) {
@@ -81,6 +87,8 @@ func TestParseCustomValues(t *testing.T) {
 	environment["LOG_FORMAT"] = "JSON"
 	environment["RATE_LIMIT_PER_MINUTE"] = "5"
 	environment["SUPPORT_GROUP_ID"] = "-1001234567890"
+	environment["SUPPORT_THREAD_ID"] = "42"
+	environment["SUPPORT_FSM_TTL"] = "15m"
 
 	cfg, err := parseFromMap(environment)
 	if err != nil {
@@ -101,6 +109,9 @@ func TestParseCustomValues(t *testing.T) {
 	}
 	if cfg.SupportGroupID != -1001234567890 {
 		t.Fatalf("SupportGroupID = %d", cfg.SupportGroupID)
+	}
+	if cfg.SupportThreadID != 42 || cfg.SupportFSMTTL != 15*time.Minute {
+		t.Fatalf("SupportThreadID=%d SupportFSMTTL=%v", cfg.SupportThreadID, cfg.SupportFSMTTL)
 	}
 }
 
@@ -167,6 +178,8 @@ func TestParseRejectsInvalidNumericValues(t *testing.T) {
 		"METRICS_ADDR":          " ",
 		"LOG_LEVEL":             "verbose",
 		"LOG_FORMAT":            "yaml",
+		"SUPPORT_THREAD_ID":     "-1",
+		"SUPPORT_FSM_TTL":       "0s",
 	}
 
 	for key, value := range tests {

@@ -15,6 +15,7 @@ type Metrics struct {
 	commands       *prometheus.CounterVec
 	callbacks      *prometheus.CounterVec
 	downloadsViews *prometheus.CounterVec
+	supportEvents  *prometheus.CounterVec
 	apiRequests    *prometheus.CounterVec
 	apiDuration    *prometheus.HistogramVec
 	panics         prometheus.Counter
@@ -47,6 +48,13 @@ func New() *Metrics {
 			},
 			[]string{"platform"},
 		),
+		supportEvents: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "undermine_tg_bot_support_events_total",
+				Help: "Telegram support flow events grouped by action and result.",
+			},
+			[]string{"action", "result"},
+		),
 		apiRequests: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "undermine_tg_bot_api_requests_total",
@@ -74,6 +82,7 @@ func New() *Metrics {
 		m.commands,
 		m.callbacks,
 		m.downloadsViews,
+		m.supportEvents,
 		m.apiRequests,
 		m.apiDuration,
 		m.panics,
@@ -97,12 +106,13 @@ func (m *Metrics) Command(command, result string) {
 
 var (
 	allowedCallbackModules = map[string]struct{}{
-		"dl": {}, "adm": {}, "unknown": {},
+		"dl": {}, "adm": {}, "sup": {}, "unknown": {},
 	}
 	allowedCallbackActions = map[string]struct{}{
 		"open": {}, "windows": {}, "macos": {}, "macos_arm64": {}, "macos_x64": {},
 		"linux": {}, "manual": {}, "view": {}, "ask_on": {}, "ask_off": {},
-		"set_on": {}, "set_off": {}, "unknown": {},
+		"set_on": {}, "set_off": {}, "start": {}, "append": {}, "cancel": {},
+		"reply": {}, "close": {}, "unknown": {},
 	}
 	allowedCallbackResults = map[string]struct{}{
 		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {}, "unknown": {},
@@ -110,6 +120,12 @@ var (
 	allowedDownloadViews = map[string]struct{}{
 		"menu": {}, "closed": {}, "windows": {}, "macos_arm64": {},
 		"macos_x64": {}, "linux": {}, "manual": {},
+	}
+	allowedSupportActions = map[string]struct{}{
+		"create": {}, "append": {}, "admin_reply": {}, "close": {}, "unknown": {},
+	}
+	allowedSupportResults = map[string]struct{}{
+		"success": {}, "user_blocked": {}, "cooldown": {}, "api_error": {}, "unknown": {},
 	}
 )
 
@@ -143,6 +159,20 @@ func (m *Metrics) DownloadsView(platform string) {
 		return
 	}
 	m.downloadsViews.WithLabelValues(platform).Inc()
+}
+
+// SupportEvent records one support flow event with bounded action/result labels.
+func (m *Metrics) SupportEvent(action, result string) {
+	if m == nil {
+		return
+	}
+	if _, ok := allowedSupportActions[action]; !ok {
+		action = "unknown"
+	}
+	if _, ok := allowedSupportResults[result]; !ok {
+		result = "unknown"
+	}
+	m.supportEvents.WithLabelValues(action, result).Inc()
 }
 
 // APIRequest records one internal API call status ("200", "401", "timeout", ...).

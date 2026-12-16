@@ -70,6 +70,12 @@
       {{ app_env_vars['LOG_FORMAT'] | default(app_bot_log_format) }}
     app_bot_effective_rate_limit_per_minute: >-
       {{ app_env_vars['RATE_LIMIT_PER_MINUTE'] | default(app_bot_rate_limit_per_minute) }}
+    app_bot_effective_support_group_id: >-
+      {{ app_env_vars['SUPPORT_GROUP_ID'] | default(app_bot_support_group_id) }}
+    app_bot_effective_support_thread_id: >-
+      {{ app_env_vars['SUPPORT_THREAD_ID'] | default(app_bot_support_thread_id) }}
+    app_bot_effective_support_fsm_ttl: >-
+      {{ app_env_vars['SUPPORT_FSM_TTL'] | default(app_bot_support_fsm_ttl) }}
   no_log: true
 
 - name: Require Telegram bot credentials

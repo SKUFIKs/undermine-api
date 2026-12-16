@@ -25,6 +25,8 @@ type Config struct {
 	LogFormat          string        `env:"LOG_FORMAT" envDefault:"text"`
 	RateLimitPerMinute int           `env:"RATE_LIMIT_PER_MINUTE" envDefault:"20"`
 	SupportGroupID     int64         `env:"SUPPORT_GROUP_ID" envDefault:"0"`
+	SupportThreadID    int64         `env:"SUPPORT_THREAD_ID" envDefault:"0"`
+	SupportFSMTTL      time.Duration `env:"SUPPORT_FSM_TTL" envDefault:"10m"`
 }
 
 // Load reads an optional .env file and then parses the process environment.
@@ -93,6 +95,14 @@ func (c *Config) Validate() error {
 
 	if c.RateLimitPerMinute <= 0 {
 		return errors.New("RATE_LIMIT_PER_MINUTE must be greater than zero")
+	}
+
+	if c.SupportThreadID < 0 {
+		return errors.New("SUPPORT_THREAD_ID cannot be negative")
+	}
+
+	if c.SupportFSMTTL <= 0 {
+		return errors.New("SUPPORT_FSM_TTL must be greater than zero")
 	}
 
 	c.LogLevel = strings.ToLower(strings.TrimSpace(c.LogLevel))

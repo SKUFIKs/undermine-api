@@ -971,6 +971,16 @@ namespace UnderMineApi.Migrations
                         {
                             Key = "ClientDownloadsDisabledMessage",
                             Value = "Выдача клиента временно закрыта. Следите за новостями."
+                        },
+                        new
+                        {
+                            Key = "SupportEnabled",
+                            Value = "true"
+                        },
+                        new
+                        {
+                            Key = "SupportAllowDuringMaintenance",
+                            Value = "true"
                         });
                 });
 
@@ -1249,6 +1259,138 @@ namespace UnderMineApi.Migrations
                     b.ToTable("server_statuses", (string)null);
                 });
 
+            modelBuilder.Entity("UnderMineApi.Models.SupportTicket", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("closed_at");
+
+                    b.Property<int>("ConsecutiveUserMessages")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("consecutive_user_messages");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<long?>("GroupChatId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("group_chat_id");
+
+                    b.Property<int?>("GroupMessageId")
+                        .HasColumnType("integer")
+                        .HasColumnName("group_message_id");
+
+                    b.Property<string>("LastAdminName")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("last_admin_name");
+
+                    b.Property<long?>("LastAdminTelegramId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("last_admin_telegram_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("open")
+                        .HasColumnName("status");
+
+                    b.Property<long>("TelegramId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("telegram_id");
+
+                    b.Property<string>("TelegramUsername")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("telegram_username");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long?>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.HasIndex("TelegramId", "Status");
+
+                    b.ToTable("support_tickets", (string)null);
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.SupportTicketMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("Delivered")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("delivered");
+
+                    b.Property<bool>("HasAttachment")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("has_attachment");
+
+                    b.Property<string>("MessageText")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("message_text");
+
+                    b.Property<string>("SenderName")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("sender_name");
+
+                    b.Property<string>("SenderRole")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("sender_role");
+
+                    b.Property<long>("SenderTelegramId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("sender_telegram_id");
+
+                    b.Property<int>("TicketId")
+                        .HasColumnType("integer")
+                        .HasColumnName("ticket_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TicketId", "CreatedAt");
+
+                    b.ToTable("support_ticket_messages", (string)null);
+                });
+
             modelBuilder.Entity("UnderMineApi.Models.UserBanEvidence", b =>
                 {
                     b.Property<long>("Id")
@@ -1493,6 +1635,27 @@ namespace UnderMineApi.Migrations
                     b.Navigation("Server");
                 });
 
+            modelBuilder.Entity("UnderMineApi.Models.SupportTicket", b =>
+                {
+                    b.HasOne("UnderMineApi.Domain.Entities.UserAccount", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.SupportTicketMessage", b =>
+                {
+                    b.HasOne("UnderMineApi.Models.SupportTicket", "Ticket")
+                        .WithMany("Messages")
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Ticket");
+                });
+
             modelBuilder.Entity("UnderMineApi.Models.UserBanEvidence", b =>
                 {
                     b.HasOne("UnderMineApi.Models.UserBans", "Ban")
@@ -1550,6 +1713,11 @@ namespace UnderMineApi.Migrations
                     b.Navigation("Config");
 
                     b.Navigation("Status");
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.SupportTicket", b =>
+                {
+                    b.Navigation("Messages");
                 });
 
             modelBuilder.Entity("UnderMineApi.Models.UserBans", b =>

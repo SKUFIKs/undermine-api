@@ -39,3 +39,33 @@
 - `.\run-tests.ps1 -NoRestore` — 201 тест пройден.
 - `dotnet ef migrations has-pending-model-changes` — изменений модели без миграции нет.
 - `cd telegram-bot && go vet ./... && go test -v -race ./...` — пройдено.
+
+## Stage 1B — модуль технической поддержки (`/support`)
+
+Дата: 2026-12-16.
+
+### Серверная часть (`UnderMineApi`)
+
+- Добавлена миграция `AddSupportTickets`: таблицы `support_tickets`, `support_ticket_messages`, индексы `(telegram_id, status)`, `(status, created_at)`, `(ticket_id, created_at)`, FK `user_id bigint → user_accounts ON DELETE SET NULL`, `ticket_id → support_tickets ON DELETE CASCADE`, настройки `SupportEnabled=true`, `SupportAllowDuringMaintenance=true`.
+- `TelegramSupportService`: статус/активный тикет/cooldown, создание тикета с кратким профилем (привязанный/непривязанный/забаненный), `PATCH group-message`, дополнение пользователем с лимитом `3` подряд и возвратом статуса `open` (с обновлением карточки в боте), admin-reply/close с серверной проверкой цепочки `USER_NOT_FOUND` → `ACCOUNT_BANNED` → `reports.manage`/`admin` через `UserAccessService` и `PermissionService`, аудит `support_admin_reply` / `support_ticket_close` с маркером `via=telegram`, отдельный `PATCH .../messages/{messageId}/delivery` без записи в `admin_audits`.
+- Внутренние ручки под `/api/internal/v1/telegram/support/*` (`InternalTelegramSupportController`): status, tickets, group-message, user-message, ticket card (с `actorTelegramId`), admin-reply, close, delivery.
+- `ApiLockMiddleware` пропускает `/api/internal/v1/telegram/support/*` при `SupportAllowDuringMaintenance=true`; `ConfigCacheService` кэширует `SupportEnabled` и `SupportAllowDuringMaintenance`.
+- `TelegramVerificationCleanupService` удаляет закрытые тикеты старше `SupportRetentionDays` (по умолчанию 90 дней; 0 — не удалять) вместе с сообщениями.
+- `TelegramBotOptions`: `SupportNewTicketCooldownSeconds=300`, `SupportMaxConsecutiveUserMessages=3`, `SupportRetentionDays=90`.
+- `AppMetrics` / `MetricsSnapshotService`: gauge `undermine_telegram_support_tickets_open`.
+
+### Клиентская часть (`telegram-bot`)
+
+- `ChatScopeGuard` с `SUPPORT_GROUP_ID`: private-чаты блокируют `sup:adm:*`; разрешённая группа пропускает только `sup:adm:*` callback и Reply на служебный prompt бота (проверка `From.ID == selfBotID` и уникального маркера `напишите ответ на это сообщение` + `#id`), включая `/cancel` в reply; пользовательские команды, обычные сообщения, Reply на карточку и чужие группы игнорируются.
+- Stateless `ForceReply`: prompt-map с TTL и проверкой `adminTelegramId` используется как ускорение/защита, после рестарта ответ маршрутизируется по тексту цитируемого сообщения и серверной проверке прав.
+- Пользовательский сценарий: кнопка `[ Техподдержка ]` в `/start`, `/download`, `/profile`, команда `/support` в `SetMyCommands` (`/download`, `/support`, `/profile`, `/help`), in-memory FSM с `SUPPORT_FSM_TTL`, текст 5–2000, фото/документ до 10 МБ, альбом без дублей, `[ Отмена ]`/`/cancel`, при `SUPPORT_GROUP_ID=0` кнопка скрыта и `/support` отвечает без API-вызова.
+- Админская группа: HTML-карточка с экранированием, профиль/бан, `[ Ответить ]`/`[ Закрыть ]`, `SUPPORT_THREAD_ID`, медиа отдельным Reply при длинной карточке, доставка ответа игроку без раскрытия личности админа, `403` → группа получает сообщение о блокировке, API помечает `delivered=false`.
+- API-клиент: `GetSupportStatus`, `CreateSupportTicket`, `SetSupportGroupMessage`, `AppendSupportUserMessage`, `GetSupportTicket`, `AddSupportAdminReply`, `CloseSupportTicket`, `MarkSupportReplyDelivered` (+ endpoint-метрики `support_*`).
+- Метрики: `undermine_tg_bot_support_events_total{action,result}` с bounded labels; расширены bounded labels callback-метрик для `sup:*`.
+- Конфиг: `SUPPORT_GROUP_ID`, `SUPPORT_THREAD_ID`, `SUPPORT_FSM_TTL`; обновлены `.env.example`, `deploy/.env.bot.example` и опциональные Ansible-переменные/шаблоны `bot.env.j2`, `env.staging.j2`, `env.production.j2` (дефолты `0/0/10m`).
+
+### Проверка
+
+- `.\run-tests.ps1 -NoRestore` — 209 тестов пройдено.
+- `dotnet ef migrations has-pending-model-changes` — pending изменений модели нет.
+- `cd telegram-bot && go vet ./... && go test -v -race ./...` — пройдено.

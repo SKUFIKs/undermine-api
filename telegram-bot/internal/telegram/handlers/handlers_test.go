@@ -37,6 +37,30 @@ type fakeAPI struct {
 	lastTelegramID int64
 	lastToggle     api.ToggleDownloadsRequest
 	lastAdminActor int64
+
+	supportStatus        *api.SupportStatus
+	supportStatusErr     error
+	createSupport        *api.CreateSupportTicketResponse
+	createSupportErr     error
+	groupMessageResponse *api.SupportGroupMessageResponse
+	groupMessageErr      error
+	appendSupport        *api.AppendSupportUserMessageResponse
+	appendSupportErr     error
+	supportTicket        *api.SupportTicketDetails
+	supportTicketErr     error
+	adminReply           *api.AdminReplySupportTicketResponse
+	adminReplyErr        error
+	closeSupport         *api.CloseSupportTicketResponse
+	closeSupportErr      error
+	markDeliveryErr      error
+	supportCalls         int
+	lastSupportRequest   any
+	replyCalls           int
+	closeCalls           int
+	getTicketCalls       int
+	deliveryCalls        int
+	lastReplyRequest     api.AdminReplySupportTicketRequest
+	lastDelivery         bool
 }
 
 func (f *fakeAPI) IssueCode(_ context.Context, request api.IssueCodeRequest) (*api.IssueCodeResponse, error) {
@@ -80,15 +104,106 @@ func (f *fakeAPI) ToggleDownloads(
 	return f.toggleResponse, f.toggleErr
 }
 
+func (f *fakeAPI) GetSupportStatus(_ context.Context, _ int64) (*api.SupportStatus, error) {
+	f.supportCalls++
+	return f.supportStatus, f.supportStatusErr
+}
+
+func (f *fakeAPI) CreateSupportTicket(_ context.Context, request api.CreateSupportTicketRequest) (*api.CreateSupportTicketResponse, error) {
+	f.supportCalls++
+	f.lastSupportRequest = request
+	return f.createSupport, f.createSupportErr
+}
+
+func (f *fakeAPI) SetSupportGroupMessage(_ context.Context, ticketID int, groupChatID int64, groupMessageID int) (*api.SupportGroupMessageResponse, error) {
+	f.supportCalls++
+	if f.groupMessageResponse != nil {
+		return f.groupMessageResponse, f.groupMessageErr
+	}
+	return &api.SupportGroupMessageResponse{TicketID: ticketID, GroupChatID: groupChatID, GroupMessageID: groupMessageID}, f.groupMessageErr
+}
+
+func (f *fakeAPI) AppendSupportUserMessage(_ context.Context, ticketID int, request api.AppendSupportUserMessageRequest) (*api.AppendSupportUserMessageResponse, error) {
+	f.supportCalls++
+	f.lastSupportRequest = request
+	if f.appendSupport != nil {
+		return f.appendSupport, f.appendSupportErr
+	}
+	return &api.AppendSupportUserMessageResponse{TicketID: ticketID, Status: "open", ConsecutiveUserMessages: 1, MessageID: 1}, f.appendSupportErr
+}
+
+func (f *fakeAPI) GetSupportTicket(_ context.Context, ticketID int, actorTelegramID int64) (*api.SupportTicketDetails, error) {
+	f.supportCalls++
+	f.getTicketCalls++
+	f.lastAdminActor = actorTelegramID
+	return f.supportTicket, f.supportTicketErr
+}
+
+func (f *fakeAPI) AddSupportAdminReply(_ context.Context, ticketID int, request api.AdminReplySupportTicketRequest) (*api.AdminReplySupportTicketResponse, error) {
+	f.supportCalls++
+	f.replyCalls++
+	f.lastSupportRequest = request
+	f.lastReplyRequest = request
+	if f.adminReplyErr == nil && f.adminReply != nil && f.supportTicket != nil {
+		f.supportTicket.Status = f.adminReply.Status
+		f.supportTicket.LastAdminName = f.adminReply.LastAdminName
+		f.supportTicket.Messages = append(f.supportTicket.Messages, api.SupportTicketMessage{
+			ID: f.adminReply.MessageID, SenderRole: "admin", SenderName: f.adminReply.LastAdminName,
+			MessageText: request.MessageText, HasAttachment: request.HasAttachment, Delivered: f.adminReply.Delivered,
+			CreatedAt: f.adminReply.UpdatedAt,
+		})
+	}
+	return f.adminReply, f.adminReplyErr
+}
+
+func (f *fakeAPI) CloseSupportTicket(_ context.Context, ticketID int, actorTelegramID int64) (*api.CloseSupportTicketResponse, error) {
+	f.supportCalls++
+	f.closeCalls++
+	f.lastAdminActor = actorTelegramID
+	return f.closeSupport, f.closeSupportErr
+}
+
+func (f *fakeAPI) MarkSupportReplyDelivered(_ context.Context, ticketID int, messageID int64, actorTelegramID int64, delivered bool) (*api.SupportDeliveryUpdateResponse, error) {
+	f.supportCalls++
+	f.deliveryCalls++
+	f.lastDelivery = delivered
+	return &api.SupportDeliveryUpdateResponse{TicketID: ticketID, MessageID: messageID, Delivered: delivered}, f.markDeliveryErr
+}
+
 type sentMessage struct {
-	chatID   int64
-	text     string
-	keyboard *models.InlineKeyboardMarkup
+	chatID     int64
+	text       string
+	keyboard   *models.InlineKeyboardMarkup
+	threadID   int
+	replyTo    int
+	forceReply bool
+	mediaKind  string
+	fileID     string
+}
+
+type editMessage struct {
+	chatID    int64
+	messageID int
+	text      string
+	keyboard  *models.InlineKeyboardMarkup
+}
+
+type deleteMessage struct {
+	chatID    int64
+	messageID int
 }
 
 type fakeMessenger struct {
 	messages []sentMessage
+	edits    []editMessage
+	deletes  []deleteMessage
 	err      error
+	sendErr  error
+	mediaErr error
+	editErr  error
+
+	sendErrByChat map[int64]error
+	nextMessageID int
 }
 
 func (f *fakeMessenger) SendMessage(ctx context.Context, chatID int64, text string) error {
@@ -96,15 +211,75 @@ func (f *fakeMessenger) SendMessage(ctx context.Context, chatID int64, text stri
 }
 
 func (f *fakeMessenger) SendMessageWithKeyboard(
-	_ context.Context,
+	ctx context.Context,
 	chatID int64,
 	text string,
 	keyboard *models.InlineKeyboardMarkup,
 ) error {
-	if f.err != nil {
-		return f.err
+	_, err := f.SendMessageWithOptions(ctx, chatID, text, SupportMessageOptions{Keyboard: keyboard})
+	return err
+}
+
+func (f *fakeMessenger) SendMessageWithOptions(
+	_ context.Context,
+	chatID int64,
+	text string,
+	options SupportMessageOptions,
+) (int, error) {
+	if f.sendErr != nil {
+		return 0, f.sendErr
 	}
-	f.messages = append(f.messages, sentMessage{chatID: chatID, text: text, keyboard: keyboard})
+	if err := f.sendErrByChat[chatID]; err != nil {
+		return 0, err
+	}
+	if f.err != nil {
+		return 0, f.err
+	}
+	f.messages = append(f.messages, sentMessage{
+		chatID: chatID, text: text, keyboard: options.Keyboard,
+		threadID: options.ThreadID, replyTo: options.ReplyToMessageID,
+		forceReply: options.ForceReply,
+	})
+	if f.nextMessageID == 0 {
+		f.nextMessageID = 9000 + len(f.messages)
+	} else {
+		f.nextMessageID++
+	}
+	return f.nextMessageID, nil
+}
+
+func (f *fakeMessenger) SendPhoto(_ context.Context, chatID int64, fileID string, caption string, options SupportMessageOptions) (int, error) {
+	if f.mediaErr != nil {
+		return 0, f.mediaErr
+	}
+	f.messages = append(f.messages, sentMessage{
+		chatID: chatID, text: caption, threadID: options.ThreadID,
+		replyTo: options.ReplyToMessageID, mediaKind: "photo", fileID: fileID,
+	})
+	return 9100 + len(f.messages), nil
+}
+
+func (f *fakeMessenger) SendDocument(_ context.Context, chatID int64, fileID string, caption string, options SupportMessageOptions) (int, error) {
+	if f.mediaErr != nil {
+		return 0, f.mediaErr
+	}
+	f.messages = append(f.messages, sentMessage{
+		chatID: chatID, text: caption, threadID: options.ThreadID,
+		replyTo: options.ReplyToMessageID, mediaKind: "document", fileID: fileID,
+	})
+	return 9200 + len(f.messages), nil
+}
+
+func (f *fakeMessenger) EditMessage(_ context.Context, chatID int64, messageID int, text string, keyboard *models.InlineKeyboardMarkup) error {
+	if f.editErr != nil {
+		return f.editErr
+	}
+	f.edits = append(f.edits, editMessage{chatID: chatID, messageID: messageID, text: text, keyboard: keyboard})
+	return nil
+}
+
+func (f *fakeMessenger) DeleteMessage(_ context.Context, chatID int64, messageID int) error {
+	f.deletes = append(f.deletes, deleteMessage{chatID: chatID, messageID: messageID})
 	return nil
 }
 
@@ -113,9 +288,15 @@ type observedCommand struct {
 	result  string
 }
 
+type observedSupportEvent struct {
+	action string
+	result string
+}
+
 type fakeObserver struct {
-	events []observedCommand
-	views  []string
+	events        []observedCommand
+	views         []string
+	supportEvents []observedSupportEvent
 }
 
 func (f *fakeObserver) Command(command, result string) {
@@ -124,6 +305,10 @@ func (f *fakeObserver) Command(command, result string) {
 
 func (f *fakeObserver) DownloadsView(platform string) {
 	f.views = append(f.views, platform)
+}
+
+func (f *fakeObserver) SupportEvent(action, result string) {
+	f.supportEvents = append(f.supportEvents, observedSupportEvent{action: action, result: result})
 }
 
 func newTestHandler() (*Handler, *fakeAPI, *fakeMessenger, *fakeObserver) {

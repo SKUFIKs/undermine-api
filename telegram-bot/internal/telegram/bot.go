@@ -28,6 +28,48 @@ type botMessenger struct {
 	token string
 }
 
+// telemetryError keeps errors.Is/As working (e.g. 403 Forbidden detection) while the
+// error text remains token-redacted.
+type telemetryError struct {
+	err     error
+	message string
+}
+
+func (e *telemetryError) Error() string { return e.message }
+func (e *telemetryError) Unwrap() error { return e.err }
+
+func wrapTelegramError(prefix string, err error, token string) error {
+	if err == nil {
+		return nil
+	}
+	return &telemetryError{
+		err:     err,
+		message: fmt.Sprintf("%s: %s", prefix, redactToken(err.Error(), token)),
+	}
+}
+
+func (m *botMessenger) optionsParams(chatID int64, options handlers.SupportMessageOptions) *bot.SendMessageParams {
+	params := &bot.SendMessageParams{
+		ChatID:    chatID,
+		ParseMode: models.ParseModeHTML,
+	}
+	if options.ThreadID != 0 {
+		params.MessageThreadID = options.ThreadID
+	}
+	if options.Keyboard != nil {
+		params.ReplyMarkup = options.Keyboard
+	}
+	if options.ReplyToMessageID != 0 {
+		params.ReplyParameters = &models.ReplyParameters{
+			MessageID: options.ReplyToMessageID,
+		}
+	}
+	if options.ForceReply {
+		params.ReplyMarkup = &models.ForceReply{ForceReply: true, Selective: true}
+	}
+	return params
+}
+
 func (m *botMessenger) SendMessage(ctx context.Context, chatID int64, text string) error {
 	return m.SendMessageWithKeyboard(ctx, chatID, text, nil)
 }
@@ -38,24 +80,109 @@ func (m *botMessenger) SendMessageWithKeyboard(
 	text string,
 	keyboard *models.InlineKeyboardMarkup,
 ) error {
+	_, err := m.SendMessageWithOptions(ctx, chatID, text, handlers.SupportMessageOptions{Keyboard: keyboard})
+	return err
+}
+
+func (m *botMessenger) SendMessageWithOptions(
+	ctx context.Context,
+	chatID int64,
+	text string,
+	options handlers.SupportMessageOptions,
+) (int, error) {
 	if m.bot == nil {
-		return errors.New("telegram bot is not initialized")
+		return 0, errors.New("telegram bot is not initialized")
 	}
 
-	params := &bot.SendMessageParams{
-		ChatID:    chatID,
-		Text:      text,
-		ParseMode: models.ParseModeHTML,
-	}
-	if keyboard != nil {
-		params.ReplyMarkup = keyboard
-	}
+	params := m.optionsParams(chatID, options)
+	params.Text = text
 
-	_, err := m.bot.SendMessage(ctx, params)
+	message, err := m.bot.SendMessage(ctx, params)
 	if err != nil {
-		return fmt.Errorf("send telegram message: %s", redactToken(err.Error(), m.token))
+		return 0, wrapTelegramError("send telegram message", err, m.token)
 	}
-	return nil
+	if message == nil {
+		return 0, nil
+	}
+	return message.ID, nil
+}
+
+func (m *botMessenger) SendPhoto(
+	ctx context.Context,
+	chatID int64,
+	fileID string,
+	caption string,
+	options handlers.SupportMessageOptions,
+) (int, error) {
+	return m.sendMedia(ctx, chatID, true, fileID, caption, options)
+}
+
+func (m *botMessenger) SendDocument(
+	ctx context.Context,
+	chatID int64,
+	fileID string,
+	caption string,
+	options handlers.SupportMessageOptions,
+) (int, error) {
+	return m.sendMedia(ctx, chatID, false, fileID, caption, options)
+}
+
+func (m *botMessenger) sendMedia(
+	ctx context.Context,
+	chatID int64,
+	photo bool,
+	fileID string,
+	caption string,
+	options handlers.SupportMessageOptions,
+) (int, error) {
+	if m.bot == nil {
+		return 0, errors.New("telegram bot is not initialized")
+	}
+
+	var message *models.Message
+	var err error
+	if photo {
+		params := &bot.SendPhotoParams{
+			ChatID:    chatID,
+			Photo:     &models.InputFileString{Data: fileID},
+			Caption:   caption,
+			ParseMode: models.ParseModeHTML,
+		}
+		if options.ThreadID != 0 {
+			params.MessageThreadID = options.ThreadID
+		}
+		if options.ReplyToMessageID != 0 {
+			params.ReplyParameters = &models.ReplyParameters{MessageID: options.ReplyToMessageID}
+		}
+		if options.Keyboard != nil {
+			params.ReplyMarkup = options.Keyboard
+		}
+		message, err = m.bot.SendPhoto(ctx, params)
+	} else {
+		params := &bot.SendDocumentParams{
+			ChatID:    chatID,
+			Document:  &models.InputFileString{Data: fileID},
+			Caption:   caption,
+			ParseMode: models.ParseModeHTML,
+		}
+		if options.ThreadID != 0 {
+			params.MessageThreadID = options.ThreadID
+		}
+		if options.ReplyToMessageID != 0 {
+			params.ReplyParameters = &models.ReplyParameters{MessageID: options.ReplyToMessageID}
+		}
+		if options.Keyboard != nil {
+			params.ReplyMarkup = options.Keyboard
+		}
+		message, err = m.bot.SendDocument(ctx, params)
+	}
+	if err != nil {
+		return 0, wrapTelegramError("send telegram media", err, m.token)
+	}
+	if message == nil {
+		return 0, nil
+	}
+	return message.ID, nil
 }
 
 func (m *botMessenger) EditMessage(
@@ -81,7 +208,21 @@ func (m *botMessenger) EditMessage(
 
 	_, err := m.bot.EditMessageText(ctx, params)
 	if err != nil {
-		return fmt.Errorf("edit telegram message: %s", redactToken(err.Error(), m.token))
+		return wrapTelegramError("edit telegram message", err, m.token)
+	}
+	return nil
+}
+
+func (m *botMessenger) DeleteMessage(ctx context.Context, chatID int64, messageID int) error {
+	if m.bot == nil {
+		return errors.New("telegram bot is not initialized")
+	}
+	_, err := m.bot.DeleteMessage(ctx, &bot.DeleteMessageParams{
+		ChatID:    chatID,
+		MessageID: messageID,
+	})
+	if err != nil {
+		return wrapTelegramError("delete telegram message", err, m.token)
 	}
 	return nil
 }
@@ -115,13 +256,17 @@ func New(
 	metric *metrics.Metrics,
 	rateLimitPerMinute int,
 	supportGroupID int64,
+	supportThreadID int64,
+	supportFSMTTL time.Duration,
 ) (*Service, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
+	selfBotID := parseBotID(token)
 	messenger := &botMessenger{token: token}
 	handler := handlers.New(api, messenger, logger, metric)
+	handler.ConfigureSupport(supportGroupID, supportThreadID, supportFSMTTL, selfBotID)
 	limiter := NewRateLimiter(rateLimitPerMinute, time.Minute)
 	callbackRouter := newCallbackRouter(handler, messenger, metric, logger)
 
@@ -131,7 +276,7 @@ func New(
 		bot.WithMiddlewares(
 			Recovery(logger, metric),
 			Logging(logger),
-			ChatScopeGuard(logger, supportGroupID),
+			ChatScopeGuard(logger, supportGroupID, selfBotID),
 			UserRateLimit(limiter, logger, metric),
 		),
 		bot.WithAllowedUpdates(bot.AllowedUpdates{"message", "callback_query"}),
@@ -147,11 +292,16 @@ func New(
 	}
 
 	messenger.bot = sdkBot
+	if id := sdkBot.ID(); id != 0 {
+		handler.ConfigureSupport(supportGroupID, supportThreadID, supportFSMTTL, id)
+	}
 
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/start", bot.MatchTypePrefix, handler.Start)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/download", bot.MatchTypePrefix, handler.Download)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/support", bot.MatchTypePrefix, handler.Support)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/profile", bot.MatchTypePrefix, handler.Profile)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/admin", bot.MatchTypePrefix, handler.Admin)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/cancel", bot.MatchTypePrefix, handler.Cancel)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/help", bot.MatchTypePrefix, handler.Help)
 	sdkBot.RegisterHandler(bot.HandlerTypeCallbackQueryData, "", bot.MatchTypePrefix, callbackRouter.Handle)
 
@@ -174,6 +324,7 @@ func (s *Service) SetMyCommands(ctx context.Context) {
 	_, err := s.bot.SetMyCommands(ctx, &bot.SetMyCommandsParams{
 		Commands: []models.BotCommand{
 			{Command: "download", Description: "Скачать клиент"},
+			{Command: "support", Description: "Техподдержка"},
 			{Command: "profile", Description: "Профиль игрока"},
 			{Command: "help", Description: "Справка по командам"},
 		},
@@ -182,6 +333,24 @@ func (s *Service) SetMyCommands(ctx context.Context) {
 		s.logger.WarnContext(ctx, "failed to register telegram commands",
 			"error", redactToken(err.Error(), s.token))
 	}
+}
+
+func parseBotID(token string) int64 {
+	prefix, _, found := strings.Cut(strings.TrimSpace(token), ":")
+	if !found {
+		return 0
+	}
+	var id int64
+	for _, ch := range prefix {
+		if ch < '0' || ch > '9' {
+			return 0
+		}
+		id = id*10 + int64(ch-'0')
+		if id > 9_000_000_000_000_000_000 {
+			return 0
+		}
+	}
+	return id
 }
 
 func redactToken(value, token string) string {

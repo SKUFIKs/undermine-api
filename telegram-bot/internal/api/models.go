@@ -93,3 +93,149 @@ type ToggleDownloadsResponse struct {
 	Enabled         bool   `json:"enabled"`
 	DisabledMessage string `json:"disabledMessage"`
 }
+
+// SupportStatus is returned by GET /api/internal/v1/telegram/support/status.
+type SupportStatus struct {
+	SupportEnabled      bool `json:"supportEnabled"`
+	OpenTicketID        *int `json:"openTicketId"`
+	CooldownSecondsLeft int  `json:"cooldownSecondsLeft"`
+}
+
+// SupportUserProfile is the brief player card embedded into support tickets.
+type SupportUserProfile struct {
+	Linked       bool       `json:"linked"`
+	UserID       *int64     `json:"userId"`
+	Username     *string    `json:"username"`
+	RealName     *string    `json:"realName"`
+	Role         *string    `json:"role"`
+	PlayTime     int64      `json:"playTime"`
+	IsBanned     bool       `json:"isBanned"`
+	BanReason    *string    `json:"banReason"`
+	BanExpiresAt *time.Time `json:"banExpiresAt"`
+}
+
+// CreateSupportTicketRequest is sent when a player submits a support ticket.
+type CreateSupportTicketRequest struct {
+	TelegramID       int64  `json:"telegramId"`
+	TelegramUsername string `json:"telegramUsername,omitempty"`
+	MessageText      string `json:"messageText"`
+	HasAttachment    bool   `json:"hasAttachment"`
+}
+
+// CreateSupportTicketResponse contains the new ticket id and player profile.
+type CreateSupportTicketResponse struct {
+	TicketID  int                `json:"ticketId"`
+	Status    string             `json:"status"`
+	CreatedAt time.Time          `json:"createdAt"`
+	User      SupportUserProfile `json:"user"`
+}
+
+// SupportGroupMessageRequest stores the admin-group card location for a ticket.
+type SupportGroupMessageRequest struct {
+	GroupChatID    int64 `json:"groupChatId"`
+	GroupMessageID int   `json:"groupMessageId"`
+}
+
+// SupportGroupMessageResponse confirms the stored card location.
+type SupportGroupMessageResponse struct {
+	TicketID       int   `json:"ticketId"`
+	GroupChatID    int64 `json:"groupChatId"`
+	GroupMessageID int   `json:"groupMessageId"`
+}
+
+// AppendSupportUserMessageRequest appends a player follow-up to an active ticket.
+type AppendSupportUserMessageRequest struct {
+	TelegramID    int64  `json:"telegramId"`
+	MessageText   string `json:"messageText"`
+	HasAttachment bool   `json:"hasAttachment"`
+}
+
+// AppendSupportUserMessageResponse returns the updated ticket and group card ids.
+type AppendSupportUserMessageResponse struct {
+	TicketID                int                   `json:"ticketId"`
+	Status                  string                `json:"status"`
+	ConsecutiveUserMessages int                   `json:"consecutiveUserMessages"`
+	MessageID               int64                 `json:"messageId"`
+	GroupChatID             *int64                `json:"groupChatId"`
+	GroupMessageID          *int                  `json:"groupMessageId"`
+	UpdatedAt               time.Time             `json:"updatedAt"`
+	Ticket                  *SupportTicketDetails `json:"ticket,omitempty"`
+}
+
+// SupportTicketMessage is one message in a support ticket thread.
+type SupportTicketMessage struct {
+	ID            int64     `json:"id"`
+	SenderRole    string    `json:"senderRole"`
+	SenderName    *string   `json:"senderName"`
+	MessageText   string    `json:"messageText"`
+	HasAttachment bool      `json:"hasAttachment"`
+	Delivered     bool      `json:"delivered"`
+	CreatedAt     time.Time `json:"createdAt"`
+}
+
+// SupportTicketDetails is the full ticket card returned to admins.
+type SupportTicketDetails struct {
+	ID                      int                    `json:"id"`
+	TelegramID              int64                  `json:"telegramId"`
+	TelegramUsername        *string                `json:"telegramUsername"`
+	Status                  string                 `json:"status"`
+	GroupChatID             *int64                 `json:"groupChatId"`
+	GroupMessageID          *int                   `json:"groupMessageId"`
+	LastAdminName           *string                `json:"lastAdminName"`
+	ConsecutiveUserMessages int                    `json:"consecutiveUserMessages"`
+	CreatedAt               time.Time              `json:"createdAt"`
+	UpdatedAt               time.Time              `json:"updatedAt"`
+	ClosedAt                *time.Time             `json:"closedAt"`
+	User                    SupportUserProfile     `json:"user"`
+	Messages                []SupportTicketMessage `json:"messages"`
+}
+
+// AdminReplySupportTicketRequest stores an admin reply and delivery flag.
+type AdminReplySupportTicketRequest struct {
+	ActorTelegramID int64  `json:"actorTelegramId"`
+	MessageText     string `json:"messageText"`
+	HasAttachment   bool   `json:"hasAttachment"`
+	Delivered       *bool  `json:"delivered,omitempty"`
+}
+
+// AdminReplySupportTicketResponse supplies the player Telegram id for delivery.
+type AdminReplySupportTicketResponse struct {
+	TicketID       int       `json:"ticketId"`
+	MessageID      int64     `json:"messageId"`
+	Status         string    `json:"status"`
+	Delivered      bool      `json:"delivered"`
+	UserTelegramID int64     `json:"userTelegramId"`
+	GroupChatID    *int64    `json:"groupChatId"`
+	GroupMessageID *int      `json:"groupMessageId"`
+	LastAdminName  *string   `json:"lastAdminName"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+// CloseSupportTicketRequest closes a ticket as an acting admin.
+type CloseSupportTicketRequest struct {
+	ActorTelegramID int64 `json:"actorTelegramId"`
+}
+
+// CloseSupportTicketResponse contains ids needed to notify the player and update the card.
+type CloseSupportTicketResponse struct {
+	TicketID       int       `json:"ticketId"`
+	Status         string    `json:"status"`
+	ClosedAt       time.Time `json:"closedAt"`
+	UserTelegramID int64     `json:"userTelegramId"`
+	GroupChatID    *int64    `json:"groupChatId"`
+	GroupMessageID *int      `json:"groupMessageId"`
+	LastAdminName  *string   `json:"lastAdminName"`
+}
+
+// SupportDeliveryUpdateRequest changes the delivered flag of an admin reply.
+type SupportDeliveryUpdateRequest struct {
+	ActorTelegramID int64 `json:"actorTelegramId"`
+	Delivered       bool  `json:"delivered"`
+}
+
+// SupportDeliveryUpdateResponse confirms the delivery flag update.
+type SupportDeliveryUpdateResponse struct {
+	TicketID  int   `json:"ticketId"`
+	MessageID int64 `json:"messageId"`
+	Delivered bool  `json:"delivered"`
+}

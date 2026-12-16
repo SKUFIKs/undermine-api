@@ -17,6 +17,8 @@ namespace UnderMineApi.Data
         public DbSet<ServerMetricSample> ServerMetricSamples => Set<ServerMetricSample>();
         public DbSet<ServerChatMessage> ServerChatMessages => Set<ServerChatMessage>();
         public DbSet<ClientDownloadArtifact> ClientDownloadArtifacts => Set<ClientDownloadArtifact>();
+        public DbSet<SupportTicket> SupportTickets => Set<SupportTicket>();
+        public DbSet<SupportTicketMessage> SupportTicketMessages => Set<SupportTicketMessage>();
         public DbSet<UserBans> UserBans => Set<UserBans>();
         public DbSet<UserBanEvidence> UserBanEvidence => Set<UserBanEvidence>();
         public DbSet<UserData> UserData => Set<UserData>();
@@ -183,7 +185,9 @@ namespace UnderMineApi.Data
                     {
                         Key = ClientDownloadDefaults.DisabledMessageSettingKey,
                         Value = ClientDownloadDefaults.DefaultDisabledMessage
-                    });
+                    },
+                    new GlobalSetting { Key = "SupportEnabled", Value = "true" },
+                    new GlobalSetting { Key = "SupportAllowDuringMaintenance", Value = "true" });
             });
 
             modelBuilder.Entity<ClientDownloadArtifact>(entity =>
@@ -203,6 +207,38 @@ namespace UnderMineApi.Data
                 entity.Property(e => e.SortOrder).HasDefaultValue(0);
                 entity.Property(e => e.UpdatedBy).HasMaxLength(64);
                 entity.HasIndex(e => new { e.Platform, e.Variant }).IsUnique();
+            });
+
+            modelBuilder.Entity<SupportTicket>(entity =>
+            {
+                entity.ToTable("support_tickets");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Status).HasMaxLength(16).HasDefaultValue("open").IsRequired();
+                entity.Property(e => e.TelegramUsername).HasMaxLength(64);
+                entity.Property(e => e.LastAdminName).HasMaxLength(64);
+                entity.Property(e => e.ConsecutiveUserMessages).HasDefaultValue(1);
+                entity.HasIndex(e => new { e.TelegramId, e.Status });
+                entity.HasIndex(e => new { e.Status, e.CreatedAt });
+                entity.HasOne(e => e.User)
+                    .WithMany()
+                    .HasForeignKey(e => e.UserId)
+                    .OnDelete(DeleteBehavior.SetNull);
+                entity.HasMany(e => e.Messages)
+                    .WithOne(m => m.Ticket)
+                    .HasForeignKey(m => m.TicketId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<SupportTicketMessage>(entity =>
+            {
+                entity.ToTable("support_ticket_messages");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.SenderRole).HasMaxLength(16).IsRequired();
+                entity.Property(e => e.SenderName).HasMaxLength(64);
+                entity.Property(e => e.MessageText).HasColumnType("text").IsRequired();
+                entity.Property(e => e.HasAttachment).HasDefaultValue(false);
+                entity.Property(e => e.Delivered).HasDefaultValue(true);
+                entity.HasIndex(e => new { e.TicketId, e.CreatedAt });
             });
 
             modelBuilder.Entity<AdminAudit>(entity =>

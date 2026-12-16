@@ -71,6 +71,9 @@ public sealed class TelegramBotOptions
     public int ResendCooldownSeconds { get; set; } = 60;
     public int UnverifiedAccountRetentionHours { get; set; } = 24;
     public int CleanupIntervalMinutes { get; set; } = 60;
+    public int SupportNewTicketCooldownSeconds { get; set; } = 300;
+    public int SupportMaxConsecutiveUserMessages { get; set; } = 3;
+    public int SupportRetentionDays { get; set; } = 90;
 
     /// <summary>Bot username without the leading <c>@</c>.</summary>
     public string NormalizedUsername => Username.Trim().TrimStart('@');
@@ -171,6 +174,12 @@ public static class StartupOptionsExtensions
                 "TelegramBot:UnverifiedAccountRetentionHours cannot be negative.")
             .Validate(o => o.CleanupIntervalMinutes > 0,
                 "TelegramBot:CleanupIntervalMinutes must be greater than zero.")
+            .Validate(o => o.SupportNewTicketCooldownSeconds >= 0,
+                "TelegramBot:SupportNewTicketCooldownSeconds cannot be negative.")
+            .Validate(o => o.SupportMaxConsecutiveUserMessages > 0,
+                "TelegramBot:SupportMaxConsecutiveUserMessages must be greater than zero.")
+            .Validate(o => o.SupportRetentionDays >= 0,
+                "TelegramBot:SupportRetentionDays cannot be negative.")
             .ValidateOnStart();
 
         services.AddOptions<ServerChatOptions>()

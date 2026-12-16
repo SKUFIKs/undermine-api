@@ -10,6 +10,7 @@ import (
 
 const helpMessage = "Команды:\n" +
 	"/download — скачать клиент\n" +
+	"/support — обратиться в техподдержку\n" +
 	"/start — подтверждение аккаунта\n" +
 	"/profile — профиль\n" +
 	"/help — справка\n\n" +
@@ -35,9 +36,13 @@ func (h *Handler) Help(ctx context.Context, _ *bot.Bot, update *models.Update) {
 // Default answers unknown commands and plain text without echoing user input.
 // A bare link_ token is accepted as well: users often copy the payload from the
 // app and send it without the /start prefix.
-func (h *Handler) Default(ctx context.Context, _ *bot.Bot, update *models.Update) {
+func (h *Handler) Default(ctx context.Context, b *bot.Bot, update *models.Update) {
 	message, ok := userMessage(update)
 	if !ok {
+		return
+	}
+
+	if h.handleSupportMessage(ctx, b, message) {
 		return
 	}
 
@@ -47,7 +52,7 @@ func (h *Handler) Default(ctx context.Context, _ *bot.Bot, update *models.Update
 	}
 
 	const text = "Неизвестная команда.\n\n" +
-		"Доступные команды: /download, /start, /profile, /help."
+		"Доступные команды: /download, /support, /start, /profile, /help."
 
 	h.send(ctx, message.Chat.ID, text, commandUnknown, "user_error")
 }

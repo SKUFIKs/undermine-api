@@ -14,6 +14,8 @@ namespace UnderMineApi.Services
         private const string CacheKey = "ConfigCache:Servers";
 
         public virtual List<ServerManifest> CachedServers { get; set; } = new();
+        public virtual bool SupportEnabled { get; set; } = true;
+        public virtual bool SupportAllowDuringMaintenance { get; set; } = true;
         public virtual bool IsApiLocked { get; set; }
         public virtual bool ClientDownloadsEnabled { get; set; }
         public virtual string ClientDownloadsDisabledMessage { get; set; } =
@@ -45,6 +47,9 @@ namespace UnderMineApi.Services
                     var settings = await dbContext.GlobalSettings.AsNoTracking().ToListAsync(ct);
 
                     var maintenanceValue = settings.FirstOrDefault(s => s.Key == "Maintenance")?.Value == "true";
+                    SupportEnabled = ReadSettingBool(settings, "SupportEnabled", defaultValue: true);
+                    SupportAllowDuringMaintenance = ReadSettingBool(
+                        settings, "SupportAllowDuringMaintenance", defaultValue: true);
 
                     ClientDownloadsEnabled = string.Equals(
                         settings.FirstOrDefault(s => s.Key == ClientDownloadDefaults.EnabledSettingKey)?.Value,
@@ -92,6 +97,15 @@ namespace UnderMineApi.Services
             {
                 _logger.LogError(ex, "Failed to refresh config cache");
             }
+        }
+
+        private static bool ReadSettingBool(
+            List<GlobalSetting> settings,
+            string key,
+            bool defaultValue)
+        {
+            var raw = settings.FirstOrDefault(s => s.Key == key)?.Value;
+            return bool.TryParse(raw, out var parsed) ? parsed : defaultValue;
         }
 
         /// <summary>

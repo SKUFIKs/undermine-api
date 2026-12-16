@@ -155,6 +155,10 @@ public static class AppMetrics
         "undermine_maintenance_mode",
         "1 when maintenance mode is enabled, 0 otherwise.");
 
+    private static readonly Gauge SupportTicketsOpenGauge = PromMetrics.CreateGauge(
+        "undermine_telegram_support_tickets_open",
+        "Number of open Telegram support tickets awaiting an admin reply.");
+
     private static readonly Gauge StorageUpGauge = PromMetrics.CreateGauge(
         "undermine_storage_up",
         "1 when the last S3/MinIO health probe succeeded, 0 otherwise.");
@@ -230,6 +234,8 @@ public static class AppMetrics
     public static void SetDatabaseUp(bool up) => DatabaseUpGauge.Set(up ? 1 : 0);
 
     public static void SetMaintenance(bool enabled) => MaintenanceGauge.Set(enabled ? 1 : 0);
+
+    public static void SetSupportTicketsOpen(int count) => SupportTicketsOpenGauge.Set(count);
 
     public static void SetStorageUp(bool up) => StorageUpGauge.Set(up ? 1 : 0);
 

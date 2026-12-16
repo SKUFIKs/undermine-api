@@ -243,3 +243,88 @@ func statusFromError(err error) string {
 
 	return "error"
 }
+
+// GetSupportStatus returns support availability, active ticket and cooldown for a player.
+func (c *Client) GetSupportStatus(ctx context.Context, telegramID int64) (*SupportStatus, error) {
+	var response SupportStatus
+	path := "/api/internal/v1/telegram/support/status?telegramId=" + strconv.FormatInt(telegramID, 10)
+	if err := c.do(ctx, http.MethodGet, "support_status", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get support status: %w", err)
+	}
+	return &response, nil
+}
+
+// CreateSupportTicket creates a support ticket with its first message.
+func (c *Client) CreateSupportTicket(ctx context.Context, request CreateSupportTicketRequest) (*CreateSupportTicketResponse, error) {
+	var response CreateSupportTicketResponse
+	if err := c.do(ctx, http.MethodPost, "support_create_ticket",
+		"/api/internal/v1/telegram/support/tickets", request, &response); err != nil {
+		return nil, fmt.Errorf("create support ticket: %w", err)
+	}
+	return &response, nil
+}
+
+// SetSupportGroupMessage saves the admin-group card location for a ticket.
+func (c *Client) SetSupportGroupMessage(ctx context.Context, ticketID int, groupChatID int64, groupMessageID int) (*SupportGroupMessageResponse, error) {
+	var response SupportGroupMessageResponse
+	path := "/api/internal/v1/telegram/support/tickets/" + strconv.Itoa(ticketID) + "/group-message"
+	request := SupportGroupMessageRequest{GroupChatID: groupChatID, GroupMessageID: groupMessageID}
+	if err := c.do(ctx, http.MethodPatch, "support_set_group_message", path, request, &response); err != nil {
+		return nil, fmt.Errorf("set support group message: %w", err)
+	}
+	return &response, nil
+}
+
+// AppendSupportUserMessage appends a player follow-up to an active ticket.
+func (c *Client) AppendSupportUserMessage(ctx context.Context, ticketID int, request AppendSupportUserMessageRequest) (*AppendSupportUserMessageResponse, error) {
+	var response AppendSupportUserMessageResponse
+	path := "/api/internal/v1/telegram/support/tickets/" + strconv.Itoa(ticketID) + "/user-message"
+	if err := c.do(ctx, http.MethodPost, "support_append_user_message", path, request, &response); err != nil {
+		return nil, fmt.Errorf("append support user message: %w", err)
+	}
+	return &response, nil
+}
+
+// GetSupportTicket returns full ticket details for an acting admin.
+func (c *Client) GetSupportTicket(ctx context.Context, ticketID int, actorTelegramID int64) (*SupportTicketDetails, error) {
+	var response SupportTicketDetails
+	path := "/api/internal/v1/telegram/support/tickets/" + strconv.Itoa(ticketID) +
+		"?actorTelegramId=" + strconv.FormatInt(actorTelegramID, 10)
+	if err := c.do(ctx, http.MethodGet, "support_get_ticket", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get support ticket: %w", err)
+	}
+	return &response, nil
+}
+
+// AddSupportAdminReply stores an admin reply on a ticket.
+func (c *Client) AddSupportAdminReply(ctx context.Context, ticketID int, request AdminReplySupportTicketRequest) (*AdminReplySupportTicketResponse, error) {
+	var response AdminReplySupportTicketResponse
+	path := "/api/internal/v1/telegram/support/tickets/" + strconv.Itoa(ticketID) + "/admin-reply"
+	if err := c.do(ctx, http.MethodPost, "support_admin_reply", path, request, &response); err != nil {
+		return nil, fmt.Errorf("add support admin reply: %w", err)
+	}
+	return &response, nil
+}
+
+// CloseSupportTicket closes a ticket as an acting admin.
+func (c *Client) CloseSupportTicket(ctx context.Context, ticketID int, actorTelegramID int64) (*CloseSupportTicketResponse, error) {
+	var response CloseSupportTicketResponse
+	path := "/api/internal/v1/telegram/support/tickets/" + strconv.Itoa(ticketID) + "/close"
+	request := CloseSupportTicketRequest{ActorTelegramID: actorTelegramID}
+	if err := c.do(ctx, http.MethodPost, "support_close_ticket", path, request, &response); err != nil {
+		return nil, fmt.Errorf("close support ticket: %w", err)
+	}
+	return &response, nil
+}
+
+// MarkSupportReplyDelivered updates the delivered flag of an admin reply.
+func (c *Client) MarkSupportReplyDelivered(ctx context.Context, ticketID int, messageID int64, actorTelegramID int64, delivered bool) (*SupportDeliveryUpdateResponse, error) {
+	var response SupportDeliveryUpdateResponse
+	path := "/api/internal/v1/telegram/support/tickets/" + strconv.Itoa(ticketID) +
+		"/messages/" + strconv.FormatInt(messageID, 10) + "/delivery"
+	request := SupportDeliveryUpdateRequest{ActorTelegramID: actorTelegramID, Delivered: delivered}
+	if err := c.do(ctx, http.MethodPatch, "support_mark_delivery", path, request, &response); err != nil {
+		return nil, fmt.Errorf("mark support reply delivery: %w", err)
+	}
+	return &response, nil
+}

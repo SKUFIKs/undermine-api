@@ -18,6 +18,8 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 	collector.DownloadsView("not-a-real-platform")
 	collector.Callback("dl", "open", "success")
 	collector.Callback("dl", "raw-secret", "success")
+	collector.SupportEvent("create", "success")
+	collector.SupportEvent("raw-secret", "something")
 	server := NewServer("127.0.0.1:0", collector, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	health := httptest.NewRecorder()
@@ -36,6 +38,9 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 		"undermine_tg_bot_commands_total",
 		"undermine_tg_bot_callbacks_total",
 		"undermine_tg_bot_downloads_views_total",
+		"undermine_tg_bot_support_events_total",
+		`action="create"`,
+		`result="success"`,
 		`action="open"`,
 		`module="dl"`,
 		`action="unknown"`,

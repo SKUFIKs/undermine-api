@@ -470,3 +470,97 @@ func TestErrorBodyIsTruncated(t *testing.T) {
 		t.Fatalf("message length = %d, want %d", len(apiErr.Message), maxErrorBody)
 	}
 }
+
+func TestSupportEndpointsAndMetrics(t *testing.T) {
+	t.Parallel()
+
+	observer := &fakeObserver{}
+	requests := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.RequestURI())
+		if r.Header.Get("X-Internal-Token") != testToken {
+			t.Errorf("missing internal token")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/internal/v1/telegram/support/status":
+			_, _ = w.Write([]byte(`{"supportEnabled":true,"openTicketId":42,"cooldownSecondsLeft":0}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/internal/v1/telegram/support/tickets":
+			_, _ = w.Write([]byte(`{"ticketId":42,"status":"open","createdAt":"2026-12-16T15:10:00Z","user":{"linked":true,"userId":7,"username":"steve","realName":"Steve","role":"user","playTime":10,"isBanned":false,"banReason":null,"banExpiresAt":null}}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/internal/v1/telegram/support/tickets/42/group-message":
+			_, _ = w.Write([]byte(`{"ticketId":42,"groupChatId":-100123,"groupMessageId":77}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/internal/v1/telegram/support/tickets/42/user-message":
+			_, _ = w.Write([]byte(`{"ticketId":42,"status":"open","consecutiveUserMessages":2,"messageId":5,"groupChatId":-100123,"groupMessageId":77,"updatedAt":"2026-12-16T15:11:00Z"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/internal/v1/telegram/support/tickets/42":
+			if r.URL.Query().Get("actorTelegramId") != "900" {
+				t.Errorf("actorTelegramId = %q", r.URL.Query().Get("actorTelegramId"))
+			}
+			_, _ = w.Write([]byte(`{"id":42,"telegramId":123,"telegramUsername":"steve_tg","status":"open","groupChatId":-100123,"groupMessageId":77,"lastAdminName":null,"consecutiveUserMessages":1,"createdAt":"2026-12-16T15:10:00Z","updatedAt":"2026-12-16T15:10:00Z","closedAt":null,"user":{"linked":false},"messages":[{"id":1,"senderRole":"user","senderName":"steve_tg","messageText":"help me","hasAttachment":false,"delivered":true,"createdAt":"2026-12-16T15:10:00Z"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/internal/v1/telegram/support/tickets/42/admin-reply":
+			_, _ = w.Write([]byte(`{"ticketId":42,"messageId":701,"status":"answered","delivered":true,"userTelegramId":123,"groupChatId":-100123,"groupMessageId":77,"lastAdminName":"admin","updatedAt":"2026-12-16T15:12:00Z"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/internal/v1/telegram/support/tickets/42/close":
+			_, _ = w.Write([]byte(`{"ticketId":42,"status":"closed","closedAt":"2026-12-16T15:13:00Z","userTelegramId":123,"groupChatId":-100123,"groupMessageId":77,"lastAdminName":"admin"}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/internal/v1/telegram/support/tickets/42/messages/701/delivery":
+			_, _ = w.Write([]byte(`{"ticketId":42,"messageId":701,"delivered":false}`))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewClient(server.URL, testToken, time.Second, observer)
+	status, err := client.GetSupportStatus(context.Background(), 123)
+	if err != nil || !status.SupportEnabled || status.OpenTicketID == nil || *status.OpenTicketID != 42 {
+		t.Fatalf("GetSupportStatus = %+v err=%v", status, err)
+	}
+	created, err := client.CreateSupportTicket(context.Background(), CreateSupportTicketRequest{
+		TelegramID: 123, TelegramUsername: "steve_tg", MessageText: "help me",
+	})
+	if err != nil || created.TicketID != 42 || !created.User.Linked || created.User.PlayTime != 10 {
+		t.Fatalf("CreateSupportTicket = %+v err=%v", created, err)
+	}
+	if _, err := client.SetSupportGroupMessage(context.Background(), 42, -100123, 77); err != nil {
+		t.Fatalf("SetSupportGroupMessage: %v", err)
+	}
+	if _, err := client.AppendSupportUserMessage(context.Background(), 42, AppendSupportUserMessageRequest{
+		TelegramID: 123, MessageText: "more info",
+	}); err != nil {
+		t.Fatalf("AppendSupportUserMessage: %v", err)
+	}
+	ticket, err := client.GetSupportTicket(context.Background(), 42, 900)
+	if err != nil || ticket.ID != 42 || len(ticket.Messages) != 1 || ticket.Messages[0].MessageText != "help me" {
+		t.Fatalf("GetSupportTicket = %+v err=%v", ticket, err)
+	}
+	if _, err := client.AddSupportAdminReply(context.Background(), 42, AdminReplySupportTicketRequest{
+		ActorTelegramID: 900, MessageText: "try this",
+	}); err != nil {
+		t.Fatalf("AddSupportAdminReply: %v", err)
+	}
+	if _, err := client.CloseSupportTicket(context.Background(), 42, 900); err != nil {
+		t.Fatalf("CloseSupportTicket: %v", err)
+	}
+	if _, err := client.MarkSupportReplyDelivered(context.Background(), 42, 701, 900, false); err != nil {
+		t.Fatalf("MarkSupportReplyDelivered: %v", err)
+	}
+
+	if len(requests) != 8 {
+		t.Fatalf("requests = %d: %v", len(requests), requests)
+	}
+	if len(observer.requests) != 8 {
+		t.Fatalf("observed requests = %+v", observer.requests)
+	}
+	for _, want := range []string{"support_status", "support_create_ticket", "support_set_group_message",
+		"support_append_user_message", "support_get_ticket", "support_admin_reply",
+		"support_close_ticket", "support_mark_delivery"} {
+		found := false
+		for _, observed := range observer.requests {
+			if observed.endpoint == want && observed.status == "200" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("endpoint %q not observed: %+v", want, observer.requests)
+		}
+	}
+}

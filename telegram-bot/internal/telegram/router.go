@@ -77,7 +77,35 @@ func (r CallbackRoute) MetricLabels() (string, string) {
 		}
 	}
 
+	if r.Module == "sup" {
+		switch {
+		case r.Action == "start" && r.Arg == "":
+			return "sup", "start"
+		case r.Action == "cancel" && r.Arg == "":
+			return "sup", "cancel"
+		case r.Action == "append" && isPositiveIntString(r.Arg):
+			return "sup", "append"
+		case r.Action == "adm":
+			sub, arg, ok := strings.Cut(r.Arg, ":")
+			if ok && (sub == "reply" || sub == "close") && isPositiveIntString(arg) {
+				return "sup", sub
+			}
+		}
+	}
+
 	return "unknown", "unknown"
+}
+
+func isPositiveIntString(value string) bool {
+	if value == "" || len(value) > 10 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	return strings.TrimLeft(value, "0") != ""
 }
 
 type callbackMessenger interface {
@@ -100,6 +128,7 @@ type CallbackRouter struct {
 	messenger callbackMessenger
 	metric    *metrics.Metrics
 	logger    *slog.Logger
+	handler   *handlers.Handler
 }
 
 func newCallbackRouter(
@@ -117,11 +146,19 @@ func newCallbackRouter(
 		messenger: messenger,
 		metric:    metric,
 		logger:    logger,
+		handler:   handler,
 	}
 
 	if handler == nil {
 		return router
 	}
+
+	router.register("sup:start", "sup", "start", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleSupportCallback(ctx, userID, "start", "")
+	})
+	router.register("sup:cancel", "sup", "cancel", func(ctx context.Context, userID int64) handlers.CallbackResult {
+		return handler.HandleSupportCallback(ctx, userID, "cancel", "")
+	})
 
 	router.register("dl:open", "dl", "open", func(ctx context.Context, userID int64) handlers.CallbackResult {
 		return handler.HandleDownloadCallback(ctx, userID, "open", "")
@@ -219,6 +256,36 @@ func (r *CallbackRouter) Handle(ctx context.Context, _ *bot.Bot, update *models.
 	}
 
 	entry, found := r.routes[callback.Data]
+	if !found && r.handler != nil && route.Module == "sup" {
+		switch route.Action {
+		case "append":
+			if isPositiveIntString(route.Arg) {
+				ticketArg := route.Arg
+				entry = callbackRouteEntry{
+					module: "sup",
+					action: "append",
+					run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+						return r.handler.HandleSupportCallback(ctx, userID, "append", ticketArg)
+					},
+				}
+				found = true
+			}
+		case "adm":
+			sub, ticketArg, ok := strings.Cut(route.Arg, ":")
+			if ok && (sub == "reply" || sub == "close") && isPositiveIntString(ticketArg) {
+				chatID, cardMessageID, _ := callbackMessageTarget(callback)
+				entry = callbackRouteEntry{
+					module: "sup",
+					action: sub,
+					run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+						return r.handler.HandleSupportAdminCallback(
+							ctx, chatID, cardMessageID, userID, sub, ticketArg)
+					},
+				}
+				found = true
+			}
+		}
+	}
 	if !found {
 		r.metric.Callback("unknown", "unknown", "user_error")
 		r.logger.WarnContext(ctx, "ignored unknown telegram callback route",
@@ -239,7 +306,7 @@ func (r *CallbackRouter) Handle(ctx context.Context, _ *bot.Bot, update *models.
 
 	answer(result.AnswerText, result.Alert)
 
-	if result.Text == "" {
+	if result.SkipEdit || result.Text == "" {
 		return
 	}
 

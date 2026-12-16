@@ -33,6 +33,14 @@ namespace UnderMineApi.Middleware
                 return;
             }
 
+            // Support intake can stay reachable during maintenance when the global switch is on.
+            if (context.Request.Path.StartsWithSegments("/api/internal/v1/telegram/support") &&
+                cache.SupportAllowDuringMaintenance)
+            {
+                await _next(context);
+                return;
+            }
+
             // Authenticated admins bypass the lock. Without this the admin panel could not
             // be used to switch maintenance off again.
             if (context.User?.Identity?.IsAuthenticated == true && context.User.IsInRole("admin"))

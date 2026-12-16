@@ -141,6 +141,9 @@ public sealed class MetricsSnapshotService : BackgroundService
                 .FirstOrDefaultAsync(ct);
 
             AppMetrics.SetMaintenance(string.Equals(maintenance, "true", StringComparison.OrdinalIgnoreCase));
+            AppMetrics.SetSupportTicketsOpen(await db.SupportTickets
+                .AsNoTracking()
+                .CountAsync(t => t.Status == UnderMineApi.Models.SupportTicketStatuses.Open, ct));
 
             var permissionCounts = await db.RolePermissions
                 .AsNoTracking()
