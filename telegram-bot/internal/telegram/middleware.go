@@ -141,29 +141,64 @@ func Logging(logger *slog.Logger) bot.Middleware {
 	}
 }
 
-// PrivateChatOnly ignores groups, supergroups and channels so codes never leak there.
-func PrivateChatOnly(logger *slog.Logger) bot.Middleware {
+// ChatScopeGuard allows private chats and, once configured, the future support group.
+// It handles both message and callback_query updates and safely inspects
+// CallbackQuery.Message (including MaybeInaccessibleMessage).
+func ChatScopeGuard(logger *slog.Logger, supportGroupID int64) bot.Middleware {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	return func(next bot.HandlerFunc) bot.HandlerFunc {
 		return func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			if update == nil || update.Message == nil {
+			if update == nil || (update.Message == nil && update.CallbackQuery == nil) {
 				return
 			}
 
-			if update.Message.Chat.Type != models.ChatTypePrivate {
-				logger.DebugContext(ctx, "ignored non-private telegram update",
+			chatType, chatID, ok := updateChat(update)
+			if !ok {
+				logger.DebugContext(ctx, "ignored telegram update without a chat",
 					"update_id", update.ID,
-					"chat_type", update.Message.Chat.Type,
 				)
 				return
 			}
 
-			next(ctx, b, update)
+			if chatType == models.ChatTypePrivate ||
+				(supportGroupID != 0 &&
+					chatID == supportGroupID &&
+					(chatType == models.ChatTypeGroup || chatType == models.ChatTypeSupergroup)) {
+				next(ctx, b, update)
+				return
+			}
+
+			logger.DebugContext(ctx, "ignored telegram update outside allowed chats",
+				"update_id", update.ID,
+				"chat_type", chatType,
+			)
 		}
 	}
+}
+
+func updateChat(update *models.Update) (models.ChatType, int64, bool) {
+	if update == nil {
+		return "", 0, false
+	}
+
+	if update.Message != nil {
+		return update.Message.Chat.Type, update.Message.Chat.ID, true
+	}
+
+	if update.CallbackQuery != nil {
+		message := &update.CallbackQuery.Message
+		if message.Message != nil {
+			return message.Message.Chat.Type, message.Message.Chat.ID, true
+		}
+		if message.InaccessibleMessage != nil {
+			return message.InaccessibleMessage.Chat.Type, message.InaccessibleMessage.Chat.ID, true
+		}
+	}
+
+	return "", 0, false
 }
 
 // UserRateLimit applies a per-user fixed-window limit and tells the user when it is exceeded.
@@ -178,7 +213,12 @@ func UserRateLimit(
 
 	return func(next bot.HandlerFunc) bot.HandlerFunc {
 		return func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			if update == nil || update.Message == nil {
+			if update == nil {
+				return
+			}
+
+			isCallback := update.CallbackQuery != nil
+			if update.Message == nil && !isCallback {
 				next(ctx, b, update)
 				return
 			}
@@ -195,8 +235,18 @@ func UserRateLimit(
 				return
 			}
 
-			command := commandForMetric(update)
-			metric.Command(command, "rate_limited")
+			if isCallback {
+				route, ok := ParseCallbackRoute(update.CallbackQuery.Data)
+				if ok {
+					module, action := route.MetricLabels()
+					metric.Callback(module, action, "rate_limited")
+				} else {
+					metric.Callback("unknown", "unknown", "rate_limited")
+				}
+			} else {
+				command := commandForMetric(update)
+				metric.Command(command, "rate_limited")
+			}
 
 			retrySeconds := int(math.Ceil(retryAfter.Seconds()))
 			if retrySeconds < 1 {
@@ -205,11 +255,29 @@ func UserRateLimit(
 
 			logger.WarnContext(ctx, "telegram user rate limited",
 				"telegram_id", user.ID,
-				"command", command,
+				"command", commandForLog(update),
 				"retry_after_seconds", retrySeconds,
 			)
 
 			if b == nil {
+				return
+			}
+
+			if isCallback {
+				_, err := b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
+					CallbackQueryID: update.CallbackQuery.ID,
+					Text:            fmt.Sprintf("Слишком много запросов. Попробуйте через %d сек.", retrySeconds),
+				})
+				if err != nil {
+					logger.WarnContext(ctx, "failed to answer rate-limited callback query",
+						"telegram_id", user.ID,
+						"error", err,
+					)
+				}
+				return
+			}
+
+			if update.Message == nil {
 				return
 			}
 
@@ -250,8 +318,12 @@ func commandForMetric(update *models.Update) string {
 	switch command {
 	case "/start":
 		return "start"
+	case "/download":
+		return "download"
 	case "/profile":
 		return "profile"
+	case "/admin":
+		return "admin"
 	case "/help":
 		return "help"
 	default:
@@ -260,6 +332,18 @@ func commandForMetric(update *models.Update) string {
 }
 
 func commandForLog(update *models.Update) string {
+	if update != nil && update.CallbackQuery != nil {
+		route, ok := ParseCallbackRoute(update.CallbackQuery.Data)
+		if !ok {
+			return "callback:unknown"
+		}
+		module, action := route.MetricLabels()
+		if module == "unknown" || action == "unknown" {
+			return "callback:unknown"
+		}
+		return "callback:" + module + ":" + action
+	}
+
 	command, payload := commandAndPayload(update)
 	switch command {
 	case "/start":
@@ -267,7 +351,7 @@ func commandForLog(update *models.Update) string {
 			return "/start [redacted]"
 		}
 		return "/start"
-	case "/profile", "/help":
+	case "/profile", "/help", "/download", "/admin":
 		return command
 	case "":
 		return "text"

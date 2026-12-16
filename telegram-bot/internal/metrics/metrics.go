@@ -11,11 +11,13 @@ import (
 
 // Metrics owns an isolated Prometheus registry so tests can create independent instances.
 type Metrics struct {
-	registry    *prometheus.Registry
-	commands    *prometheus.CounterVec
-	apiRequests *prometheus.CounterVec
-	apiDuration *prometheus.HistogramVec
-	panics      prometheus.Counter
+	registry       *prometheus.Registry
+	commands       *prometheus.CounterVec
+	callbacks      *prometheus.CounterVec
+	downloadsViews *prometheus.CounterVec
+	apiRequests    *prometheus.CounterVec
+	apiDuration    *prometheus.HistogramVec
+	panics         prometheus.Counter
 }
 
 // New creates and registers the bot business metrics in a fresh registry.
@@ -30,6 +32,20 @@ func New() *Metrics {
 				Help: "Telegram commands grouped by command and result.",
 			},
 			[]string{"command", "result"},
+		),
+		callbacks: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "undermine_tg_bot_callbacks_total",
+				Help: "Telegram callback button presses grouped by module, action and result.",
+			},
+			[]string{"module", "action", "result"},
+		),
+		downloadsViews: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "undermine_tg_bot_downloads_views_total",
+				Help: "Download screens rendered by platform or menu state.",
+			},
+			[]string{"platform"},
 		),
 		apiRequests: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
@@ -54,7 +70,14 @@ func New() *Metrics {
 		),
 	}
 
-	registry.MustRegister(m.commands, m.apiRequests, m.apiDuration, m.panics)
+	registry.MustRegister(
+		m.commands,
+		m.callbacks,
+		m.downloadsViews,
+		m.apiRequests,
+		m.apiDuration,
+		m.panics,
+	)
 
 	return m
 }
@@ -70,6 +93,56 @@ func (m *Metrics) Command(command, result string) {
 		return
 	}
 	m.commands.WithLabelValues(command, result).Inc()
+}
+
+var (
+	allowedCallbackModules = map[string]struct{}{
+		"dl": {}, "adm": {}, "unknown": {},
+	}
+	allowedCallbackActions = map[string]struct{}{
+		"open": {}, "windows": {}, "macos": {}, "macos_arm64": {}, "macos_x64": {},
+		"linux": {}, "manual": {}, "view": {}, "ask_on": {}, "ask_off": {},
+		"set_on": {}, "set_off": {}, "unknown": {},
+	}
+	allowedCallbackResults = map[string]struct{}{
+		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {}, "unknown": {},
+	}
+	allowedDownloadViews = map[string]struct{}{
+		"menu": {}, "closed": {}, "windows": {}, "macos_arm64": {},
+		"macos_x64": {}, "linux": {}, "manual": {},
+	}
+)
+
+// Callback records one handled callback query with bounded labels. Unknown or malformed
+// callback routes are always mapped to "unknown" so raw callback_data never reaches labels.
+func (m *Metrics) Callback(module, action, result string) {
+	if m == nil {
+		return
+	}
+
+	if _, ok := allowedCallbackModules[module]; !ok {
+		module = "unknown"
+	}
+	if _, ok := allowedCallbackActions[action]; !ok {
+		action = "unknown"
+	}
+	if _, ok := allowedCallbackResults[result]; !ok {
+		result = "unknown"
+	}
+
+	m.callbacks.WithLabelValues(module, action, result).Inc()
+}
+
+// DownloadsView records one rendered download screen. Only the fixed platform labels are
+// accepted; anything else is ignored to keep metric cardinality bounded.
+func (m *Metrics) DownloadsView(platform string) {
+	if m == nil {
+		return
+	}
+	if _, ok := allowedDownloadViews[platform]; !ok {
+		return
+	}
+	m.downloadsViews.WithLabelValues(platform).Inc()
 }
 
 // APIRequest records one internal API call status ("200", "401", "timeout", ...).

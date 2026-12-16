@@ -47,3 +47,49 @@ type errorEnvelope struct {
 	Message   string `json:"message"`
 	RequestID string `json:"request_id"`
 }
+
+// DownloadsResponse is the public client download catalog returned by the internal API.
+type DownloadsResponse struct {
+	Enabled         bool               `json:"enabled"`
+	DisabledMessage string             `json:"disabledMessage"`
+	Platforms       []DownloadPlatform `json:"platforms"`
+}
+
+// DownloadPlatform groups enabled artifacts for one operating system or the manual build.
+type DownloadPlatform struct {
+	Platform  string             `json:"platform"`
+	Notes     string             `json:"notes"`
+	Artifacts []DownloadArtifact `json:"artifacts"`
+}
+
+// DownloadArtifact is one downloadable file with its public HTTPS URL.
+type DownloadArtifact struct {
+	Variant     string  `json:"variant"`
+	Title       string  `json:"title"`
+	Version     string  `json:"version"`
+	DownloadURL string  `json:"downloadUrl"`
+	MirrorURL   *string `json:"mirrorUrl"`
+	FileName    *string `json:"fileName"`
+	SizeBytes   *int64  `json:"sizeBytes"`
+	Sha256      *string `json:"sha256"`
+}
+
+// AdminDownloadsStatus is the compact status shown by the /admin screen.
+type AdminDownloadsStatus struct {
+	Enabled              bool   `json:"enabled"`
+	DisabledMessage      string `json:"disabledMessage"`
+	ActivePlatformsCount int    `json:"activePlatformsCount"`
+}
+
+// ToggleDownloadsRequest changes the global client download switch.
+type ToggleDownloadsRequest struct {
+	ActorTelegramID int64  `json:"actorTelegramId"`
+	Enabled         bool   `json:"enabled"`
+	DisabledMessage string `json:"disabledMessage,omitempty"`
+}
+
+// ToggleDownloadsResponse confirms the new global switch state.
+type ToggleDownloadsResponse struct {
+	Enabled         bool   `json:"enabled"`
+	DisabledMessage string `json:"disabledMessage"`
+}

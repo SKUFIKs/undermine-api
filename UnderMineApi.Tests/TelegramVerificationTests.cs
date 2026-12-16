@@ -453,6 +453,9 @@ public class TelegramVerificationTests : IDisposable
 
         var controller = new InternalTelegramController(
             _telegram,
+            null!,
+            _context,
+            _access,
             NullLogger<InternalTelegramController>.Instance);
 
         var found = await controller.GetUserByTelegramId(999, CancellationToken.None);

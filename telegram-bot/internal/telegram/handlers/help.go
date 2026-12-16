@@ -9,6 +9,7 @@ import (
 )
 
 const helpMessage = "Команды:\n" +
+	"/download — скачать клиент\n" +
 	"/start — подтверждение аккаунта\n" +
 	"/profile — профиль\n" +
 	"/help — справка\n\n" +
@@ -46,7 +47,7 @@ func (h *Handler) Default(ctx context.Context, _ *bot.Bot, update *models.Update
 	}
 
 	const text = "Неизвестная команда.\n\n" +
-		"Доступные команды: /start, /profile, /help."
+		"Доступные команды: /download, /start, /profile, /help."
 
 	h.send(ctx, message.Chat.ID, text, commandUnknown, "user_error")
 }

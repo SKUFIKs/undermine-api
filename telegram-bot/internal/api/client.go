@@ -74,6 +74,52 @@ func (c *Client) GetUserByTelegramID(ctx context.Context, telegramID int64) (*Us
 	return &response, nil
 }
 
+// GetDownloads returns the public client download catalog.
+func (c *Client) GetDownloads(ctx context.Context) (*DownloadsResponse, error) {
+	var response DownloadsResponse
+	if err := c.do(ctx, http.MethodGet, "get_downloads",
+		"/api/internal/v1/telegram/downloads", nil, &response); err != nil {
+		return nil, fmt.Errorf("get downloads: %w", err)
+	}
+
+	return &response, nil
+}
+
+// GetAdminDownloads returns the download switch state for the Telegram admin screen.
+func (c *Client) GetAdminDownloads(ctx context.Context, actorTelegramID int64) (*AdminDownloadsStatus, error) {
+	var response AdminDownloadsStatus
+	path := "/api/internal/v1/telegram/admin/downloads?actorTelegramId=" +
+		strconv.FormatInt(actorTelegramID, 10)
+
+	if err := c.do(ctx, http.MethodGet, "get_admin_downloads", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get admin downloads: %w", err)
+	}
+
+	return &response, nil
+}
+
+// ToggleDownloads changes the global client download switch as a Telegram admin.
+func (c *Client) ToggleDownloads(
+	ctx context.Context,
+	actorTelegramID int64,
+	enabled bool,
+	disabledMessage string,
+) (*ToggleDownloadsResponse, error) {
+	var response ToggleDownloadsResponse
+	request := ToggleDownloadsRequest{
+		ActorTelegramID: actorTelegramID,
+		Enabled:         enabled,
+		DisabledMessage: disabledMessage,
+	}
+
+	if err := c.do(ctx, http.MethodPost, "toggle_downloads",
+		"/api/internal/v1/telegram/admin/downloads/toggle", request, &response); err != nil {
+		return nil, fmt.Errorf("toggle downloads: %w", err)
+	}
+
+	return &response, nil
+}
+
 func (c *Client) do(
 	ctx context.Context,
 	method string,

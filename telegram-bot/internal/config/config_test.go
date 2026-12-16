@@ -65,6 +65,9 @@ func TestParseDefaultsAndNormalization(t *testing.T) {
 	if cfg.RateLimitPerMinute != 20 {
 		t.Fatalf("RateLimitPerMinute = %d, want 20", cfg.RateLimitPerMinute)
 	}
+	if cfg.SupportGroupID != 0 {
+		t.Fatalf("SupportGroupID = %d, want 0", cfg.SupportGroupID)
+	}
 }
 
 func TestParseCustomValues(t *testing.T) {
@@ -77,6 +80,7 @@ func TestParseCustomValues(t *testing.T) {
 	environment["LOG_LEVEL"] = "DEBUG"
 	environment["LOG_FORMAT"] = "JSON"
 	environment["RATE_LIMIT_PER_MINUTE"] = "5"
+	environment["SUPPORT_GROUP_ID"] = "-1001234567890"
 
 	cfg, err := parseFromMap(environment)
 	if err != nil {
@@ -94,6 +98,9 @@ func TestParseCustomValues(t *testing.T) {
 	}
 	if cfg.RateLimitPerMinute != 5 {
 		t.Fatalf("RateLimitPerMinute = %d", cfg.RateLimitPerMinute)
+	}
+	if cfg.SupportGroupID != -1001234567890 {
+		t.Fatalf("SupportGroupID = %d", cfg.SupportGroupID)
 	}
 }
 

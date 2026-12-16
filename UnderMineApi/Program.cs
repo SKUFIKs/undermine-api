@@ -186,6 +186,14 @@ try
     builder.Services.AddScoped<InternalBotAuthFilter>();
     builder.Services.AddHostedService<TelegramVerificationCleanupService>();
 
+    // Client downloads (/download): cached catalog, admin CRUD, S3 uploads and GitHub Releases sync.
+    builder.Services.AddScoped<ClientDownloadService>();
+    builder.Services.AddHttpClient(ClientDownloadService.GitHubHttpClientName, client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(15);
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("UnderMineApi/1.0");
+    });
+
     // Fresh installs have no admin to sign in with. Creates one with a random login/password on
     // startup and prints the credentials, so the admin panel is reachable without touching the DB.
     builder.Services.AddScoped<IAdminBootstrapService, AdminBootstrapService>();

@@ -165,7 +165,7 @@ namespace UnderMineApi.Services
         /// Uploads a file to S3 with deduplication by SHA-256 hash.
         /// Returns the S3 key and whether the file was actually uploaded (false = deduplicated).
         /// </summary>
-        public async Task<(string S3Key, bool Uploaded)> UploadFileAsync(
+        public virtual async Task<(string S3Key, bool Uploaded)> UploadFileAsync(
             string localPath, string s3Key, string sha256, CancellationToken ct = default)
         {
             // Check if file already exists (deduplication)
@@ -219,7 +219,7 @@ namespace UnderMineApi.Services
         /// Old manifests that still contain <c>/minecraft-builds/builds/...</c> keep working
         /// through the generic <c>location /</c> proxy in nginx.
         /// </summary>
-        public string GetPublicUrl(string s3Key)
+        public virtual string GetPublicUrl(string s3Key)
         {
             return string.IsNullOrEmpty(_cdnBaseUrl)
                 ? $"/{s3Key}"
@@ -282,7 +282,7 @@ namespace UnderMineApi.Services
             return memory.ToArray();
         }
 
-        public async Task RemoveFileIfUnusedAsync(string s3Key, CancellationToken ct = default)
+        public virtual async Task RemoveFileIfUnusedAsync(string s3Key, CancellationToken ct = default)
         {
             // Simple removal - caller is responsible for checking usage
             try
@@ -296,7 +296,7 @@ namespace UnderMineApi.Services
             }
         }
 
-        public async Task DeleteObjectsAsync(IEnumerable<string> s3Keys, CancellationToken ct = default)
+        public virtual async Task DeleteObjectsAsync(IEnumerable<string> s3Keys, CancellationToken ct = default)
         {
             foreach (var key in s3Keys.Where(k => !string.IsNullOrEmpty(k)).Distinct())
             {
