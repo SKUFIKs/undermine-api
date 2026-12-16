@@ -47,7 +47,7 @@ public sealed class MetricsSnapshotService : BackgroundService
         }
     }
 
-    private async Task CollectAsync(CancellationToken ct)
+    internal async Task CollectAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();

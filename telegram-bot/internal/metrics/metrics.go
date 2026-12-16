@@ -11,18 +11,20 @@ import (
 
 // Metrics owns an isolated Prometheus registry so tests can create independent instances.
 type Metrics struct {
-	registry        *prometheus.Registry
-	commands        *prometheus.CounterVec
-	callbacks       *prometheus.CounterVec
-	downloadsViews  *prometheus.CounterVec
-	supportEvents   *prometheus.CounterVec
-	notifications   *prometheus.CounterVec
-	notificationLag prometheus.Histogram
-	adminActions    *prometheus.CounterVec
-	fsmActive       prometheus.Gauge
-	apiRequests     *prometheus.CounterVec
-	apiDuration     *prometheus.HistogramVec
-	panics          prometheus.Counter
+	registry                     *prometheus.Registry
+	commands                     *prometheus.CounterVec
+	callbacks                    *prometheus.CounterVec
+	downloadsViews               *prometheus.CounterVec
+	supportEvents                *prometheus.CounterVec
+	notifications                *prometheus.CounterVec
+	notificationLag              prometheus.Histogram
+	adminActions                 *prometheus.CounterVec
+	fsmActive                    prometheus.Gauge
+	notificationsWorkerEnabled   prometheus.Gauge
+	notificationsWorkerHeartbeat prometheus.Gauge
+	apiRequests                  *prometheus.CounterVec
+	apiDuration                  *prometheus.HistogramVec
+	panics                       prometheus.Counter
 }
 
 // New creates and registers the bot business metrics in a fresh registry.
@@ -86,6 +88,18 @@ func New() *Metrics {
 				Help: "Number of active in-memory admin FSM sessions.",
 			},
 		),
+		notificationsWorkerEnabled: prometheus.NewGauge(
+			prometheus.GaugeOpts{
+				Name: "undermine_tg_bot_notifications_worker_enabled",
+				Help: "1 when the Telegram notifications pull worker is enabled, 0 otherwise.",
+			},
+		),
+		notificationsWorkerHeartbeat: prometheus.NewGauge(
+			prometheus.GaugeOpts{
+				Name: "undermine_tg_bot_notifications_worker_last_heartbeat_timestamp_seconds",
+				Help: "Unix timestamp of the last completed Telegram notifications pull worker iteration.",
+			},
+		),
 		apiRequests: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "undermine_tg_bot_api_requests_total",
@@ -118,6 +132,8 @@ func New() *Metrics {
 		m.notificationLag,
 		m.adminActions,
 		m.fsmActive,
+		m.notificationsWorkerEnabled,
+		m.notificationsWorkerHeartbeat,
 		m.apiRequests,
 		m.apiDuration,
 		m.panics,
@@ -131,15 +147,31 @@ func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }
 
-// Command records a handled command. It is nil-safe so tests can omit metrics.
+// Command records a handled command with bounded labels. Unknown commands and results map
+// to "unknown" so user-controlled text can never grow Prometheus cardinality.
 func (m *Metrics) Command(command, result string) {
 	if m == nil {
 		return
+	}
+	if _, ok := allowedCommandLabels[command]; !ok {
+		command = "unknown"
+	}
+	if _, ok := allowedCommandResults[result]; !ok {
+		result = "unknown"
 	}
 	m.commands.WithLabelValues(command, result).Inc()
 }
 
 var (
+	allowedCommandLabels = map[string]struct{}{
+		"start": {}, "download": {}, "servers": {}, "support": {}, "profile": {},
+		"settings": {}, "unlink": {}, "admin": {}, "user": {}, "reports": {},
+		"chat": {}, "maintenance": {}, "cancel": {}, "help": {}, "unknown": {},
+	}
+	allowedCommandResults = map[string]struct{}{
+		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {},
+		"cooldown": {}, "unknown": {},
+	}
 	allowedCallbackModules = map[string]struct{}{
 		"dl": {}, "adm": {}, "sup": {}, "profile": {}, "servers": {},
 		"notify": {}, "unlink": {}, "unknown": {},
@@ -290,6 +322,29 @@ func (m *Metrics) SetFSMActive(count int) {
 		count = 0
 	}
 	m.fsmActive.Set(float64(count))
+}
+
+// SetNotificationsWorkerEnabled records whether the notification pull worker is enabled.
+func (m *Metrics) SetNotificationsWorkerEnabled(enabled bool) {
+	if m == nil {
+		return
+	}
+	if enabled {
+		m.notificationsWorkerEnabled.Set(1)
+		return
+	}
+	m.notificationsWorkerEnabled.Set(0)
+}
+
+// SetNotificationsWorkerHeartbeat records the Unix timestamp of the last completed worker loop.
+func (m *Metrics) SetNotificationsWorkerHeartbeat(timestamp int64) {
+	if m == nil {
+		return
+	}
+	if timestamp < 0 {
+		timestamp = 0
+	}
+	m.notificationsWorkerHeartbeat.Set(float64(timestamp))
 }
 
 // APIRequest records one internal API call status ("200", "401", "timeout", ...).

@@ -42,6 +42,9 @@ func (h *Handler) Download(ctx context.Context, _ *bot.Bot, update *models.Updat
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
 
 	result := h.downloadScreen(ctx, message.From.ID, "open", "")
 	result.Keyboard = h.withSupportButton(result.Keyboard)

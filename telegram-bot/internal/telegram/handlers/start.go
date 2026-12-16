@@ -31,6 +31,9 @@ func (h *Handler) Start(ctx context.Context, _ *bot.Bot, update *models.Update) 
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
 
 	if payload == "" {
 		h.startGreeting(ctx, message)

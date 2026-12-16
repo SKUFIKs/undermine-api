@@ -32,6 +32,9 @@ func (h *Handler) Help(ctx context.Context, _ *bot.Bot, update *models.Update) {
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
 
 	h.send(ctx, message.Chat.ID, helpMessage, commandHelp, "success")
 }

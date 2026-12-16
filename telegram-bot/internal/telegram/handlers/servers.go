@@ -31,6 +31,9 @@ func (h *Handler) Servers(ctx context.Context, _ *bot.Bot, update *models.Update
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
 	result := h.serversScreen(ctx)
 	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandServers, result.Result)
 }

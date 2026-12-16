@@ -74,11 +74,20 @@ Telegram ──long polling──▶ undermine-tg-bot
 | `API_BASE_URL` | да | — | Базовый URL API без `/api` и без дополнительного path: `http://127.0.0.1:5000` локально или `http://api:8080` в Docker |
 | `API_INTERNAL_TOKEN` | да | — | Секрет для `X-Internal-Token`, минимум 32 символа. Должен совпадать с `TelegramBot__InternalToken` в API |
 | `API_TIMEOUT` | нет | `10s` | Таймаут HTTP-запросов к API |
+| `API_UPLOAD_TIMEOUT` | нет | `60s` | Таймаут потоковой multipart-загрузки доказательств бана |
+| `FSM_TTL` | нет | `10m` | TTL in-memory admin FSM (бан/заметка) |
 | `METRICS_ENABLED` | нет | `true` | Поднимать HTTP-сервер `/healthz` и `/metrics` |
 | `METRICS_ADDR` | нет | `127.0.0.1:9091` | Адрес HTTP-сервера метрик |
 | `LOG_LEVEL` | нет | `info` | `debug`, `info`, `warn`, `error` |
 | `LOG_FORMAT` | нет | `text` | `text` или `json` |
 | `RATE_LIMIT_PER_MINUTE` | нет | `20` | Лимит обращений одного `telegram_id` в минуту |
+| `SUPPORT_GROUP_ID`, `SUPPORT_THREAD_ID` | нет | `0`, `0` | Closed support-группа/topic; `0` отключает поддержку |
+| `SUPPORT_FSM_TTL` | нет | `10m` | TTL ввода обращения/ответа в поддержку |
+| `SERVERS_REFRESH_COOLDOWN` | нет | `5s` | Cooldown кнопки обновления `/servers` |
+| `NOTIFICATIONS_ENABLED` | нет | `true` | Включить pull-воркер уведомлений |
+| `NOTIFICATIONS_POLL_INTERVAL` | нет | `3s` | Интервал опроса outbox |
+| `NOTIFICATIONS_BATCH_SIZE` | нет | `20` | Размер пачки lease (1–50) |
+| `NOTIFICATIONS_GLOBAL_RPS` | нет | `20` | Глобальный лимит отправки уведомлений |
 
 При невалидной конфигурации процесс завершается сразу с понятной ошибкой.
 
@@ -233,13 +242,27 @@ Telegram ещё не привязан к игровому аккаунту.
 
 | Метрика | Тип | Labels |
 |---|---|---|
-| `undermine_tg_bot_commands_total` | counter | `command`, `result` (`success`, `user_error`, `api_error`, `rate_limited`) |
-| `undermine_tg_bot_api_requests_total` | counter | `endpoint` (`issue_code`, `get_user`), `status` |
+| `undermine_tg_bot_commands_total` | counter | `command`, `result` (`success`, `user_error`, `api_error`, `rate_limited`, `cooldown`) |
+| `undermine_tg_bot_callbacks_total` | counter | `module`, `action`, `result` |
+| `undermine_tg_bot_downloads_views_total` | counter | `platform` (`menu`, `closed`, `windows`, `macos_arm64`, `macos_x64`, `linux`, `manual`) |
+| `undermine_tg_bot_support_events_total` | counter | `action`, `result` |
+| `undermine_tg_bot_notifications_total` | counter | `event_type`, `result` (`sent`, `retry`, `blocked`, `failed`) |
+| `undermine_tg_bot_notification_lag_seconds` | histogram | — |
+| `undermine_tg_bot_admin_actions_total` | counter | `action`, `result` |
+| `undermine_tg_bot_fsm_active` | gauge | — |
+| `undermine_tg_bot_notifications_worker_enabled` | gauge | — (`0`/`1`) |
+| `undermine_tg_bot_notifications_worker_last_heartbeat_timestamp_seconds` | gauge | — (Unix-время последней завершённой итерации воркера, включая ошибку `lease`) |
+| `undermine_tg_bot_api_requests_total` | counter | `endpoint`, `status` |
 | `undermine_tg_bot_api_duration_seconds` | histogram | `endpoint` |
 | `undermine_tg_bot_panics_total` | counter | — |
 
-`GET /healthz` возвращает `200 OK`, `GET /metrics` — стандартный Prometheus exposition.
-HTTP-сервер корректно вызывает `Shutdown` при отмене корневого контекста.
+Все значения labels ограничены allowlist'ами; неизвестные значения преобразуются в `unknown`.
+`GET /healthz` — liveness HTTP-процесса и возвращает `200 OK`, пока жив сервер метрик
+(в том числе при включённом pull-воркере). Состояние воркера наблюдайте по паре gauge-метрик выше
+и алерту `TelegramBotWorkerStalled` из `deploy/monitoring/telegram-bot-alerts.yml`; при
+`METRICS_ENABLED=false` HTTP-сервер `/healthz`/`/metrics` не поднимается. `GET /metrics` —
+стандартный Prometheus exposition. HTTP-сервер корректно вызывает `Shutdown` при отмене
+корневого контекста. Эксплуатационный чек-лист: [`docs/BOT_OPERATIONS.md`](../docs/BOT_OPERATIONS.md).
 
 ## Безопасность
 

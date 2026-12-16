@@ -91,6 +91,9 @@ func (h *Handler) Support(ctx context.Context, _ *bot.Bot, update *models.Update
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
 	h.startSupportFlow(ctx, message)
 }
 
@@ -205,9 +208,17 @@ func (h *Handler) Cancel(ctx context.Context, _ *bot.Bot, update *models.Update)
 	}
 	if message.Chat.Type == models.ChatTypePrivate {
 		h.clearAdminFSMForUser(message.From.ID)
+		h.supportState.clearState(message.From.ID)
+		h.send(ctx, message.Chat.ID, supportCancelDone, commandCancel, "success")
+		return
 	}
-	h.supportState.clearState(message.From.ID)
-	h.send(ctx, message.Chat.ID, supportCancelDone, commandCancel, "success")
+	if h.supportEnabled() && message.Chat.ID == h.supportGroupID &&
+		message.ReplyToMessage != nil {
+		if _, ok := ParseSupportPromptTicketID(message.ReplyToMessage.Text); ok {
+			h.supportState.clearPrompt(message.ReplyToMessage.ID)
+			h.sendGroupPlain(ctx, supportCancelDone)
+		}
+	}
 }
 
 func (h *Handler) clearAdminFSMForUser(userID int64) {

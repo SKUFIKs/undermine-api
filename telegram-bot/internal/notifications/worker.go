@@ -74,6 +74,10 @@ func NewWorker(
 // Run processes notifications until ctx is canceled. Already sent messages in the
 // current batch are acknowledged with a background context before returning.
 func (w *Worker) Run(ctx context.Context) {
+	if w.metrics != nil {
+		w.metrics.SetNotificationsWorkerEnabled(true)
+	}
+	w.markHeartbeat()
 	for {
 		if ctx.Err() != nil {
 			return
@@ -85,6 +89,7 @@ func (w *Worker) Run(ctx context.Context) {
 				return
 			}
 			w.logger.Warn("notification lease failed", "error", err)
+			w.markHeartbeat()
 			if !waitForPoll(ctx, w.pollInterval) {
 				return
 			}
@@ -96,6 +101,7 @@ func (w *Worker) Run(ctx context.Context) {
 			items = response.Items
 		}
 		if len(items) == 0 {
+			w.markHeartbeat()
 			if !waitForPoll(ctx, w.pollInterval) {
 				return
 			}
@@ -103,7 +109,15 @@ func (w *Worker) Run(ctx context.Context) {
 		}
 
 		w.processBatch(ctx, items)
+		w.markHeartbeat()
 	}
+}
+
+func (w *Worker) markHeartbeat() {
+	if w.metrics == nil {
+		return
+	}
+	w.metrics.SetNotificationsWorkerHeartbeat(w.now().Unix())
 }
 
 func (w *Worker) processBatch(ctx context.Context, items []api.NotificationItem) {

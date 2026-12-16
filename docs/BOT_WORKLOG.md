@@ -159,3 +159,32 @@
 - `.\run-tests.ps1 -NoRestore` — 245 тестов пройдено.
 - `dotnet ef migrations has-pending-model-changes` — pending изменений модели нет.
 - `cd telegram-bot && go vet ./... && go test -v -race ./...` — пройдено.
+
+## Stage 4 — Наблюдаемость, тестирование и эксплуатация
+
+Дата: 2026-12-16.
+
+### Метрики и `/healthz`
+
+- Бот: добавлены gauge-метрики `undermine_tg_bot_notifications_worker_enabled` (`0`/`1`) и `undermine_tg_bot_notifications_worker_last_heartbeat_timestamp_seconds`; воркер обновляет heartbeat после каждого завершённого цикла (включая ветку ошибки `lease`), `main` выставляет признак включённого воркера. `/healthz` оставлен liveness-проверкой HTTP-процесса (`telegram-bot/internal/metrics/server.go` не изменялся).
+- Бот: `Command` получил allowlist labels/результатов с маппингом в `unknown`; `commandForMetric`/`commandForLog` покрывают все 15 команд (`servers`, `settings`, `unlink`, `user`, `reports`, `chat`, `maintenance` и прежние), payload `/start` по-прежнему редактируется.
+- API: `TelegramVerification` получил allowlist action/result → `unknown`; `MetricsSnapshotService.CollectAsync` доступен тестам; проверяются экспонирование всех 5 метрик Этапов 1–3, bounded labels, инкременты счётчиков и значения gauge `support_tickets_open` / `notifications_pending` / `notifications_failed`.
+
+### Безопасность, middleware и тесты
+
+- `ApiLockMiddleware`: admin-JWT bypass больше не действует на `/api/internal/*` — неразрешённые внутренние маршруты строго дают `503 MAINTENANCE` даже с admin-JWT; добавлена матрица тестов по всем `/api/internal/v1/telegram/*` маршрутам, методам, query, trailing slash/лишним сегментам, `SupportAllowDuringMaintenance`, ролям controller’ов `/admin/me` и `/admin/maintenance`, а также сквозная проверка выключения техработ через разрешённый `POST /admin/maintenance`.
+- `ChatScopeGuard`: в support-группе ответ на ForceReply prompt пропускает только обычный текст и `/cancel`; остальные команды в reply на prompt игнорируются. `Cancel` для group reply очищает prompt и отвечает в группе; все command-handler’ы получили private-only guard. Добавлены табличные матрицы команд/callback’ов (private, support group, foreign group, accessible/inaccessible) и тесты приватности.
+- Логи: добавлены тесты перехвата логов для `RequestLoggingMiddleware`, `InternalBotAuthFilter`, `ApiLockMiddleware`, `ClientReportService`, `UserService`, `ServerChatService`, `TelegramSupportService`, `TelegramVerificationService`, `TelegramNotificationService`, `InternalTelegramAdminController` и бот-хендлеров: токены, query/body, коды, тексты обращений/чата, причины бана, заметки/заголовки репортов и байты файлов не попадают в вывод.
+
+### Конфигурация, nginx, CI/CD и мониторинг
+
+- `ansible/hashicorp-vault.app.example.json` дополнен `API_UPLOAD_TIMEOUT`, `FSM_TTL`, `SUPPORT_GROUP_ID`, `SUPPORT_THREAD_ID`, `SUPPORT_FSM_TTL`, `SERVERS_REFRESH_COOLDOWN`; `deploy-staging.yml` явно пишет `hashicorp_vault_app_path: undermine-api/app-staging`, а Ansible `vault_secrets` проверяет этот путь для staging-хостов.
+- Nginx: `location ^~ /api/internal/ { return 404; }` добавлен в оба server-блока production-шаблона (включая HTTP) и в staging-шаблон до `location /api/`; `/downloads/` получил явные `Range`/`If-Range`, `proxy_buffering off` и обход кэша для Range в локальном `nginx.conf`; в `nginx.tls.conf.example` добавлен отсутствовавший `/downloads/`; Ansible-шаблоны пробрасывают Range/If-Range.
+- CI: добавлены установка `dotnet-ef --version "9.*"`, проверка `migrations has-pending-model-changes --configuration Release --no-build` и статическая валидация nginx-шаблонов, monitoring-артефактов, staging Vault path и `bot_only_keys`.
+- Добавлены `deploy/monitoring/telegram-bot-alerts.yml` (включая `TelegramBotWorkerStalled` с heartbeat >120s и алерты по новым ошибкам доставки через `increase(...)`, pending/failed/support gauges с разделением environment/instance), `deploy/monitoring/prometheus-scrape.example.yml`, `docs/BOT_OPERATIONS.md`; обновлены таблицы конфигурации/метрик в `telegram-bot/README.md`.
+
+### Проверка
+
+- `.\run-tests.ps1 -NoRestore` — 252 теста пройдено.
+- `dotnet ef migrations has-pending-model-changes --project UnderMineApi --startup-project UnderMineApi --no-build` — pending изменений модели нет (без запущенной PostgreSQL).
+- `cd telegram-bot && go vet ./... && go test -v -race ./...` — пройдено.

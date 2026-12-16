@@ -19,6 +19,9 @@ func (h *Handler) Profile(ctx context.Context, _ *bot.Bot, update *models.Update
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
 
 	profile, err := h.api.GetUserByTelegramID(ctx, message.From.ID)
 	if err != nil {

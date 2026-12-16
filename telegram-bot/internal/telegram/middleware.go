@@ -234,8 +234,25 @@ func isAllowedSupportGroupMessage(message *models.Message, selfBotID int64) bool
 	} else if !replyTo.From.IsBot {
 		return false
 	}
+	// Only replies to our support ForceReply prompt are allowed in the group. Regular
+	// commands stay private-only; /cancel is the single exception used to dismiss the prompt.
+	if command := supportGroupCommand(message.Text); command != "" && command != "/cancel" {
+		return false
+	}
 	_, ok := handlers.ParseSupportPromptTicketID(replyTo.Text)
 	return ok
+}
+
+func supportGroupCommand(text string) string {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "/") {
+		return ""
+	}
+	if index := strings.IndexAny(text, " \t\r\n"); index >= 0 {
+		text = text[:index]
+	}
+	command, _, _ := strings.Cut(text, "@")
+	return strings.ToLower(command)
 }
 
 func updateChat(update *models.Update) (models.ChatType, int64, bool) {
@@ -379,12 +396,26 @@ func commandForMetric(update *models.Update) string {
 		return "start"
 	case "/download":
 		return "download"
+	case "/servers":
+		return "servers"
 	case "/support":
 		return "support"
 	case "/profile":
 		return "profile"
+	case "/settings":
+		return "settings"
+	case "/unlink":
+		return "unlink"
 	case "/admin":
 		return "admin"
+	case "/user":
+		return "user"
+	case "/reports":
+		return "reports"
+	case "/chat":
+		return "chat"
+	case "/maintenance":
+		return "maintenance"
 	case "/cancel":
 		return "cancel"
 	case "/help":
@@ -414,7 +445,8 @@ func commandForLog(update *models.Update) string {
 			return "/start [redacted]"
 		}
 		return "/start"
-	case "/profile", "/help", "/download", "/support", "/admin", "/cancel":
+	case "/download", "/servers", "/support", "/profile", "/settings", "/unlink",
+		"/admin", "/user", "/reports", "/chat", "/maintenance", "/cancel", "/help":
 		return command
 	case "":
 		return "text"

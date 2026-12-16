@@ -59,9 +59,12 @@ namespace UnderMineApi.Middleware
                 return;
             }
 
-            // Authenticated admins bypass the lock. Without this the admin panel could not
-            // be used to switch maintenance off again.
-            if (context.User?.Identity?.IsAuthenticated == true && context.User.IsInRole("admin"))
+            // Authenticated admins bypass the lock for the admin panel and public API routes.
+            // Internal bot routes stay strictly behind the explicit allow-list above even when
+            // the caller happens to carry an admin JWT.
+            if (!context.Request.Path.StartsWithSegments("/api/internal") &&
+                context.User?.Identity?.IsAuthenticated == true &&
+                context.User.IsInRole("admin"))
             {
                 await _next(context);
                 return;

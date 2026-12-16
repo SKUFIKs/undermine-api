@@ -97,10 +97,13 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			cfg.NotificationsPoll,
 			cfg.NotificationsBatchSize,
 		)
+		collector.SetNotificationsWorkerEnabled(true)
 		group.Go(func() error {
 			worker.Run(groupCtx)
 			return nil
 		})
+	} else {
+		collector.SetNotificationsWorkerEnabled(false)
 	}
 
 	if cfg.MetricsEnabled {

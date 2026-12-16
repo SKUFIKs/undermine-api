@@ -149,6 +149,9 @@ func (h *Handler) Unlink(ctx context.Context, _ *bot.Bot, update *models.Update)
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
 	result := h.unlinkAskScreen(ctx, message.From.ID, false)
 	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandUnlink, result.Result)
 }

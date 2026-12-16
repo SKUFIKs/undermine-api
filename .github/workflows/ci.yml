@@ -44,6 +44,17 @@ jobs:
       - name: Build
         run: dotnet build UnderMineApi.sln -c Release --no-restore --nologo
 
+      - name: Install dotnet-ef
+        run: dotnet tool install --tool-path ./.dotnet-tools dotnet-ef --version "9.*"
+
+      - name: Check pending EF Core model changes
+        run: >-
+          ./.dotnet-tools/dotnet-ef migrations has-pending-model-changes
+          --project UnderMineApi
+          --startup-project UnderMineApi
+          --configuration Release
+          --no-build
+
       - name: Test
         run: dotnet test UnderMineApi.sln -c Release --no-build --nologo
 
@@ -54,6 +65,59 @@ jobs:
 
       - name: Check admin JavaScript
         run: node --check UnderMineApi/wwwroot/admin/app.js
+
+      - name: Validate deployment config invariants
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          prod = Path("ansible/roles/nginx/templates/undermine.conf.j2").read_text()
+          staging = Path("ansible/roles/nginx/templates/staging.conf.j2").read_text()
+          for name, text in (("production", prod), ("staging", staging)):
+              internal = text.find("location ^~ /api/internal/")
+              api = text.find("location /api/")
+              require(internal != -1, f"{name} nginx template is missing /api/internal/ 404 block")
+              require(api != -1 and internal < api,
+                      f"{name} nginx template must place /api/internal/ block before /api/")
+              require("return 404;" in text[internal:internal + 200],
+                      f"{name} nginx template /api/internal/ block must return 404")
+              downloads = text.find("location /downloads/")
+              require(downloads != -1, f"{name} nginx template is missing /downloads/")
+              segment = text[downloads:downloads + 900]
+              require("$http_range" in segment and "$http_if_range" in segment,
+                      f"{name} nginx /downloads/ must forward Range and If-Range")
+
+          for name in ("nginx.conf", "nginx.tls.conf.example"):
+              text = Path(name).read_text()
+              require("location ^~ /api/internal/" in text, f"{name}: missing /api/internal/ block")
+              downloads = text.find("location /downloads/")
+              require(downloads != -1, f"{name}: missing /downloads/")
+              segment = text[downloads:downloads + 1200]
+              require("$http_range" in segment and "$http_if_range" in segment,
+                      f"{name}: /downloads/ must forward Range and If-Range")
+
+          require(Path("deploy/monitoring/telegram-bot-alerts.yml").is_file(),
+                  "deploy/monitoring/telegram-bot-alerts.yml is missing")
+          alerts = Path("deploy/monitoring/telegram-bot-alerts.yml").read_text()
+          require("TelegramBotWorkerStalled" in alerts and "> 120" in alerts,
+                  "TelegramBotWorkerStalled alert must watch worker heartbeat > 120s")
+          require("undermine_tg_bot_notifications_worker_enabled" in alerts,
+                  "worker alert must require worker enabled")
+          require(Path("deploy/monitoring/prometheus-scrape.example.yml").is_file(),
+                  "deploy/monitoring/prometheus-scrape.example.yml is missing")
+          require(Path("docs/BOT_OPERATIONS.md").is_file(), "docs/BOT_OPERATIONS.md is missing")
+          require("hashicorp_vault_app_path: undermine-api/app-staging" in
+                  Path(".github/workflows/deploy-staging.yml").read_text(),
+                  "Deploy staging must pin undermine-api/app-staging")
+          for template in ("env.production.j2", "env.staging.j2"):
+              body = Path(f"ansible/roles/app/templates/{template}").read_text()
+              require("'API_UPLOAD_TIMEOUT'" in body and "'FSM_TTL'" in body,
+                      f"{template} must exclude API_UPLOAD_TIMEOUT/FSM_TTL from API env")
+          PY
 
   telegram-bot:
     name: Telegram bot build and test

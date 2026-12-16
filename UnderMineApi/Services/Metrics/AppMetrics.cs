@@ -206,8 +206,25 @@ public static class AppMetrics
 
     public static void AdminAction(string action) => AdminActionCounter.WithLabels(action).Inc();
 
-    public static void TelegramVerification(string action, string result) =>
+    public static void TelegramVerification(string action, string result)
+    {
+        if (!TelegramVerificationActions.Contains(action))
+            action = "unknown";
+        if (!TelegramVerificationResults.Contains(result))
+            result = "unknown";
         TelegramVerificationCounter.WithLabels(action, result).Inc();
+    }
+
+    private static readonly HashSet<string> TelegramVerificationActions = new(StringComparer.Ordinal)
+    {
+        "start", "resend", "issue_code", "confirm", "unlink", "unknown"
+    };
+
+    private static readonly HashSet<string> TelegramVerificationResults = new(StringComparer.Ordinal)
+    {
+        "success", "error", "not_found", "already_linked", "expired", "cooldown",
+        "invalid_code", "too_many_attempts", "banned", "unknown"
+    };
 
     public static void TelegramNotificationEnqueued(string eventType)
     {

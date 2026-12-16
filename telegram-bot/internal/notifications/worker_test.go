@@ -8,14 +8,79 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
 )
+
+func TestWorker_RunUpdatesHeartbeatOnEmptyPollAndLeaseError(t *testing.T) {
+	t.Parallel()
+
+	var nowUnix atomic.Int64
+	nowUnix.Store(1_700_000_000)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	apiClient := &fakeWorkerAPI{
+		leaseErrs: []error{errors.New("temporary API error")},
+	}
+	apiClient.onLease = func(call int) {
+		if call == 1 {
+			nowUnix.Store(1_700_000_100)
+			return
+		}
+		if call == 2 {
+			cancel()
+		}
+	}
+	collector := metrics.New()
+	worker := NewWorker(
+		apiClient, HTMLRenderer{}, &fakeWorkerLimiter{}, &fakeWorkerSender{}, collector,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), 5*time.Millisecond, 20,
+	)
+	worker.now = func() time.Time { return time.Unix(nowUnix.Load(), 0) }
+
+	done := make(chan struct{})
+	go func() {
+		worker.Run(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not stop after lease error and cancellation")
+	}
+
+	recorder := httptest.NewRecorder()
+	collector.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := recorder.Body.String()
+	if !strings.Contains(body, "undermine_tg_bot_notifications_worker_enabled 1") {
+		t.Fatalf("worker enabled gauge missing or not 1:\n%s", body)
+	}
+	found := false
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "undermine_tg_bot_notifications_worker_last_heartbeat_timestamp_seconds ") {
+			found = true
+			value := strings.TrimSpace(strings.TrimPrefix(line,
+				"undermine_tg_bot_notifications_worker_last_heartbeat_timestamp_seconds "))
+			parsed, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				t.Fatalf("parse heartbeat %q: %v", value, err)
+			}
+			if int64(parsed) != 1_700_000_100 {
+				t.Fatalf("heartbeat = %v, want 1700000100", parsed)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("heartbeat metric missing:\n%s", body)
+	}
+}
 
 type fakeWorkerLimiter struct {
 	calls []int64
