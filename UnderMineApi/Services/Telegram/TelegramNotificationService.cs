@@ -750,7 +750,7 @@ public sealed class TelegramNotificationService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to enqueue Telegram notification {EventType}", eventType);
+            _logger.LogWarning(ex, "Failed to enqueue Telegram notification");
             return false;
         }
     }
@@ -772,7 +772,7 @@ public sealed class TelegramNotificationService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to enqueue team Telegram notification {EventType}", eventType);
+            _logger.LogWarning(ex, "Failed to enqueue team Telegram notification");
             return false;
         }
     }
@@ -936,7 +936,7 @@ public sealed class TelegramNotificationService
             if (IsUniqueViolation(ex))
                 return false;
 
-            _logger.LogWarning(ex, "Failed to enqueue Telegram notification {EventType}", notification.EventType);
+            _logger.LogWarning(ex, "Failed to enqueue Telegram notification");
             return false;
         }
     }
