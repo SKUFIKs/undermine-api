@@ -2,10 +2,13 @@
 
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
+using UnderMineApi.Services.Registration;
 
 public class RegRequestDto
 {
     [Required]
+    [StringLength(LoginPolicy.MaxLength)]
+    [RegularExpression(LoginPolicy.Pattern, ErrorMessage = "Username contains invalid characters.")]
     public string Login { get; set; } = string.Empty;
 
     [Required]
@@ -18,6 +21,8 @@ public class RegRequestDto
 public class LogRequestDto
 {
     [Required]
+    [StringLength(LoginPolicy.MaxLength)]
+    [RegularExpression(LoginPolicy.Pattern, ErrorMessage = "Username contains invalid characters.")]
     [JsonPropertyName("login")]
     public string Login { get; set; } = string.Empty;
 

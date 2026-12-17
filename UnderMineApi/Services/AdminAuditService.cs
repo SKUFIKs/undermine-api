@@ -8,6 +8,9 @@ namespace UnderMineApi.Services
 {
     public class AdminAuditService
     {
+        private const int MaxActorLength = 100;
+        private const int MaxActionLength = 100;
+
         private readonly AppDbContext _context;
         private readonly ILogger<AdminAuditService> _logger;
         private readonly IHttpContextAccessor _httpContextAccessor;
@@ -25,8 +28,8 @@ namespace UnderMineApi.Services
             {
                 var audit = new AdminAudit
                 {
-                    Actor = actor,
-                    Action = action,
+                    Actor = NormalizeField(actor, "system", MaxActorLength),
+                    Action = NormalizeField(action, "unknown", MaxActionLength),
                     TargetType = targetType,
                     TargetId = targetId,
                     Details = details,
@@ -40,7 +43,17 @@ namespace UnderMineApi.Services
             catch (Exception ex)
             {
                 _logger.LogStructuredError(ex, "Failed to write admin audit", _httpContextAccessor.HttpContext);
+                throw;
             }
+        }
+
+        internal static string NormalizeField(string? value, string fallback, int maxLength)
+        {
+            var cleaned = new string((value ?? string.Empty).Where(c => !char.IsControl(c)).ToArray()).Trim();
+            if (cleaned.Length == 0)
+                cleaned = fallback;
+
+            return cleaned.Length <= maxLength ? cleaned : cleaned[..maxLength];
         }
     }
 }

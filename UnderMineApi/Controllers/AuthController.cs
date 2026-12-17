@@ -90,6 +90,19 @@ public class AuthController : ControllerBase
                     return BadRequest(new { status = 400, message = "Invalid request data" });
                 }
 
+                if (!LoginPolicy.TryNormalize(request.Login, out var normalizedLogin, out var loginError))
+                {
+                    _logger.LogWarning("Registration failed: invalid username for user {Username}: {Reason}",
+                        LogSanitizer.Clean(request.Login), LogSanitizer.Clean(loginError));
+                    AppMetrics.Registration("invalid_username");
+                    return BadRequest(new
+                    {
+                        status = 400,
+                        error = "INVALID_USERNAME",
+                        message = loginError
+                    });
+                }
+
                 if (!PasswordPolicy.TryValidate(request.Password, out var passwordError))
                 {
                     _logger.LogWarning("Registration failed: weak password for user {Username}",
@@ -121,8 +134,8 @@ public class AuthController : ControllerBase
                     });
                 }
 
-                var lowerName = request.Login.Trim().ToLowerInvariant();
-                var realName = request.Login.Trim();
+                var lowerName = normalizedLogin.ToLowerInvariant();
+                var realName = normalizedLogin;
 
                 var address = RegistrationIp.Normalize(HttpContext.Connection.RemoteIpAddress);
                 var ip = address?.ToString() ?? string.Empty;
@@ -311,10 +324,23 @@ public class AuthController : ControllerBase
                     return BadRequest(new { status = 400, message = "Invalid request data" });
                 }
 
+                if (!LoginPolicy.TryNormalize(request.Login, out var normalizedLogin, out var loginError))
+                {
+                    _logger.LogWarning("Login failed: invalid username for user {Username}: {Reason}",
+                        LogSanitizer.Clean(request.Login), LogSanitizer.Clean(loginError));
+                    AppMetrics.Login("invalid_request");
+                    return BadRequest(new
+                    {
+                        status = 400,
+                        error = "INVALID_USERNAME",
+                        message = loginError
+                    });
+                }
+
                 var loginAddress = RegistrationIp.Normalize(HttpContext.Connection.RemoteIpAddress);
                 string ip = loginAddress?.ToString() ?? string.Empty;
 
-                var lowerName = request.Login.Trim().ToLowerInvariant();
+                var lowerName = normalizedLogin.ToLowerInvariant();
 
                 var dbUser = await _context.McAuthAccounts.FirstOrDefaultAsync(u => u.Username == lowerName);
 

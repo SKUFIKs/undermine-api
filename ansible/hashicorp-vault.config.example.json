@@ -16,6 +16,8 @@
     "garage_staging_bucket": "undermine-staging-builds",
     "garage_api_key_name": "undermine-api",
     "garage_api_key_file": "/etc/garage/undermine-api.key",
+    "garage_staging_api_key_name": "undermine-api-staging",
+    "garage_staging_api_key_file": "/etc/garage/undermine-api-staging.key",
     "garage_rpc_public_addrs": {
       "prod-1-se": "203.0.113.10",
       "prod-2-de": "203.0.113.20",

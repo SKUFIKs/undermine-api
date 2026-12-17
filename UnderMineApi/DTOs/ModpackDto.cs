@@ -73,10 +73,21 @@ public class ModrinthIndexFile
     public ModrinthFileEnv? Env { get; set; }
 
     [JsonIgnore]
-    public string? Sha512 => Hashes != null && Hashes.TryGetValue("sha512", out var v) ? v : null;
+    public string? Sha512 => GetHash("sha512");
 
     [JsonIgnore]
-    public string? Sha1 => Hashes != null && Hashes.TryGetValue("sha1", out var v) ? v : null;
+    public string? Sha1 => GetHash("sha1");
+
+    private string? GetHash(string name)
+    {
+        if (Hashes == null) return null;
+        foreach (var pair in Hashes)
+        {
+            if (string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+                return pair.Value;
+        }
+        return null;
+    }
 
     /// <summary>True when the file is not needed on the client (pure server-side mod).</summary>
     [JsonIgnore]
