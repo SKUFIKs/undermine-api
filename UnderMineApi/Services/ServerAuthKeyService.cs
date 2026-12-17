@@ -153,6 +153,48 @@ public sealed class ServerAuthKeyService
         string actor,
         CancellationToken cancellationToken = default)
     {
+        var (rawKey, fingerprint) = await ValidateRegistrationAsync(serverId, request, cancellationToken);
+        return await InsertAsync(serverId, rawKey, fingerprint, request.Label, actor, cancellationToken);
+    }
+
+    /// <summary>
+    /// Idempotent registration used by game servers at startup. Repeating the same public
+    /// key for the same server confirms the stored key; a revoked key or a key owned by
+    /// another server is still rejected.
+    /// </summary>
+    public async Task<ServerAuthKeyDto> EnsureRegisteredAsync(
+        long serverId,
+        RegisterServerAuthKeyRequestDto request,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        var (rawKey, fingerprint) = await ValidateRegistrationAsync(serverId, request, cancellationToken);
+        var existing = await _context.ServerAuthKeys
+            .AsNoTracking()
+            .FirstOrDefaultAsync(k => k.Fingerprint == fingerprint, cancellationToken);
+        if (existing != null)
+            return ConfirmExisting(existing, serverId, fingerprint);
+
+        try
+        {
+            return await InsertAsync(serverId, rawKey, fingerprint, request.Label, actor, cancellationToken);
+        }
+        catch (ServerAuthException ex) when (ex.Code == "AUTH_KEY_ALREADY_REGISTERED")
+        {
+            var raced = await _context.ServerAuthKeys
+                .AsNoTracking()
+                .FirstOrDefaultAsync(k => k.Fingerprint == fingerprint, cancellationToken);
+            if (raced != null)
+                return ConfirmExisting(raced, serverId, fingerprint);
+            throw;
+        }
+    }
+
+    private async Task<(byte[] RawKey, string Fingerprint)> ValidateRegistrationAsync(
+        long serverId,
+        RegisterServerAuthKeyRequestDto request,
+        CancellationToken cancellationToken)
+    {
         if (request == null || string.IsNullOrWhiteSpace(request.PublicKey))
             throw InvalidKey("A base64url or hex Ed25519 public key is required.");
 
@@ -166,6 +208,32 @@ public sealed class ServerAuthKeyService
             throw InvalidKey("Public key must be a valid 32-byte Ed25519 key.");
 
         var fingerprint = Ed25519Signature.ComputeFingerprint(rawKey);
+        if (!string.IsNullOrWhiteSpace(request.Fingerprint))
+        {
+            var supplied = request.Fingerprint.Trim().ToLowerInvariant();
+            if (supplied.Length != 64 || !supplied.All(Uri.IsHexDigit))
+                throw new ServerAuthException(
+                    StatusCodes.Status400BadRequest,
+                    "INVALID_KEY_FINGERPRINT",
+                    "The key fingerprint must be 64 hexadecimal characters.");
+            if (!string.Equals(supplied, fingerprint, StringComparison.Ordinal))
+                throw new ServerAuthException(
+                    StatusCodes.Status400BadRequest,
+                    "FINGERPRINT_MISMATCH",
+                    "The fingerprint does not match the public key.");
+        }
+
+        return (rawKey, fingerprint);
+    }
+
+    private async Task<ServerAuthKeyDto> InsertAsync(
+        long serverId,
+        byte[] rawKey,
+        string fingerprint,
+        string? requestedLabel,
+        string actor,
+        CancellationToken cancellationToken)
+    {
         var existing = await _context.ServerAuthKeys
             .AsNoTracking()
             .AnyAsync(k => k.Fingerprint == fingerprint, cancellationToken);
@@ -186,7 +254,7 @@ public sealed class ServerAuthKeyService
                 "TOO_MANY_AUTH_KEYS",
                 $"A server can have at most {maxActive} active auth keys. Revoke an old key first.");
 
-        var label = NormalizeLabel(request.Label);
+        var label = NormalizeLabel(requestedLabel);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var cleanActor = NormalizeActor(actor);
         var entity = new ServerAuthKey
@@ -232,6 +300,26 @@ public sealed class ServerAuthKeyService
             serverId);
 
         return ToDto(entity);
+    }
+
+    private ServerAuthKeyDto ConfirmExisting(ServerAuthKey existing, long serverId, string fingerprint)
+    {
+        if (existing.ServerId != serverId)
+            throw new ServerAuthException(
+                StatusCodes.Status409Conflict,
+                "AUTH_KEY_ALREADY_REGISTERED",
+                "This server auth key is already registered for another server.");
+        if (!existing.IsActive)
+            throw new ServerAuthException(
+                StatusCodes.Status409Conflict,
+                "AUTH_KEY_REVOKED",
+                "This server auth key was revoked and cannot be re-registered.");
+
+        _logger.LogInformation(
+            "Confirmed existing Ed25519 auth key {Fingerprint} for server {ServerId}",
+            fingerprint,
+            serverId);
+        return ToDto(existing);
     }
 
     public async Task<ServerAuthKeyDto> RevokeAsync(

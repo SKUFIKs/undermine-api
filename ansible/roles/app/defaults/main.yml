@@ -78,6 +78,15 @@ app_bot_notifications_enabled: true
 app_bot_notifications_poll_interval: "3s"
 app_bot_notifications_batch_size: 20
 app_bot_notifications_global_rps: 20
+app_bot_captcha_enabled: false
+app_bot_captcha_protected_chat_ids: ""
+app_bot_captcha_dataset_dir: "/app/data/captcha"
+app_bot_captcha_dataset_url: "https://s3.amazonaws.com/fast-ai-imageclas/imagenette2-320.tgz"
+app_bot_captcha_auto_download: true
+app_bot_captcha_samples_per_class: 25
+app_bot_captcha_timeout_sec: 180
+app_bot_captcha_max_attempts: 2
+app_bot_captcha_options_count: 6
 app_bot_env_extra: {}
 
 app_bot_health_url: "http://127.0.0.1:9091/healthz"

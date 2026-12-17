@@ -361,6 +361,7 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `ServerAuth__RequireChallengeSignature` | Требовать Ed25519-подпись challenge на стороне API (клиент всегда проверяет её локально; API проверяет, если поля переданы) | `false` |
 | `ServerAuth__LegacyUserTokenValidationEnabled` | Временная совместимость старого `/validate-token` с пользовательским bearer | `true` |
 | `ServerAuth__MaxActiveKeysPerServer` | Максимум активных ключей сервера при ротации | `5` |
+| `ServerAuth__KeyRegistrationToken` | Общий `X-Internal-Token` для автоматической регистрации Ed25519-ключа игровым сервером (fallback — `ServerChat__InternalToken`; пусто — регистрация отключена) | — |
 | `ServerAuth__ProofRetentionHours` / `CleanupIntervalMinutes` | Хранение записей proof для replay-protection и интервал очистки | `24` / `60` |
 
 ### Хранилище файлов (S3 / MinIO / Garage)
@@ -878,6 +879,7 @@ maintenance + глобальный обработчик):
 | `POST` | `/api/v1.0/auth/server-assertion/validate` | server proof | Однократная проверка/погашение proof игровым сервером |
 | `GET` | `/api/v1.0/auth/server-assertion/jwks` | анонимно | JWKS (P-256/ES256) для проверки подписи proof |
 | `GET` | `/api/v1.0/servers/{id}/auth-keys` | анонимно | Активные Ed25519-ключи сервера для проверки challenge |
+| `POST` | `/api/v1.0/servers/{id}/auth-keys` | `X-Internal-Token` | Идемпотентная автоматическая регистрация публичного ключа сервера |
 
 Подробный протокол v3, включая каноническую подпись challenge и миграцию со старого
 режима, находится в [SERVER_AUTH.md](SERVER_AUTH.md).
@@ -1442,6 +1444,11 @@ Vault-ключи:
   `TelegramBot__Username`, `TelegramBot__InternalToken` (32+ символа) — API-часть;
 * там же опционально: `BOT_TOKEN`, `API_INTERNAL_TOKEN` и `API_BASE_URL` для Go-бота.
   Ansible предпочитает их значениям из `undermine-api/tokens`;
+* там же опционально: `CAPTCHA_ENABLED`, `CAPTCHA_PROTECTED_CHAT_IDS`,
+  `CAPTCHA_DATASET_DIR`, `CAPTCHA_DATASET_URL`, `CAPTCHA_AUTO_DOWNLOAD`,
+  `CAPTCHA_SAMPLES_PER_CLASS`, `CAPTCHA_TIMEOUT_SEC`, `CAPTCHA_MAX_ATTEMPTS`,
+  `CAPTCHA_OPTIONS_COUNT` — фото-капча для заявок в группы (см.
+  [`telegram-bot/README.md`](telegram-bot/README.md));
 * `undermine-api/tokens` → `telegram_bot_token` / `telegram_bot_staging_token` —
   fallback-токены, если `BOT_TOKEN` не задан в app bundle. Production и staging
   используют разные токены: один токен нельзя одновременно использовать двумя

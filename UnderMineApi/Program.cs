@@ -380,6 +380,7 @@ try
     builder.Services.AddScoped<BuildLinkService>();
     builder.Services.AddScoped<CleanBuildArchiveService>();
     builder.Services.AddScoped<ServerAuthKeyService>();
+    builder.Services.AddScoped<ServerAuthRegistrationAuthFilter>();
     builder.Services.AddScoped<ServerProofTokenService>();
     builder.Services.AddScoped<ServerAssertionService>();
     builder.Services.AddHostedService<ServerProofRetentionService>();
