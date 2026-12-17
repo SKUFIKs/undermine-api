@@ -54,7 +54,7 @@ namespace UnderMineApi.Controllers
                         return Unauthorized();
                     }
 
-                    _logger.LogInformation("Fetching user data for {Username}", username);
+                    _logger.LogInformation("Fetching user data for {Username}", LogSanitizer.Clean(username));
 
                     var dbUser = await _context.McAuthAccounts
                         .Include(u => u.Stats)
@@ -62,7 +62,7 @@ namespace UnderMineApi.Controllers
 
                     if (dbUser == null)
                     {
-                        _logger.LogWarning("GetUserData failed: user {Username} not found", username);
+                        _logger.LogWarning("GetUserData failed: user {Username} not found", LogSanitizer.Clean(username));
                         return NotFound(new { Error = "USER_NOT_FOUND" });
                     }
 
@@ -76,13 +76,19 @@ namespace UnderMineApi.Controllers
                         TelegramLinked = dbUser.TelegramId != null
                     };
 
-                    _logger.LogInformation("Returned user data for {Username} (ID: {UserId})", username, dbUser.Id);
+                    _logger.LogInformation(
+                        "Returned user data for {Username} (ID: {UserId})",
+                        LogSanitizer.Clean(username), dbUser.Id);
 
                     return Ok(response);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error retrieving user data for {Username}: {ErrorMessage}", GetUsername(), ex.Message);
+                    _logger.LogError(
+                        ex,
+                        "Error retrieving user data for {Username}: {ErrorMessage}",
+                        LogSanitizer.Clean(GetUsername()),
+                        LogSanitizer.Clean(ex.Message));
                     return StatusCode(500, new { Error = "INTERNAL_ERROR" });
                 }
             }
@@ -172,7 +178,7 @@ namespace UnderMineApi.Controllers
                         return Unauthorized();
                     }
 
-                    _logger.LogInformation("Fetching user statistics for {Username}", username);
+                    _logger.LogInformation("Fetching user statistics for {Username}", LogSanitizer.Clean(username));
 
                     var dbUser = await _context.McAuthAccounts
                         .Include(u => u.Stats)
@@ -180,7 +186,9 @@ namespace UnderMineApi.Controllers
 
                     if (dbUser == null)
                     {
-                        _logger.LogWarning("GetUserStatistics failed: user {Username} not found", username);
+                        _logger.LogWarning(
+                            "GetUserStatistics failed: user {Username} not found",
+                            LogSanitizer.Clean(username));
                         return NotFound(new { Error = "USER_NOT_FOUND" });
                     }
 
@@ -199,13 +207,19 @@ namespace UnderMineApi.Controllers
                         }
                     };
 
-                    _logger.LogInformation("Returned user statistics for {Username} (ID: {UserId})", username, dbUser.Id);
+                    _logger.LogInformation(
+                        "Returned user statistics for {Username} (ID: {UserId})",
+                        LogSanitizer.Clean(username), dbUser.Id);
 
                     return Ok(response);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error retrieving user statistics for {Username}: {ErrorMessage}", GetUsername(), ex.Message);
+                    _logger.LogError(
+                        ex,
+                        "Error retrieving user statistics for {Username}: {ErrorMessage}",
+                        LogSanitizer.Clean(GetUsername()),
+                        LogSanitizer.Clean(ex.Message));
                     return StatusCode(500, new { Error = "INTERNAL_ERROR" });
                 }
             }

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using UnderMineApi.Services.Registration;
@@ -63,6 +65,12 @@ public static class RateLimitingExtensions
         var serverChatPermit = Math.Max(1, configuration.GetValue("RateLimiting:ServerChat:PermitLimit", 3000));
         var serverChatWindow = Seconds(configuration.GetValue("RateLimiting:ServerChat:WindowSeconds", 60));
 
+        // A request with an invalid shared token must never be able to exhaust the single
+        // internal caller budget. Valid callers share one bucket; everyone else is partitioned
+        // by source IP until the authorization filter rejects the request.
+        var internalBotToken = configuration["TelegramBot:InternalToken"] ?? string.Empty;
+        var serverChatToken = configuration["ServerChat:InternalToken"] ?? string.Empty;
+
         var ipv4Prefix = Math.Clamp(configuration.GetValue("Registration:Ipv4PrefixLength", 32), 1, 32);
         var ipv6Prefix = Math.Clamp(configuration.GetValue("Registration:Ipv6PrefixLength", 64), 1, 128);
 
@@ -118,14 +126,26 @@ public static class RateLimitingExtensions
                     partitionKey: PartitionKey(httpContext, ipv4Prefix, ipv6Prefix, preferUser: true),
                     factory: _ => FixedWindow(reportsPermit, reportsWindow)));
 
-            options.AddPolicy(InternalBotPolicy, _ =>
+            options.AddPolicy(InternalBotPolicy, httpContext =>
                 RateLimitPartition.GetFixedWindowLimiter(
-                    partitionKey: "internal-bot",
+                    partitionKey: InternalPolicyPartitionKey(
+                        httpContext,
+                        internalBotToken,
+                        "internal-bot",
+                        "internal-bot-invalid",
+                        ipv4Prefix,
+                        ipv6Prefix),
                     factory: _ => FixedWindow(internalBotPermit, internalBotWindow)));
 
-            options.AddPolicy(ServerChatPolicy, _ =>
+            options.AddPolicy(ServerChatPolicy, httpContext =>
                 RateLimitPartition.GetFixedWindowLimiter(
-                    partitionKey: "server-chat",
+                    partitionKey: InternalPolicyPartitionKey(
+                        httpContext,
+                        serverChatToken,
+                        "server-chat",
+                        "server-chat-invalid",
+                        ipv4Prefix,
+                        ipv6Prefix),
                     factory: _ => FixedWindow(serverChatPermit, serverChatWindow)));
 
             options.OnRejected = async (context, token) =>
@@ -156,6 +176,33 @@ public static class RateLimitingExtensions
         });
 
         return services;
+    }
+
+    internal static string InternalPolicyPartitionKey(
+        HttpContext context,
+        string? expectedToken,
+        string validPartition,
+        string invalidPrefix,
+        int ipv4Prefix,
+        int ipv6Prefix)
+    {
+        var provided = context.Request.Headers["X-Internal-Token"].ToString();
+        if (TokensMatch(expectedToken, provided))
+            return validPartition;
+
+        return invalidPrefix + ":" + PartitionKey(
+            context, ipv4Prefix, ipv6Prefix, preferUser: false);
+    }
+
+    internal static bool TokensMatch(string? expected, string? provided)
+    {
+        if (string.IsNullOrWhiteSpace(expected) || string.IsNullOrWhiteSpace(provided))
+            return false;
+
+        // Hash both values so the comparison is fixed-time regardless of input length.
+        var expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(expected));
+        var providedHash = SHA256.HashData(Encoding.UTF8.GetBytes(provided));
+        return CryptographicOperations.FixedTimeEquals(expectedHash, providedHash);
     }
 
     private static string PartitionKey(HttpContext context, int ipv4Prefix, int ipv6Prefix, bool preferUser)

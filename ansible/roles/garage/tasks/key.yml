@@ -1,0 +1,93 @@
+---
+# Ensures one named Garage API key exists and persists its credentials to a
+# root-only file. Called with:
+#   garage_key_name: key name shown by `garage key list`
+#   garage_key_file: root-only file containing S3__AccessKey/S3__SecretKey
+# Result:
+#   garage_managed_key_id: key id (also set from an existing key file)
+- name: List Garage keys
+  ansible.builtin.command: >-
+    /usr/local/bin/garage -c {{ garage_config_file }} key list
+  become: true
+  become_user: "{{ garage_user }}"
+  register: garage_key_list
+  changed_when: false
+  run_once: true
+  delegate_to: "{{ groups['garage'][0] }}"
+
+- name: Check the Garage API key file
+  ansible.builtin.stat:
+    path: "{{ garage_key_file }}"
+  register: garage_key_file_stat
+  run_once: true
+  delegate_to: "{{ groups['garage'][0] }}"
+
+- name: Refuse to continue when the key exists but its secret file is missing
+  ansible.builtin.fail:
+    msg: >-
+      Garage key "{{ garage_key_name }}" exists, but {{ garage_key_file }}
+      is missing. The secret cannot be recovered. Delete the key with
+      `garage key delete --yes <key-id>` and re-run this playbook, then update
+      the matching Vault application secret.
+  run_once: true
+  when:
+    - garage_key_name in garage_key_list.stdout
+    - not garage_key_file_stat.stat.exists
+
+- name: Read the existing Garage API key id
+  ansible.builtin.shell: >-
+    awk -F= '/^S3__AccessKey=/ { print $2 }' {{ garage_key_file }}
+  register: garage_existing_key_id
+  changed_when: false
+  no_log: true
+  run_once: true
+  delegate_to: "{{ groups['garage'][0] }}"
+  when:
+    - garage_key_name in garage_key_list.stdout
+    - garage_key_file_stat.stat.exists
+
+- name: Create the Garage API key
+  ansible.builtin.command: >-
+    /usr/local/bin/garage -c {{ garage_config_file }} key create
+    {{ garage_key_name }}
+  become: true
+  become_user: "{{ garage_user }}"
+  register: garage_key_create
+  run_once: true
+  delegate_to: "{{ groups['garage'][0] }}"
+  changed_when: true
+  no_log: true
+  when: garage_key_name not in garage_key_list.stdout
+
+- name: Store the newly created Garage API key credentials
+  ansible.builtin.set_fact:
+    garage_managed_key_id: >-
+      {{ garage_key_create.stdout | regex_search('Key ID:\s*(\S+)', '\1') | first }}
+    garage_managed_key_secret: >-
+      {{ garage_key_create.stdout | regex_search('Secret key:\s*(\S+)', '\1') | first }}
+  run_once: true
+  no_log: true
+  when: garage_key_name not in garage_key_list.stdout
+
+- name: Reuse the existing Garage API key id
+  ansible.builtin.set_fact:
+    garage_managed_key_id: "{{ garage_existing_key_id.stdout | trim }}"
+  run_once: true
+  no_log: true
+  when:
+    - garage_key_name in garage_key_list.stdout
+    - garage_key_file_stat.stat.exists
+
+- name: Save the Garage API key to a root-only file
+  ansible.builtin.copy:
+    dest: "{{ garage_key_file }}"
+    content: |
+      S3__AccessKey={{ garage_managed_key_id }}
+      S3__SecretKey={{ garage_managed_key_secret }}
+    owner: root
+    group: root
+    mode: '0600'
+  run_once: true
+  delegate_to: "{{ groups['garage'][0] }}"
+  no_log: true
+  when: garage_key_name not in garage_key_list.stdout

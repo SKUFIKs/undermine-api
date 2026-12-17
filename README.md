@@ -363,6 +363,11 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 > (`S3__Endpoint=127.0.0.1:3900`, `S3__Bucket=undermine-builds` или
 > `undermine-staging-builds`, `S3__ManageBucket=false`). Публичные файлы раздаёт
 > `garage s3_web` через nginx/CDN; `S3__CdnBaseUrl` указывает на публичный CDN.
+> Production и staging используют **разные ключи Garage**: production-ключ не
+> имеет доступа к staging-бакету, а staging-ключ не имеет доступа к production.
+> Staging-ключ создаётся в `/etc/garage/undermine-api-staging.key` и должен быть
+> прописан в Vault-секрете `undermine-api/app-staging`, а не скопирован из
+> production `undermine-api/app`.
 > Локальный `docker-compose.yml` использует MinIO — схемы ключей и политики
 > синхронизации одинаковые. Для локального MinIO создайте бакет вручную или
 > выставьте `S3__ManageBucket=true`; для Garage оставьте `false`.
@@ -382,6 +387,10 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `Build__Bundles__MaxFileBytes` | Максимальный размер файла, попадающего в чанк | `524288` |
 | `Build__Bundles__MinFiles` | Минимум файлов в чанке; одиночные остаются прямыми | `2` |
 | `CurseForge__ApiKey` | Ключ CurseForge API (см. [импорт модпаков](#импорт-модпаков)) | — |
+| `ModpackImport__AllowedDownloadHosts` | Необязательный allowlist хостов для загрузок модпаков (точные имена или `*.example.com`); пусто — любой публичный HTTPS-хост | `[]` |
+| `ModpackImport__MaxOverrideEntries` | Максимум записей в overrides модпака | `50000` |
+| `ModpackImport__MaxOverrideBytes` | Максимальный суммарный распакованный размер overrides | `4294967296` |
+| `ModpackImport__MaxTotalDownloadBytes` | Максимум скачанных байт на одну сборку модпака | `17179869184` |
 
 ### Java runtime
 

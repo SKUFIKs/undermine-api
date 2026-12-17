@@ -308,8 +308,6 @@ node_modules/
 **/*.Server/ModelManifest.xml
 _Pvt_Extensions
 
-plan.md
-
 # Paket dependency manager
 .paket/paket.exe
 paket-files/
@@ -426,3 +424,12 @@ deploy/.env.test
 codeql-db*/
 codeql-results*.sarif
 codeql-custom-queries-*/
+
+# Local working plans, task lists and progress journals (not product docs).
+# Launcher architecture and API documentation stay tracked.
+plan.md
+**/plan.md
+TASK.md
+**/TASK.md
+docs/BOT_WORKLOG.md
+**/*WORKLOG*.md

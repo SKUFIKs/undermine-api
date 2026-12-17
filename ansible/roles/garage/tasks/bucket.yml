@@ -1,4 +1,12 @@
 ---
+- name: Require the Garage bucket key id
+  ansible.builtin.assert:
+    that:
+      - garage_bucket_key_id is defined
+      - garage_bucket_key_id | string | length > 0
+    fail_msg: "garage_bucket_key_id must identify the key that will access {{ garage_bucket_name }}"
+  run_once: true
+
 - name: List Garage buckets
   ansible.builtin.command: >-
     /usr/local/bin/garage -c {{ garage_config_file }} bucket list
@@ -21,7 +29,7 @@
 - name: Allow the API key read/write on the bucket
   ansible.builtin.command: >-
     /usr/local/bin/garage -c {{ garage_config_file }} bucket allow
-    --read --write {{ garage_bucket_name }} --key {{ garage_api_key_id }}
+    --read --write {{ garage_bucket_name }} --key {{ garage_bucket_key_id }}
   become: true
   become_user: "{{ garage_user }}"
   run_once: true

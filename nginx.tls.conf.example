@@ -28,6 +28,10 @@ http {
             return 404;
         }
 
+        location ~* ^/api/internal(?:/|$) {
+            return 404;
+        }
+
         location / {
             return 308 https://$host$request_uri;
         }
@@ -58,6 +62,10 @@ http {
 
         # Private API for the Telegram bot. Only the Docker backend network may reach it.
         location ^~ /api/internal/ {
+            return 404;
+        }
+
+        location ~* ^/api/internal(?:/|$) {
             return 404;
         }
 
@@ -114,6 +122,8 @@ http {
             add_header Access-Control-Allow-Origin * always;
             add_header Access-Control-Allow-Methods "GET, HEAD" always;
             add_header Access-Control-Allow-Headers "*" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Content-Security-Policy "default-src 'none'; sandbox" always;
         }
 
         location /downloads/ {
@@ -137,6 +147,8 @@ http {
             add_header Access-Control-Allow-Origin * always;
             add_header Access-Control-Allow-Methods "GET, HEAD" always;
             add_header Access-Control-Allow-Headers "*" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Content-Security-Policy "default-src 'none'; sandbox" always;
         }
 
         location / {
@@ -153,6 +165,8 @@ http {
             add_header Access-Control-Allow-Origin * always;
             add_header Access-Control-Allow-Methods "GET, HEAD" always;
             add_header Access-Control-Allow-Headers "*" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Content-Security-Policy "default-src 'none'; sandbox" always;
         }
     }
 }
