@@ -362,6 +362,7 @@ func New(
 			Logging(logger),
 			ChatScopeGuard(logger, supportGroupID, selfBotID),
 			UserRateLimit(limiter, logger, metric),
+			CommandAccessGuard(api, logger, 30*time.Second),
 		),
 		bot.WithAllowedUpdates(bot.AllowedUpdates{"message", "callback_query"}),
 		bot.WithErrorsHandler(func(err error) {
@@ -421,9 +422,19 @@ func (s *Service) Start(ctx context.Context) {
 func (s *Service) SetMyCommands(ctx context.Context) {
 	_, err := s.bot.SetMyCommands(ctx, &bot.SetMyCommandsParams{
 		Commands: botCommands(s.supportGroupID),
+		Scope:    &models.BotCommandScopeDefault{},
 	})
 	if err != nil {
 		s.logger.WarnContext(ctx, "failed to register telegram commands",
+			"error", redactToken(err.Error(), s.token))
+	}
+
+	_, err = s.bot.SetMyCommands(ctx, &bot.SetMyCommandsParams{
+		Commands: groupBotCommands(),
+		Scope:    &models.BotCommandScopeAllGroupChats{},
+	})
+	if err != nil {
+		s.logger.WarnContext(ctx, "failed to register group telegram commands",
 			"error", redactToken(err.Error(), s.token))
 	}
 }
@@ -443,6 +454,12 @@ func botCommands(supportGroupID int64) []models.BotCommand {
 		models.BotCommand{Command: "help", Description: "Справка по командам"},
 	)
 	return commands
+}
+
+func groupBotCommands() []models.BotCommand {
+	return []models.BotCommand{
+		{Command: "servers", Description: "Статус серверов"},
+	}
 }
 
 func parseBotID(token string) int64 {

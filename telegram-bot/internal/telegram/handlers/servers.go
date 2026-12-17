@@ -31,15 +31,32 @@ func (h *Handler) Servers(ctx context.Context, _ *bot.Bot, update *models.Update
 		h.Default(ctx, nil, update)
 		return
 	}
-	if message.Chat.Type != models.ChatTypePrivate {
+	if message.Chat.Type != models.ChatTypePrivate &&
+		message.Chat.Type != models.ChatTypeGroup &&
+		message.Chat.Type != models.ChatTypeSupergroup {
 		return
 	}
-	result := h.serversScreen(ctx)
+	result := h.serversScreen(ctx, message.Chat.Type == models.ChatTypePrivate)
 	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandServers, result.Result)
 }
 
 // HandleServersCallback serves servers:open and servers:refresh.
 func (h *Handler) HandleServersCallback(ctx context.Context, userID int64, action string) CallbackResult {
+	return h.handleServersCallback(ctx, userID, action, true)
+}
+
+// HandleServersGroupCallback serves the group variant of servers:open/refresh. Account
+// profile navigation is private-only, so the group keyboard contains just Refresh.
+func (h *Handler) HandleServersGroupCallback(ctx context.Context, userID int64, action string) CallbackResult {
+	return h.handleServersCallback(ctx, userID, action, false)
+}
+
+func (h *Handler) handleServersCallback(
+	ctx context.Context,
+	userID int64,
+	action string,
+	includeProfile bool,
+) CallbackResult {
 	if action == "refresh" && !h.uxState.allowServersRefresh(userID, h.now(), h.serversRefreshCooldown) {
 		return CallbackResult{
 			SkipEdit:   true,
@@ -47,10 +64,10 @@ func (h *Handler) HandleServersCallback(ctx context.Context, userID int64, actio
 			Result:     "cooldown",
 		}
 	}
-	return h.serversScreen(ctx)
+	return h.serversScreen(ctx, includeProfile)
 }
 
-func (h *Handler) serversScreen(ctx context.Context) CallbackResult {
+func (h *Handler) serversScreen(ctx context.Context, includeProfile bool) CallbackResult {
 	response, err := h.api.GetServers(ctx)
 	if err != nil {
 		h.logAPIError(ctx, commandServers, err)
@@ -60,10 +77,13 @@ func (h *Handler) serversScreen(ctx context.Context) CallbackResult {
 		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 	}
 
-	keyboard := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
+	buttons := []models.InlineKeyboardButton{
 		callbackButton("Обновить", "servers:refresh"),
-		callbackButton("Профиль", "profile:open"),
-	}}}
+	}
+	if includeProfile {
+		buttons = append(buttons, callbackButton("Профиль", "profile:open"))
+	}
+	keyboard := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{buttons}}
 
 	if response == nil || len(response.Servers) == 0 {
 		return CallbackResult{Text: serversEmptyText, Keyboard: keyboard, Result: "success"}

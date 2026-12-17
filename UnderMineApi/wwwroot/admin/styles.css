@@ -1422,7 +1422,8 @@ td small {
     margin-top: 16px;
 }
 
-#role-permissions {
+#role-permissions,
+#telegram-command-access {
     display: flex;
     flex-direction: column;
     gap: 14px;

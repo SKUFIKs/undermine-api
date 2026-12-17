@@ -32,3 +32,12 @@ func TestBotMessengerForceReplyInSupportGroupAppliesToAllAdmins(t *testing.T) {
 		t.Fatalf("prompt parameters = %+v", params)
 	}
 }
+
+func TestGroupBotCommandsOnlyExposeServers(t *testing.T) {
+	t.Parallel()
+
+	commands := groupBotCommands()
+	if len(commands) != 1 || commands[0].Command != "servers" {
+		t.Fatalf("group bot commands = %+v, want only /servers", commands)
+	}
+}

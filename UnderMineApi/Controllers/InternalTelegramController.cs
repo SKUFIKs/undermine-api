@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using UnderMineApi.Data;
 using UnderMineApi.DTOs;
 using UnderMineApi.Extensions;
@@ -29,6 +30,7 @@ public class InternalTelegramController : ControllerBase
     private readonly AppDbContext _context;
     private readonly IUserAccessService _access;
     private readonly TelegramAdminAccessService? _adminAccess;
+    private readonly TelegramBotCommandPolicyService? _commandPolicy;
     private readonly ILogger<InternalTelegramController> _logger;
 
     public InternalTelegramController(
@@ -37,13 +39,15 @@ public class InternalTelegramController : ControllerBase
         AppDbContext context,
         IUserAccessService access,
         ILogger<InternalTelegramController> logger,
-        TelegramAdminAccessService? adminAccess = null)
+        TelegramAdminAccessService? adminAccess = null,
+        TelegramBotCommandPolicyService? commandPolicy = null)
     {
         _telegram = telegram;
         _downloads = downloads;
         _context = context;
         _access = access;
         _adminAccess = adminAccess;
+        _commandPolicy = commandPolicy;
         _logger = logger;
     }
 
@@ -237,6 +241,31 @@ public class InternalTelegramController : ControllerBase
         };
 
         return Ok(response);
+    }
+
+    /// <summary>
+    /// Returns the effective bot command policy for one Telegram account. Unlinked accounts
+    /// and unknown roles fall back to the regular user role.
+    /// </summary>
+    [HttpGet("commands/access")]
+    public async Task<IActionResult> GetCommandAccess(
+        [FromQuery] long telegramId,
+        CancellationToken cancellationToken)
+    {
+        if (telegramId <= 0)
+        {
+            return BadRequest(new
+            {
+                status = StatusCodes.Status400BadRequest,
+                error = "INVALID_REQUEST",
+                message = "telegramId must be positive."
+            });
+        }
+
+        var policy = _commandPolicy
+                     ?? new TelegramBotCommandPolicyService(
+                         _context, NullLogger<TelegramBotCommandPolicyService>.Instance);
+        return Ok(await policy.ResolveAccessAsync(telegramId, cancellationToken));
     }
 
     /// <summary>

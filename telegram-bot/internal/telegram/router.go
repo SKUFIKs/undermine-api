@@ -534,7 +534,14 @@ func (r *CallbackRouter) Handle(ctx context.Context, _ *bot.Bot, update *models.
 		}
 	}
 
-	result := entry.run(ctx, callback.From.ID)
+	chatType, _, chatAvailable := updateChat(update)
+	privateChat := chatAvailable && chatType == models.ChatTypePrivate
+	var result handlers.CallbackResult
+	if entry.module == "servers" && !privateChat && r.handler != nil {
+		result = r.handler.HandleServersGroupCallback(ctx, callback.From.ID, route.Action)
+	} else {
+		result = entry.run(ctx, callback.From.ID)
+	}
 	if result.Result == "" {
 		result.Result = "success"
 	}

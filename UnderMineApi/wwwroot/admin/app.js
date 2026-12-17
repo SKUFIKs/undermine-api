@@ -119,6 +119,7 @@ const ACTIVITY_ACTION_LABELS = {
     change_own_password: 'Change own password',
     delete_user: 'Delete user',
     update_role_permissions: 'Update role permissions',
+    update_telegram_command_access: 'Update bot command access',
     set_maintenance: 'Set maintenance mode',
     create_build_directory: 'Create build folder',
     delete_build_directory: 'Delete build folder',
@@ -3255,6 +3256,7 @@ async function loadSettings() {
     }
 
     await loadRolePermissions();
+    await loadTelegramCommandAccess();
 }
 
 async function loadRolePermissions() {
@@ -3306,6 +3308,60 @@ async function saveRolePermissions(role) {
             body: JSON.stringify({ permissions })
         });
         toast('success', `${role} access saved.`);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function loadTelegramCommandAccess() {
+    const host = document.getElementById('telegram-command-access');
+    if (!host) return;
+
+    try {
+        const data = await api('/admin/telegram/commands');
+        const catalog = data.commands || [];
+        const roles = data.roles || [];
+
+        host.innerHTML = roles.map(role => {
+            const disabled = new Set(role.disabledCommands || []);
+            const checks = catalog.map(command => `
+                <label class="perm-check">
+                    <input type="checkbox" data-bot-command="${esc(command.key)}" ${disabled.has(command.key) ? '' : 'checked'}>
+                    <span>
+                        <strong>${esc(command.command)} — ${esc(command.label)}</strong>
+                        <small>${esc(command.description)}</small>
+                    </span>
+                </label>`).join('');
+
+            return `
+                <div class="role-card" data-bot-role="${esc(role.role)}">
+                    <div class="role-card-head">
+                        <h4>${esc(role.label)}</h4>
+                        <span class="status ${roleStatusClass(role.role)}">${esc(role.role)}</span>
+                    </div>
+                    <div class="role-permissions">${checks}</div>
+                    <button class="btn btn-primary" data-action="save-telegram-command-access" data-role="${esc(role.role)}">Save ${esc(role.label)} commands</button>
+                </div>`;
+        }).join('');
+    } catch (e) {
+        console.error(e);
+        host.innerHTML = `<p class="hint">Failed to load bot command access: ${esc(e.message)}</p>`;
+    }
+}
+
+async function saveTelegramCommandAccess(role) {
+    const card = document.querySelector(`.role-card[data-bot-role="${CSS.escape(role)}"]`);
+    if (!card) return;
+
+    const disabledCommands = Array.from(card.querySelectorAll('input[data-bot-command]:not(:checked)'))
+        .map(input => input.dataset.botCommand);
+
+    try {
+        await api(`/admin/telegram/commands/${encodeURIComponent(role)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ disabledCommands })
+        });
+        toast('success', `${role} bot commands saved.`);
     } catch (e) {
         toast('error', e.message);
     }
@@ -4343,6 +4399,7 @@ document.addEventListener('click', (event) => {
         case 'delete-user': deleteUser(button); break;
         case 'confirm-delete-user': confirmDeleteUser(Number(button.dataset.id)); break;
         case 'save-role-permissions': saveRolePermissions(button.dataset.role); break;
+        case 'save-telegram-command-access': saveTelegramCommandAccess(button.dataset.role); break;
         case 'edit-download-artifact': showDownloadArtifactModal(Number(button.dataset.id)); break;
         case 'save-download-artifact': saveDownloadArtifact(Number(button.dataset.id) || null); break;
         case 'upload-download-artifact': triggerDownloadUpload(Number(button.dataset.id)); break;

@@ -186,6 +186,7 @@ try
     builder.Services.AddScoped<TelegramSupportService>();
     builder.Services.AddScoped<TelegramNotificationService>();
     builder.Services.AddScoped<TelegramAdminAccessService>();
+    builder.Services.AddScoped<TelegramBotCommandPolicyService>();
     builder.Services.AddScoped<MaintenanceService>();
     builder.Services.AddSingleton<ServerAlertState>();
     builder.Services.AddScoped<InternalBotAuthFilter>();

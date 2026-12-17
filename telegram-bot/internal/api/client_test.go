@@ -623,6 +623,41 @@ func TestServersUnlinkAndExtendedProfile(t *testing.T) {
 	}
 }
 
+func TestTelegramCommandAccessEndpoint(t *testing.T) {
+	t.Parallel()
+
+	observer := &fakeObserver{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Internal-Token") != testToken {
+			t.Errorf("missing internal token")
+		}
+		if r.Method != http.MethodGet ||
+			r.URL.Path != "/api/internal/v1/telegram/commands/access" ||
+			r.URL.Query().Get("telegramId") != "123" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"role":"moderator","disabledCommands":["download","support"]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewClient(server.URL, testToken, time.Second, observer)
+	access, err := client.GetTelegramCommandAccess(context.Background(), 123)
+	if err != nil {
+		t.Fatalf("GetTelegramCommandAccess: %v", err)
+	}
+	if access.Role != "moderator" || len(access.DisabledCommands) != 2 ||
+		access.DisabledCommands[0] != "download" || access.DisabledCommands[1] != "support" {
+		t.Fatalf("unexpected command access: %+v", access)
+	}
+	if len(observer.requests) != 1 || observer.requests[0].endpoint != "get_command_access" ||
+		observer.requests[0].status != "200" {
+		t.Fatalf("observer requests = %+v", observer.requests)
+	}
+}
+
 func TestNotificationEndpointsAndMetrics(t *testing.T) {
 	t.Parallel()
 
