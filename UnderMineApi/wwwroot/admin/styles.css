@@ -1202,6 +1202,7 @@ td small {
     font-size: 13.5px;
     font-weight: 600;
     line-height: 1.2;
+    text-decoration: none;
     cursor: pointer;
     white-space: nowrap;
     transition: background var(--ease), border-color var(--ease), color var(--ease), transform var(--ease);

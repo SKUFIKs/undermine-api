@@ -367,6 +367,7 @@ try
 
     // Links a server to the build whose client manifest it serves.
     builder.Services.AddScoped<BuildLinkService>();
+    builder.Services.AddScoped<CleanBuildArchiveService>();
     builder.Services.AddHttpClient();
 
     // Server metrics endpoints are admin-configured; do not follow redirects so a public URL

@@ -1,0 +1,34 @@
+namespace UnderMineApi.DTOs;
+
+/// <summary>
+/// Public description of the clean client archive for an active server. The stable
+/// <see cref="DownloadUrl"/> always points at the current server build and redirects to the
+/// immutable CDN object for that build.
+/// </summary>
+public class CleanBuildArchiveDto
+{
+    public long ServerId { get; set; }
+    public string ServerName { get; set; } = string.Empty;
+    public string GameVersion { get; set; } = string.Empty;
+    public string LoaderType { get; set; } = string.Empty;
+    public string? LoaderVersion { get; set; }
+    public string? BuildId { get; set; }
+    public string? BuildName { get; set; }
+
+    /// <summary>ready, missing, no_build or empty.</summary>
+    public string Status { get; set; } = "no_build";
+
+    public string? FileName { get; set; }
+    public long? SizeBytes { get; set; }
+    public string? Sha256 { get; set; }
+    public int? FileCount { get; set; }
+    public string? DownloadUrl { get; set; }
+}
+
+/// <summary>Admin view of a clean server archive, including storage details and the stable link.</summary>
+public sealed class CleanBuildArchiveAdminDto : CleanBuildArchiveDto
+{
+    public bool IsActive { get; set; }
+    public string? DirectUrl { get; set; }
+    public string? Error { get; set; }
+}
