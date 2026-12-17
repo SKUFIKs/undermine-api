@@ -171,6 +171,25 @@ public class AdminBuildEditorController : ControllerBase
         }
     }
 
+    [HttpPut("{id:long}/files/policy")]
+    public async Task<IActionResult> UpdateFilePolicy(
+        long id,
+        [FromBody] UpdateBuildFilePolicyRequest request,
+        CancellationToken ct)
+    {
+        if (!ModelState.IsValid)
+            return BadRequest(ModelState);
+
+        try
+        {
+            return Ok(await _editor.UpdateFilePolicyAsync(id, request, Actor, ct));
+        }
+        catch (BuildEditorException ex)
+        {
+            return EditorError(ex);
+        }
+    }
+
     [HttpPost("{id:long}/files")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(BuildEditorService.MaxUploadBytes)]

@@ -2589,6 +2589,28 @@ input:checked + .slider:before {
     white-space: nowrap;
 }
 
+.file-policy-cell {
+    width: 152px;
+    white-space: nowrap;
+}
+
+.modal-content .file-policy-select {
+    width: auto;
+    min-width: 132px;
+    margin-top: 0;
+    padding: 6px 28px 6px 8px;
+    font-size: 12px;
+}
+
+.editor-policy-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 10px 0 12px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
 .file-modified-cell {
     width: 190px;
     color: var(--dim);
@@ -2687,7 +2709,7 @@ input:checked + .slider:before {
 }
 
 @media (max-width: 820px) {
-    .file-table th:nth-child(3),
+    .file-table th:nth-child(4),
     .file-modified-cell {
         display: none;
     }

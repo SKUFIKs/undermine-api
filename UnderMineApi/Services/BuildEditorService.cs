@@ -642,6 +642,109 @@ public sealed class BuildEditorService
         };
     }
 
+    public async Task<BuildFileInfo> UpdateFilePolicyAsync(
+        long id,
+        UpdateBuildFilePolicyRequest request,
+        string actor,
+        CancellationToken ct)
+    {
+        var path = NormalizePath(request.Path);
+        var policy = NormalizePolicy(request.Policy)
+                     ?? throw new BuildEditorException(
+                         400,
+                         "INVALID_POLICY",
+                         "Policy must be one of FORCE_SYNC, DOWNLOAD_ONCE, PRESERVE.");
+
+        var build = await GetBuildAsync(id, tracking: true, ct);
+        EnsureEditable(build);
+        var manifest = ParseManifest(build);
+
+        var normalizedLegacy = false;
+        if (manifest.PolicyVersion < BuildManifestService.CurrentPolicyVersion)
+        {
+            BuildManifestService.NormalizeClientPolicies(manifest);
+            normalizedLegacy = true;
+        }
+
+        var dbFile = build.Files.FirstOrDefault(f =>
+            string.Equals(f.Path, path, StringComparison.Ordinal));
+        var manifestFile = manifest.Files.FirstOrDefault(f =>
+            string.Equals(f.Path, path, StringComparison.Ordinal));
+
+        if (dbFile == null && manifestFile == null)
+            throw new BuildEditorException(404, "BUILD_FILE_NOT_FOUND", "The file does not exist.");
+
+        var s3Key = dbFile?.S3Key ?? BuildPathSafety.ToS3Key(build.BuildId, path);
+        var size = dbFile?.Size ?? manifestFile?.Size ?? 0;
+        var sha = dbFile?.Sha256 ?? manifestFile?.Sha256 ?? string.Empty;
+        var previousPolicy = NormalizePolicy(dbFile?.Policy)
+                             ?? NormalizePolicy(manifestFile?.Policy)
+                             ?? BuildManifestService.ClassifyFile(path);
+
+        if (normalizedLegacy)
+        {
+            var normalizedPolicies = manifest.Files
+                .GroupBy(f => f.Path, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().Policy, StringComparer.Ordinal);
+            foreach (var file in build.Files)
+            {
+                if (normalizedPolicies.TryGetValue(file.Path, out var normalizedPolicy))
+                    file.Policy = normalizedPolicy;
+            }
+        }
+
+        if (dbFile == null)
+        {
+            dbFile = new BuildFile
+            {
+                BuildInstanceId = build.Id,
+                Path = path,
+                Sha256 = sha,
+                Size = size,
+                Policy = policy,
+                S3Key = s3Key
+            };
+            _context.BuildFiles.Add(dbFile);
+            build.Files.Add(dbFile);
+        }
+        else
+        {
+            dbFile.Policy = policy;
+        }
+
+        if (manifestFile == null)
+        {
+            manifestFile = new ClientManifestFile
+            {
+                Path = path,
+                Sha256 = sha,
+                Size = size,
+                Policy = policy,
+                Url = _s3.GetPublicUrl(s3Key)
+            };
+            manifest.Files.Add(manifestFile);
+        }
+        else
+        {
+            manifestFile.Policy = policy;
+        }
+
+        manifest.PolicyVersion = BuildManifestService.CurrentPolicyVersion;
+        build.ManifestJson = JsonSerializer.Serialize(manifest, ManifestJsonOptions);
+        build.UpdatedAt = DateTime.UtcNow;
+        await _context.SaveChangesAsync(ct);
+
+        await _audit.LogAsync(
+            actor,
+            "update_build_file_policy",
+            "build",
+            build.Id,
+            $"{build.BuildId}: {path} ({previousPolicy} -> {policy})",
+            ct);
+
+        return CreateInfo(path, size, sha, policy, s3Key);
+    }
+
     public async Task<BuildDownloadInfo> GetDownloadAsync(long id, string path, CancellationToken ct)
     {
         var build = await GetBuildAsync(id, tracking: false, ct);
@@ -694,12 +797,15 @@ public sealed class BuildEditorService
     {
         var manifest = ParseManifest(build);
         var s3Key = BuildPathSafety.ToS3Key(build.BuildId, path);
-        var policy = BuildManifestService.ClassifyFile(path);
-
-        await _s3.UploadFileAsync(localPath, s3Key, sha, ct);
-
         var dbFile = build.Files.FirstOrDefault(f =>
             string.Equals(f.Path, path, StringComparison.Ordinal));
+        var manifestFile = manifest.Files.FirstOrDefault(f =>
+            string.Equals(f.Path, path, StringComparison.Ordinal));
+        var policy = NormalizePolicy(dbFile?.Policy)
+                     ?? NormalizePolicy(manifestFile?.Policy)
+                     ?? BuildManifestService.ClassifyFile(path);
+
+        await _s3.UploadFileAsync(localPath, s3Key, sha, ct);
 
         if (dbFile == null)
         {
@@ -713,8 +819,6 @@ public sealed class BuildEditorService
         dbFile.Policy = policy;
         dbFile.S3Key = s3Key;
 
-        var manifestFile = manifest.Files.FirstOrDefault(f =>
-            string.Equals(f.Path, path, StringComparison.Ordinal));
         if (manifestFile == null)
         {
             manifestFile = new ClientManifestFile();
@@ -925,6 +1029,14 @@ public sealed class BuildEditorService
         {
             throw new BuildEditorException(400, "INVALID_PATH", ex.Message);
         }
+    }
+
+    private static string? NormalizePolicy(string? policy)
+    {
+        var normalized = policy?.Trim().ToUpperInvariant();
+        return normalized is SyncPolicy.ForceSync or SyncPolicy.DownloadOnce or SyncPolicy.Preserve
+            ? normalized
+            : null;
     }
 
     private static string NormalizeDirectoryPath(string? path)

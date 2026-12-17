@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.Json;
 using UnderMineApi.DTOs;
 using UnderMineApi.Services;
 using Xunit;
@@ -110,5 +111,93 @@ public class BuildFilePolicyTests
 
         Assert.Equal("DOWNLOAD_ONCE", normalized.Files[0].Policy);
         Assert.Equal("FORCE_SYNC", normalized.Files[1].Policy);
+    }
+
+    [Fact]
+    public void NormalizeClientPolicies_CurrentVersion_PreservesExplicitConfigOverride()
+    {
+        var manifest = new ClientManifestResponse
+        {
+            PolicyVersion = BuildManifestService.CurrentPolicyVersion,
+            Files = new List<ClientManifestFile>
+            {
+                new() { Path = "config/settings.toml", Policy = "FORCE_SYNC" },
+                new() { Path = "mods/example.jar", Policy = "FORCE_SYNC" }
+            }
+        };
+
+        var normalized = BuildManifestService.NormalizeClientPolicies(manifest);
+
+        Assert.Equal("FORCE_SYNC", normalized.Files[0].Policy);
+        Assert.Equal("FORCE_SYNC", normalized.Files[1].Policy);
+    }
+
+    [Fact]
+    public void NormalizeClientPolicies_CurrentDtoVersion_PreservesExplicitConfigOverride()
+    {
+        var manifest = new BuildManifestDto(
+            "build",
+            "Build",
+            "1.20.1",
+            "forge",
+            "47.4.13",
+            17,
+            "net.minecraft.client.main.Main",
+            new List<string>(),
+            new List<string>(),
+            new List<ManifestFileDto>
+            {
+                new("config/settings.toml", "hash", 1, "FORCE_SYNC", "url")
+            },
+            PolicyVersion: BuildManifestService.CurrentPolicyVersion);
+
+        var normalized = BuildManifestService.NormalizeClientPolicies(manifest);
+
+        Assert.Equal("FORCE_SYNC", normalized.Files[0].Policy);
+    }
+
+    [Fact]
+    public void NormalizeClientPolicies_LegacyDto_StampsCurrentVersion()
+    {
+        var manifest = new BuildManifestDto(
+            "build",
+            "Build",
+            "1.20.1",
+            "forge",
+            "47.4.13",
+            17,
+            "net.minecraft.client.main.Main",
+            new List<string>(),
+            new List<string>(),
+            new List<ManifestFileDto>
+            {
+                new("config/settings.toml", "hash", 1, "FORCE_SYNC", "url"),
+                new("mods/example.jar", "hash", 1, "FORCE_SYNC", "url")
+            });
+
+        var normalized = BuildManifestService.NormalizeClientPolicies(manifest);
+
+        Assert.Equal("DOWNLOAD_ONCE", normalized.Files[0].Policy);
+        Assert.Equal("FORCE_SYNC", normalized.Files[1].Policy);
+        Assert.Equal(BuildManifestService.CurrentPolicyVersion, normalized.PolicyVersion);
+    }
+
+    [Fact]
+    public void PolicyVersion_RoundTripsBetweenManifestShapes()
+    {
+        var clientManifest = new ClientManifestResponse
+        {
+            PolicyVersion = BuildManifestService.CurrentPolicyVersion,
+            Files = new List<ClientManifestFile>
+            {
+                new() { Path = "config/settings.toml", Policy = "FORCE_SYNC" }
+            }
+        };
+
+        var dto = JsonSerializer.Deserialize<BuildManifestDto>(
+            JsonSerializer.Serialize(clientManifest))!;
+
+        Assert.Equal(BuildManifestService.CurrentPolicyVersion, dto.PolicyVersion);
+        Assert.Equal("FORCE_SYNC", dto.Files[0].Policy);
     }
 }

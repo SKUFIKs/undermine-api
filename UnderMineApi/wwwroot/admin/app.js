@@ -129,6 +129,7 @@ const ACTIVITY_ACTION_LABELS = {
     delete_client_report: 'Delete crash report',
     delete_build_file: 'Delete build file',
     rename_build_file: 'Rename build file',
+    update_build_file_policy: 'Update build file policy',
     upload_build_file: 'Upload build file',
     create_build_file: 'Create build file',
     set_client_downloads: 'Set client downloads',
@@ -2065,6 +2066,7 @@ function buildDirectoryView() {
                         <tr>
                             <th>Name</th>
                             <th>Size</th>
+                            <th>Policy</th>
                             <th>Modified</th>
                             <th></th>
                         </tr>
@@ -2104,7 +2106,7 @@ function buildDirectoryRows() {
     const files = editorFiles.filter(f => !term || description(f.name).toLowerCase().includes(term));
 
     if (!directories.length && !files.length) {
-        return `<tr><td colspan="4" class="file-empty">${term ? 'Nothing matches this filter.' : 'This folder is empty.'}</td></tr>`;
+        return `<tr><td colspan="5" class="file-empty">${term ? 'Nothing matches this filter.' : 'This folder is empty.'}</td></tr>`;
     }
 
     return directories.map(d => `
@@ -2116,6 +2118,7 @@ function buildDirectoryRows() {
                 </div>
             </td>
             <td class="file-size-cell">—</td>
+            <td class="file-policy-cell">—</td>
             <td class="file-modified-cell">${fmtTimestamp(d.modifiedAt)}</td>
             <td class="file-actions-cell">
                 ${rowMenu('dir', d.path)}
@@ -2130,6 +2133,12 @@ function buildDirectoryRows() {
                 </div>
             </td>
             <td class="file-size-cell">${fmtBytes(f.size)}</td>
+            <td class="file-policy-cell">
+                <select class="file-policy-select" data-policy-path="${esc(f.path)}"
+                        aria-label="Sync policy for ${esc(f.name)}">
+                    ${filePolicyOptions(f.policy)}
+                </select>
+            </td>
             <td class="file-modified-cell">${fmtTimestamp(f.modifiedAt)}</td>
             <td class="file-actions-cell">
                 ${rowMenu('file', f.path)}
@@ -2141,6 +2150,15 @@ function fileIcon(isDirectory) {
     return isDirectory
         ? '<svg class="file-ico folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
         : '<svg class="file-ico" viewBox="0 0 24 24"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v5h5"/></svg>';
+}
+
+const BUILD_FILE_POLICIES = ['FORCE_SYNC', 'DOWNLOAD_ONCE', 'PRESERVE'];
+
+function filePolicyOptions(current) {
+    const normalized = description(current).trim().toUpperCase();
+    return BUILD_FILE_POLICIES
+        .map(value => `<option value="${value}" ${value === normalized ? 'selected' : ''}>${value}</option>`)
+        .join('');
 }
 
 function rowMenu(kind, path) {
@@ -2217,7 +2235,14 @@ function renderEditorFilePane() {
     const path = esc(file.path);
     const head = `
         <h4>${esc(file.name || file.path)}</h4>
-        <p class="muted">${fmtBytes(file.size)} · ${esc(file.policy)} · sha256 ${esc(description(file.sha256).substring(0, 12))}…</p>
+        <p class="muted">${fmtBytes(file.size)} · sha256 ${esc(description(file.sha256).substring(0, 12))}…</p>
+        <div class="editor-policy-row">
+            <span>Sync policy</span>
+            <select class="file-policy-select" data-policy-path="${path}"
+                    aria-label="Sync policy for ${esc(file.name || file.path)}">
+                ${filePolicyOptions(file.policy)}
+            </select>
+        </div>
         <div class="editor-file-actions">
             <button class="btn btn-sm" data-action="editor-download" data-path="${path}">Download</button>
             <button class="btn btn-sm" data-action="editor-rename" data-path="${path}">Rename</button>
@@ -2353,6 +2378,38 @@ function updateEditorFile(file) {
     }
 
     editorFiles.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function updateEditorFilePolicy(path, policy, select) {
+    if (!editorBuild || !path) return;
+
+    const existing = editorFiles.find(f => f.path === path);
+    const previous = existing?.policy || '';
+    if (select) select.disabled = true;
+
+    try {
+        const file = await api(`/admin/builds/${editorBuild.id}/files/policy`, {
+            method: 'PUT',
+            body: JSON.stringify({ path, policy })
+        });
+        file.name = file.name || description(path).split('/').pop();
+        updateEditorFile(file);
+        if (select) select.disabled = false;
+
+        if (editorSelectedPath === file.path) {
+            if (editorFileContent) editorFileContent.policy = file.policy;
+        } else {
+            renderDirectoryRows();
+        }
+
+        toast('success', `${file.name || path}: policy changed to ${file.policy}.`);
+    } catch (e) {
+        if (select) {
+            select.disabled = false;
+            select.value = previous;
+        }
+        toast('error', e.message);
+    }
 }
 
 async function deleteEditorFile(path = editorSelectedPath) {
@@ -4574,6 +4631,10 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
     if (e.target.id === 'editor-upload-input') {
         uploadEditorFiles(e.target.files);
+        return;
+    }
+    if (e.target instanceof HTMLSelectElement && e.target.classList.contains('file-policy-select')) {
+        updateEditorFilePolicy(e.target.dataset.policyPath || '', e.target.value, e.target);
     }
 });
 

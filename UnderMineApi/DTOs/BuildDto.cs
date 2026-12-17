@@ -89,6 +89,13 @@ public class ClientManifestResponse
     /// keep using the per-file <see cref="ClientManifestFile.Url"/>.
     /// </summary>
     public List<ClientManifestBundle> Bundles { get; set; } = new();
+
+    /// <summary>
+    /// Manifest policy schema version. Builds with the current version already contain
+    /// classified policies and may contain explicit admin overrides; legacy manifests are
+    /// normalized when served.
+    /// </summary>
+    public int PolicyVersion { get; set; }
 }
 
 public class ClientManifestFile

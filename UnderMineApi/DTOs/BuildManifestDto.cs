@@ -14,7 +14,8 @@ public record BuildManifestDto(
     List<string> JvmArgs,
     List<string> GameArgs,
     List<ManifestFileDto> Files,
-    List<ManifestBundleDto>? Bundles = null);
+    List<ManifestBundleDto>? Bundles = null,
+    int PolicyVersion = 0);
 
 /// <summary>
 /// Represents a single file entry in the build manifest.
