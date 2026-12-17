@@ -227,7 +227,7 @@ namespace UnderMineApi.Services
         }
 
         /// <summary>Downloads an object from S3 to a local file.</summary>
-        public async Task DownloadFileAsync(string s3Key, string localPath, CancellationToken ct = default)
+        public virtual async Task DownloadFileAsync(string s3Key, string localPath, CancellationToken ct = default)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
 
@@ -325,6 +325,21 @@ namespace UnderMineApi.Services
             string prefix,
             CancellationToken ct = default) =>
             ListObjectsInternalAsync(prefix, recursive: true, ct);
+
+        /// <summary>Returns all non-directory object keys under a prefix.</summary>
+        public virtual async Task<IReadOnlyList<string>> ListObjectKeysAsync(
+            string prefix,
+            CancellationToken ct = default)
+        {
+            var keys = new List<string>();
+            await foreach (var item in ListObjectsAsync(prefix, ct))
+            {
+                if (!item.IsDirectory)
+                    keys.Add(item.Key);
+            }
+
+            return keys;
+        }
 
         /// <summary>
         /// Lists only one directory level. Used by the file manager: asking MinIO for every
@@ -425,6 +440,47 @@ namespace UnderMineApi.Services
         }
 
         /// <summary>
+        /// Reads object size and the SHA-256 metadata saved by <see cref="UploadFileAsync"/>.
+        /// Returns null when the object does not exist (or storage is temporarily unavailable).
+        /// </summary>
+        public virtual async Task<S3ObjectMetadata?> GetObjectMetadataAsync(
+            string s3Key,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                var stat = await _minioClient.StatObjectAsync(
+                    new StatObjectArgs().WithBucket(_bucketName).WithObject(s3Key), ct);
+
+                string? sha256 = null;
+                if (stat.MetaData.TryGetValue("x-amz-meta-sha256", out var storedSha256) &&
+                    !string.IsNullOrWhiteSpace(storedSha256))
+                {
+                    sha256 = storedSha256.Trim().ToLowerInvariant();
+                }
+
+                return new S3ObjectMetadata(stat.Size, sha256);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (ObjectNotFoundException)
+            {
+                return null;
+            }
+            catch (BucketNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to read S3 object metadata for {S3Key}", s3Key);
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Checks if a file exists in S3 by its hash (for deduplication).
         /// </summary>
         public async Task<bool> FileExistsAsync(string s3Key, string sha256, CancellationToken ct = default)
@@ -447,4 +503,6 @@ namespace UnderMineApi.Services
         long Size,
         DateTimeOffset? LastModified,
         bool IsDirectory);
+
+    public sealed record S3ObjectMetadata(long Size, string? Sha256);
 }

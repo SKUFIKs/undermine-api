@@ -64,6 +64,10 @@ type fakeAPI struct {
 	serversResponse      *api.ServersResponse
 	serversErr           error
 	serversCalls         int
+	commandAccess        *api.TelegramCommandAccess
+	commandAccessErr     error
+	commandAccessCalls   int
+	lastCommandAccessID  int64
 	unlinkResponse       *api.UnlinkUserResponse
 	unlinkErr            error
 	unlinkCalls          int
@@ -240,6 +244,12 @@ func (f *fakeAPI) MarkSupportReplyDelivered(_ context.Context, ticketID int, mes
 func (f *fakeAPI) GetServers(_ context.Context) (*api.ServersResponse, error) {
 	f.serversCalls++
 	return f.serversResponse, f.serversErr
+}
+
+func (f *fakeAPI) GetTelegramCommandAccess(_ context.Context, telegramID int64) (*api.TelegramCommandAccess, error) {
+	f.commandAccessCalls++
+	f.lastCommandAccessID = telegramID
+	return f.commandAccess, f.commandAccessErr
 }
 
 func (f *fakeAPI) UnlinkUser(_ context.Context, telegramID int64) (*api.UnlinkUserResponse, error) {

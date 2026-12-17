@@ -119,6 +119,7 @@ const ACTIVITY_ACTION_LABELS = {
     change_own_password: 'Change own password',
     delete_user: 'Delete user',
     update_role_permissions: 'Update role permissions',
+    update_telegram_command_access: 'Update bot command access',
     set_maintenance: 'Set maintenance mode',
     create_build_directory: 'Create build folder',
     delete_build_directory: 'Delete build folder',
@@ -128,10 +129,12 @@ const ACTIVITY_ACTION_LABELS = {
     delete_client_report: 'Delete crash report',
     delete_build_file: 'Delete build file',
     rename_build_file: 'Rename build file',
+    update_build_file_policy: 'Update build file policy',
     upload_build_file: 'Upload build file',
     create_build_file: 'Create build file',
     set_client_downloads: 'Set client downloads',
-    update_download_artifact: 'Update download artifact'
+    update_download_artifact: 'Update download artifact',
+    build_clean_archive: 'Build clean archive'
 };
 
 function activityActionLabel(action) {
@@ -436,6 +439,7 @@ function pageAllowed(page) {
         case 'chat': return can('servers.view');
         case 'builds': return can('builds.upload');
         case 'downloads': return can('builds.upload');
+        case 'clean-builds': return can('clean_builds.issue');
         case 'presets': return can('presets.create');
         case 'users': return can('users.view');
         case 'reports': return can('reports.view');
@@ -500,6 +504,7 @@ async function loadPage(page) {
             break;
         case 'builds': await loadBuilds(); startBuildsRefresh(); break;
         case 'downloads': await loadDownloads(); break;
+        case 'clean-builds': await loadCleanBuilds(); break;
         case 'presets': await loadPresets(); break;
         case 'users': await loadUsers(); break;
         case 'reports': await loadReports(); break;
@@ -2064,6 +2069,7 @@ function buildDirectoryView() {
                         <tr>
                             <th>Name</th>
                             <th>Size</th>
+                            <th>Policy</th>
                             <th>Modified</th>
                             <th></th>
                         </tr>
@@ -2103,7 +2109,7 @@ function buildDirectoryRows() {
     const files = editorFiles.filter(f => !term || description(f.name).toLowerCase().includes(term));
 
     if (!directories.length && !files.length) {
-        return `<tr><td colspan="4" class="file-empty">${term ? 'Nothing matches this filter.' : 'This folder is empty.'}</td></tr>`;
+        return `<tr><td colspan="5" class="file-empty">${term ? 'Nothing matches this filter.' : 'This folder is empty.'}</td></tr>`;
     }
 
     return directories.map(d => `
@@ -2115,6 +2121,7 @@ function buildDirectoryRows() {
                 </div>
             </td>
             <td class="file-size-cell">—</td>
+            <td class="file-policy-cell">—</td>
             <td class="file-modified-cell">${fmtTimestamp(d.modifiedAt)}</td>
             <td class="file-actions-cell">
                 ${rowMenu('dir', d.path)}
@@ -2129,6 +2136,12 @@ function buildDirectoryRows() {
                 </div>
             </td>
             <td class="file-size-cell">${fmtBytes(f.size)}</td>
+            <td class="file-policy-cell">
+                <select class="file-policy-select" data-policy-path="${esc(f.path)}"
+                        aria-label="Sync policy for ${esc(f.name)}">
+                    ${filePolicyOptions(f.policy)}
+                </select>
+            </td>
             <td class="file-modified-cell">${fmtTimestamp(f.modifiedAt)}</td>
             <td class="file-actions-cell">
                 ${rowMenu('file', f.path)}
@@ -2140,6 +2153,15 @@ function fileIcon(isDirectory) {
     return isDirectory
         ? '<svg class="file-ico folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
         : '<svg class="file-ico" viewBox="0 0 24 24"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v5h5"/></svg>';
+}
+
+const BUILD_FILE_POLICIES = ['FORCE_SYNC', 'DOWNLOAD_ONCE', 'PRESERVE'];
+
+function filePolicyOptions(current) {
+    const normalized = description(current).trim().toUpperCase();
+    return BUILD_FILE_POLICIES
+        .map(value => `<option value="${value}" ${value === normalized ? 'selected' : ''}>${value}</option>`)
+        .join('');
 }
 
 function rowMenu(kind, path) {
@@ -2216,7 +2238,14 @@ function renderEditorFilePane() {
     const path = esc(file.path);
     const head = `
         <h4>${esc(file.name || file.path)}</h4>
-        <p class="muted">${fmtBytes(file.size)} · ${esc(file.policy)} · sha256 ${esc(description(file.sha256).substring(0, 12))}…</p>
+        <p class="muted">${fmtBytes(file.size)} · sha256 ${esc(description(file.sha256).substring(0, 12))}…</p>
+        <div class="editor-policy-row">
+            <span>Sync policy</span>
+            <select class="file-policy-select" data-policy-path="${path}"
+                    aria-label="Sync policy for ${esc(file.name || file.path)}">
+                ${filePolicyOptions(file.policy)}
+            </select>
+        </div>
         <div class="editor-file-actions">
             <button class="btn btn-sm" data-action="editor-download" data-path="${path}">Download</button>
             <button class="btn btn-sm" data-action="editor-rename" data-path="${path}">Rename</button>
@@ -2352,6 +2381,38 @@ function updateEditorFile(file) {
     }
 
     editorFiles.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function updateEditorFilePolicy(path, policy, select) {
+    if (!editorBuild || !path) return;
+
+    const existing = editorFiles.find(f => f.path === path);
+    const previous = existing?.policy || '';
+    if (select) select.disabled = true;
+
+    try {
+        const file = await api(`/admin/builds/${editorBuild.id}/files/policy`, {
+            method: 'PUT',
+            body: JSON.stringify({ path, policy })
+        });
+        file.name = file.name || description(path).split('/').pop();
+        updateEditorFile(file);
+        if (select) select.disabled = false;
+
+        if (editorSelectedPath === file.path) {
+            if (editorFileContent) editorFileContent.policy = file.policy;
+        } else {
+            renderDirectoryRows();
+        }
+
+        toast('success', `${file.name || path}: policy changed to ${file.policy}.`);
+    } catch (e) {
+        if (select) {
+            select.disabled = false;
+            select.value = previous;
+        }
+        toast('error', e.message);
+    }
 }
 
 async function deleteEditorFile(path = editorSelectedPath) {
@@ -3241,6 +3302,130 @@ async function syncDownloadsFromGitHub() {
     }
 }
 
+// ---------- clean builds for third-party launchers ----------
+
+function cleanArchiveStatusBadge(status) {
+    switch (status) {
+        case 'ready':
+            return '<span class="status status-active">Ready</span>';
+        case 'missing':
+            return '<span class="status status-pending">Not generated</span>';
+        case 'empty':
+            return '<span class="status status-failed">Empty</span>';
+        case 'no_build':
+            return '<span class="status status-inactive">No build</span>';
+        default:
+            return `<span class="status status-inactive">${esc(status || 'unknown')}</span>`;
+    }
+}
+
+function renderCleanBuildsTable(items) {
+    const tbody = document.querySelector('#clean-builds-table tbody');
+    if (!tbody) return;
+
+    if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">No active servers. Add or activate a server first.</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = items.map(a => {
+        const build = a.buildId
+            ? `<div>${esc(a.buildName || 'Build')}</div><small class="muted" title="${esc(a.buildId)}">${esc(shortBuildId(a.buildId))}</small>`
+            : '<span class="muted">—</span>';
+        const game = `${esc(a.gameVersion)}<br><small class="muted">${esc(a.loaderType)}${a.loaderVersion ? ' ' + esc(a.loaderVersion) : ''}</small>`;
+
+        const archiveLines = [cleanArchiveStatusBadge(a.status)];
+        if (a.fileName) archiveLines.push(`<div>${esc(a.fileName)}</div>`);
+        if (a.fileCount != null) {
+            archiveLines.push(`<small class="muted">${a.fileCount} files${a.sizeBytes != null ? ' · ' + esc(fmtBytes(a.sizeBytes)) : ''}</small>`);
+        }
+        if (a.error) archiveLines.push(`<small class="muted">${esc(a.error)}</small>`);
+
+        const sha = a.sha256
+            ? `<code title="${esc(a.sha256)}">${esc(String(a.sha256).slice(0, 12))}…</code>`
+            : '<span class="muted">—</span>';
+
+        const actions = [];
+        if (a.status === 'ready' || a.status === 'missing') {
+            const force = a.status === 'ready';
+            actions.push(`<button class="btn btn-sm" data-action="generate-clean-archive" data-id="${a.serverId}" data-force="${force ? 'true' : 'false'}">${force ? 'Rebuild' : 'Generate'}</button>`);
+        }
+        if (a.status === 'ready' && a.downloadUrl) {
+            actions.push(`<a class="btn btn-sm" href="${esc(a.downloadUrl)}" target="_blank" rel="noopener">Download</a>`);
+        }
+        if (a.downloadUrl) {
+            actions.push(`<button class="btn btn-sm" data-action="copy-clean-archive-link" data-url="${esc(a.downloadUrl)}">Copy link</button>`);
+        }
+
+        return `<tr>
+            <td>${a.serverId} · ${esc(a.serverName)}</td>
+            <td>${game}</td>
+            <td>${build}</td>
+            <td>${archiveLines.join('')}</td>
+            <td>${sha}</td>
+            <td><div class="btn-group">${actions.length ? actions.join('') : '—'}</div></td>
+        </tr>`;
+    }).join('');
+}
+
+async function loadCleanBuilds() {
+    try {
+        const items = await api('/admin/clean-builds');
+        renderCleanBuildsTable(items || []);
+    } catch (e) {
+        const tbody = document.querySelector('#clean-builds-table tbody');
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="6" class="muted">Failed to load clean builds: ${esc(e.message)}</td></tr>`;
+        }
+        toast('error', 'Failed to load clean builds: ' + e.message);
+    }
+}
+
+async function generateCleanArchive(serverId, force) {
+    const buttons = document.querySelectorAll(`[data-action="generate-clean-archive"][data-id="${serverId}"]`);
+    buttons.forEach(button => {
+        button.disabled = true;
+        button.textContent = 'Working…';
+    });
+
+    try {
+        const result = await api(`/admin/clean-builds/${serverId}/build${force ? '?force=true' : ''}`, {
+            method: 'POST'
+        });
+        toast('success', `Clean archive ready: ${result.fileName || 'archive'}.`);
+        await loadCleanBuilds();
+    } catch (e) {
+        toast('error', 'Failed to build clean archive: ' + e.message);
+        await loadCleanBuilds();
+    }
+}
+
+async function copyCleanArchiveLink(button) {
+    const raw = button?.dataset?.url;
+    if (!raw) return;
+
+    const url = new URL(raw, window.location.origin).href;
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(url);
+        } else {
+            const area = document.createElement('textarea');
+            area.value = url;
+            area.setAttribute('readonly', '');
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.appendChild(area);
+            area.select();
+            const copied = document.execCommand('copy');
+            area.remove();
+            if (!copied) throw new Error('clipboard is unavailable');
+        }
+        toast('success', 'Clean build download link copied.');
+    } catch (e) {
+        toast('error', 'Could not copy link: ' + e.message);
+    }
+}
+
 // ---------- settings ----------
 
 async function loadSettings() {
@@ -3255,6 +3440,7 @@ async function loadSettings() {
     }
 
     await loadRolePermissions();
+    await loadTelegramCommandAccess();
 }
 
 async function loadRolePermissions() {
@@ -3306,6 +3492,60 @@ async function saveRolePermissions(role) {
             body: JSON.stringify({ permissions })
         });
         toast('success', `${role} access saved.`);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function loadTelegramCommandAccess() {
+    const host = document.getElementById('telegram-command-access');
+    if (!host) return;
+
+    try {
+        const data = await api('/admin/telegram/commands');
+        const catalog = data.commands || [];
+        const roles = data.roles || [];
+
+        host.innerHTML = roles.map(role => {
+            const disabled = new Set(role.disabledCommands || []);
+            const checks = catalog.map(command => `
+                <label class="perm-check">
+                    <input type="checkbox" data-bot-command="${esc(command.key)}" ${disabled.has(command.key) ? '' : 'checked'}>
+                    <span>
+                        <strong>${esc(command.command)} — ${esc(command.label)}</strong>
+                        <small>${esc(command.description)}</small>
+                    </span>
+                </label>`).join('');
+
+            return `
+                <div class="role-card" data-bot-role="${esc(role.role)}">
+                    <div class="role-card-head">
+                        <h4>${esc(role.label)}</h4>
+                        <span class="status ${roleStatusClass(role.role)}">${esc(role.role)}</span>
+                    </div>
+                    <div class="role-permissions">${checks}</div>
+                    <button class="btn btn-primary" data-action="save-telegram-command-access" data-role="${esc(role.role)}">Save ${esc(role.label)} commands</button>
+                </div>`;
+        }).join('');
+    } catch (e) {
+        console.error(e);
+        host.innerHTML = `<p class="hint">Failed to load bot command access: ${esc(e.message)}</p>`;
+    }
+}
+
+async function saveTelegramCommandAccess(role) {
+    const card = document.querySelector(`.role-card[data-bot-role="${CSS.escape(role)}"]`);
+    if (!card) return;
+
+    const disabledCommands = Array.from(card.querySelectorAll('input[data-bot-command]:not(:checked)'))
+        .map(input => input.dataset.botCommand);
+
+    try {
+        await api(`/admin/telegram/commands/${encodeURIComponent(role)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ disabledCommands })
+        });
+        toast('success', `${role} bot commands saved.`);
     } catch (e) {
         toast('error', e.message);
     }
@@ -4211,6 +4451,7 @@ document.getElementById('import-modpack-btn').addEventListener('click', importMo
 document.getElementById('downloads-save-settings-btn')?.addEventListener('click', saveDownloadSettings);
 document.getElementById('downloads-sync-btn')?.addEventListener('click', syncDownloadsFromGitHub);
 document.getElementById('downloads-add-btn')?.addEventListener('click', () => showDownloadArtifactModal(null));
+document.getElementById('clean-builds-refresh-btn')?.addEventListener('click', loadCleanBuilds);
 document.getElementById('downloads-enabled-toggle')?.addEventListener('change', (e) => {
     downloadStateLabel(!!e.target.checked);
 });
@@ -4343,10 +4584,13 @@ document.addEventListener('click', (event) => {
         case 'delete-user': deleteUser(button); break;
         case 'confirm-delete-user': confirmDeleteUser(Number(button.dataset.id)); break;
         case 'save-role-permissions': saveRolePermissions(button.dataset.role); break;
+        case 'save-telegram-command-access': saveTelegramCommandAccess(button.dataset.role); break;
         case 'edit-download-artifact': showDownloadArtifactModal(Number(button.dataset.id)); break;
         case 'save-download-artifact': saveDownloadArtifact(Number(button.dataset.id) || null); break;
         case 'upload-download-artifact': triggerDownloadUpload(Number(button.dataset.id)); break;
         case 'delete-download-artifact': deleteDownloadArtifact(Number(button.dataset.id)); break;
+        case 'generate-clean-archive': generateCleanArchive(Number(button.dataset.id), button.dataset.force === 'true'); break;
+        case 'copy-clean-archive-link': copyCleanArchiveLink(button); break;
         case 'close-modal': closeModal(); break;
         case 'view-build': viewBuild(button); break;
         case 'view-logs': viewBuildLogs(button); break;
@@ -4517,6 +4761,10 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
     if (e.target.id === 'editor-upload-input') {
         uploadEditorFiles(e.target.files);
+        return;
+    }
+    if (e.target instanceof HTMLSelectElement && e.target.classList.contains('file-policy-select')) {
+        updateEditorFilePolicy(e.target.dataset.policyPath || '', e.target.value, e.target);
     }
 });
 

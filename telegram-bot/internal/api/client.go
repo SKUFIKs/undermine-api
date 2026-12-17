@@ -359,6 +359,16 @@ func (c *Client) GetServers(ctx context.Context) (*ServersResponse, error) {
 	return &response, nil
 }
 
+// GetTelegramCommandAccess returns the disabled bot commands for the user's role.
+func (c *Client) GetTelegramCommandAccess(ctx context.Context, telegramID int64) (*TelegramCommandAccess, error) {
+	var response TelegramCommandAccess
+	path := "/api/internal/v1/telegram/commands/access?telegramId=" + strconv.FormatInt(telegramID, 10)
+	if err := c.do(ctx, http.MethodGet, "get_command_access", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get telegram command access: %w", err)
+	}
+	return &response, nil
+}
+
 // UnlinkUser unlinks the Telegram account linked to telegramID.
 func (c *Client) UnlinkUser(ctx context.Context, telegramID int64) (*UnlinkUserResponse, error) {
 	var response UnlinkUserResponse

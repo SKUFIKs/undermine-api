@@ -254,6 +254,12 @@ type ServersResponse struct {
 	Servers []ServerInfo `json:"servers"`
 }
 
+// TelegramCommandAccess is the effective bot command policy for one Telegram account.
+type TelegramCommandAccess struct {
+	Role             string   `json:"role"`
+	DisabledCommands []string `json:"disabledCommands"`
+}
+
 // ServerInfo is a public server status item with no internal endpoints or errors.
 type ServerInfo struct {
 	ServerID      int64  `json:"serverId"`

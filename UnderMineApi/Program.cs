@@ -186,6 +186,7 @@ try
     builder.Services.AddScoped<TelegramSupportService>();
     builder.Services.AddScoped<TelegramNotificationService>();
     builder.Services.AddScoped<TelegramAdminAccessService>();
+    builder.Services.AddScoped<TelegramBotCommandPolicyService>();
     builder.Services.AddScoped<MaintenanceService>();
     builder.Services.AddSingleton<ServerAlertState>();
     builder.Services.AddScoped<InternalBotAuthFilter>();
@@ -366,6 +367,7 @@ try
 
     // Links a server to the build whose client manifest it serves.
     builder.Services.AddScoped<BuildLinkService>();
+    builder.Services.AddScoped<CleanBuildArchiveService>();
     builder.Services.AddHttpClient();
 
     // Server metrics endpoints are admin-configured; do not follow redirects so a public URL

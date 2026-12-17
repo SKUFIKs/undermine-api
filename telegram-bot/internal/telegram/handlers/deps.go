@@ -37,6 +37,7 @@ type VerificationAPI interface {
 	CloseSupportTicket(ctx context.Context, ticketID int, actorTelegramID int64) (*api.CloseSupportTicketResponse, error)
 	MarkSupportReplyDelivered(ctx context.Context, ticketID int, messageID int64, actorTelegramID int64, delivered bool) (*api.SupportDeliveryUpdateResponse, error)
 	GetServers(ctx context.Context) (*api.ServersResponse, error)
+	GetTelegramCommandAccess(ctx context.Context, telegramID int64) (*api.TelegramCommandAccess, error)
 	UnlinkUser(ctx context.Context, telegramID int64) (*api.UnlinkUserResponse, error)
 	GetNotificationPrefs(ctx context.Context, telegramID int64) (*api.NotificationPrefs, error)
 	UpdateNotificationPrefs(ctx context.Context, telegramID int64, request api.UpdateNotificationPrefsRequest) (*api.NotificationPrefs, error)

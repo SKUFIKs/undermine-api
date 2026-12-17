@@ -90,6 +90,15 @@ public class SaveBuildFileRequest
     public string Content { get; set; } = string.Empty;
 }
 
+public class UpdateBuildFilePolicyRequest
+{
+    [Required]
+    public string Path { get; set; } = string.Empty;
+
+    [Required]
+    public string Policy { get; set; } = string.Empty;
+}
+
 public class RenameBuildFileRequest
 {
     [Required]

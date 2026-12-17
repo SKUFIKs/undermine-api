@@ -202,6 +202,33 @@ func ChatScopeGuard(logger *slog.Logger, supportGroupID int64, selfBotID int64) 
 				return
 			}
 
+			// Ordinary groups get the public /servers status command and its refresh/open
+			// callbacks. Everything else stays private-only to avoid leaking account data.
+			if chatType == models.ChatTypeGroup || chatType == models.ChatTypeSupergroup {
+				if update.CallbackQuery != nil {
+					if isGroupServersCallbackData(update.CallbackQuery.Data) {
+						next(ctx, b, update)
+						return
+					}
+					logger.DebugContext(ctx, "ignored non-servers callback in group",
+						"update_id", update.ID,
+						"chat_type", chatType,
+					)
+					return
+				}
+
+				if update.Message != nil && isGroupServersMessage(update.Message) {
+					next(ctx, b, update)
+					return
+				}
+
+				logger.DebugContext(ctx, "ignored ordinary group message",
+					"update_id", update.ID,
+					"chat_type", chatType,
+				)
+				return
+			}
+
 			logger.DebugContext(ctx, "ignored telegram update outside allowed chats",
 				"update_id", update.ID,
 				"chat_type", chatType,
@@ -241,6 +268,21 @@ func isAllowedSupportGroupMessage(message *models.Message, selfBotID int64) bool
 	}
 	_, ok := handlers.ParseSupportPromptTicketID(replyTo.Text)
 	return ok
+}
+
+func isGroupServersCallbackData(data string) bool {
+	route, ok := ParseCallbackRoute(data)
+	if !ok || route.Arg != "" {
+		return false
+	}
+	return route.Module == "servers" && (route.Action == "open" || route.Action == "refresh")
+}
+
+func isGroupServersMessage(message *models.Message) bool {
+	if message == nil || message.From == nil || message.From.IsBot {
+		return false
+	}
+	return supportGroupCommand(message.Text) == "/servers"
 }
 
 func supportGroupCommand(text string) string {

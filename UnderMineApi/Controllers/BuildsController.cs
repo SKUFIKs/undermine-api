@@ -413,6 +413,21 @@ namespace UnderMineApi.Controllers
                 _logger.LogWarning(ex, "Could not delete S3 prefix for build {BuildId}", build.BuildId);
             }
 
+            // Clean archives for third-party launchers live in a separate S3 namespace.
+            try
+            {
+                await _s3Storage.DeletePrefixAsync(
+                    CleanBuildArchiveService.GetBuildStoragePrefix(build.BuildId), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not delete clean archive prefix for build {BuildId}", build.BuildId);
+            }
+
             _logger.LogInformation("Build {BuildId} deleted by {Actor} ({FileCount} files)", build.BuildId, actor, s3Keys.Count);
 
             await _audit.LogAsync(actor, "delete_build", "build", id, build.BuildId, ct);

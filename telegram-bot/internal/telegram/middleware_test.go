@@ -158,13 +158,44 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 		t.Fatal("foreign group callback must be ignored")
 	}
 
+	ordinaryGroupID := int64(-100888)
+	serversCommand := privateUpdate("/servers@staging_undermine_bot")
+	serversCommand.Message.Chat = models.Chat{ID: ordinaryGroupID, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, serversCommand)
+	if called != 4 {
+		t.Fatal("/servers must be allowed in ordinary groups")
+	}
+
+	profileInGroup := privateUpdate("/profile")
+	profileInGroup.Message.Chat = models.Chat{ID: ordinaryGroupID, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, profileInGroup)
+	if called != 4 {
+		t.Fatal("private-only command in ordinary group must be ignored")
+	}
+
+	serversGroupCallback := callbackUpdate("servers:refresh")
+	serversGroupCallback.CallbackQuery.Message.Message.Chat =
+		models.Chat{ID: ordinaryGroupID, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, serversGroupCallback)
+	if called != 5 {
+		t.Fatal("servers callback must be allowed in ordinary groups")
+	}
+
+	downloadGroupCallback := callbackUpdate("dl:open")
+	downloadGroupCallback.CallbackQuery.Message.Message.Chat =
+		models.Chat{ID: ordinaryGroupID, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, downloadGroupCallback)
+	if called != 5 {
+		t.Fatal("private-only callback in ordinary group must be ignored")
+	}
+
 	newStageCallbacks := []string{
 		"profile:open", "servers:open", "servers:refresh",
 		"notify:open", "notify:toggle:login_new_ip", "notify:toggle:password_changed",
 		"notify:toggle:ban_events", "unlink:ask", "unlink:confirm", "unlink:cancel",
 		"adm:menu", "adm:close", "adm:rep:list:new:1", "adm:ban:confirm", "adm:fsm:cancel",
 	}
-	expected := called
+	expected := 5
 	for _, data := range newStageCallbacks {
 		groupCb := callbackUpdate(data)
 		groupCb.CallbackQuery.Message.Message.Chat = models.Chat{ID: groupID, Type: models.ChatTypeSupergroup}

@@ -218,7 +218,7 @@ var (
 		"toggle_downloads": {}, "support_status": {}, "support_create_ticket": {},
 		"support_set_group_message": {}, "support_append_user_message": {},
 		"support_get_ticket": {}, "support_admin_reply": {}, "support_close_ticket": {},
-		"support_mark_delivery": {}, "get_servers": {}, "unlink_user": {},
+		"support_mark_delivery": {}, "get_servers": {}, "get_command_access": {}, "unlink_user": {},
 		"lease_notifications": {}, "ack_notifications": {}, "get_notification_prefs": {},
 		"update_notification_prefs": {}, "get_admin_me": {}, "get_admin_reports": {},
 		"get_admin_report": {}, "update_admin_report": {}, "search_admin_users": {},

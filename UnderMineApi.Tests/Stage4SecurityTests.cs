@@ -78,6 +78,10 @@ public class Stage4SecurityTests
             Assert.Equal(1, result.Next);
         }
 
+        var commandAccess = await Invoke(
+            "/api/internal/v1/telegram/commands/access", "GET", query: "?telegramId=1001");
+        Assert.Equal(1, commandAccess.Next);
+
         // All /support/* routes are allowed only when SupportAllowDuringMaintenance is true.
         var supportRoutes = new[]
         {
@@ -118,6 +122,7 @@ public class Stage4SecurityTests
             ("GET", "/api/internal/v1/telegram/users/777/notifications"),
             ("PATCH", "/api/internal/v1/telegram/users/777/notifications"),
             ("GET", "/api/internal/v1/telegram/servers"),
+            ("GET", "/api/internal/v1/telegram/commands/access/extra"),
             ("GET", "/api/internal/v1/telegram/downloads"),
             ("POST", "/api/internal/v1/telegram/notifications/lease/extra"),
             ("POST", "/api/internal/v1/telegram/notifications/ack/"),

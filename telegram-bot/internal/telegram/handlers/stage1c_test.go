@@ -109,6 +109,46 @@ func TestServersRefreshCooldown(t *testing.T) {
 	}
 }
 
+func TestServersGroupResponseAndCallbackHideProfileButton(t *testing.T) {
+	t.Parallel()
+
+	handler, apiClient, messenger, observer := newSupportTestHandler()
+	apiClient.serversResponse = &api.ServersResponse{Servers: []api.ServerInfo{
+		{
+			ServerID: 1, ServerName: "Main", GameVersion: "1.21.1", LoaderType: "neoforge",
+			IsOnline: true, LastCheckedAt: int64Ptr(testCheckedAt),
+		},
+	}}
+
+	update := updateInGroup("/servers@staging_undermine_bot")
+	handler.Servers(context.Background(), nil, update)
+
+	message := lastSent(t, messenger)
+	if message.chatID != -100777 {
+		t.Fatalf("group servers reply chat = %d, want -100777", message.chatID)
+	}
+	if !strings.Contains(message.text, "Main") {
+		t.Fatalf("group servers text missing server: %s", message.text)
+	}
+	if !hasCallbackButton(message.keyboard, "Обновить", "servers:refresh") {
+		t.Fatalf("group servers keyboard missing refresh: %+v", message.keyboard)
+	}
+	if hasCallbackButton(message.keyboard, "Профиль", "profile:open") {
+		t.Fatalf("group servers keyboard must not expose private profile: %+v", message.keyboard)
+	}
+	if len(observer.events) != 1 || observer.events[0] != (observedCommand{"servers", "success"}) {
+		t.Fatalf("events = %+v", observer.events)
+	}
+
+	callback := handler.HandleServersGroupCallback(context.Background(), 123, "open")
+	if callback.Result != "success" {
+		t.Fatalf("group servers callback result = %q", callback.Result)
+	}
+	if hasCallbackButton(callback.Keyboard, "Профиль", "profile:open") {
+		t.Fatalf("group servers callback keyboard must not expose private profile: %+v", callback.Keyboard)
+	}
+}
+
 func TestProfileExtendedFieldsKeyboardAndUnlinked(t *testing.T) {
 	t.Parallel()
 

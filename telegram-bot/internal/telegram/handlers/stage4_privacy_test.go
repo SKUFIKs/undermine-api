@@ -13,7 +13,7 @@ import (
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
 )
 
-func TestAllCommandHandlersIgnoreNonPrivateChats(t *testing.T) {
+func TestGroupChatsIgnorePrivateOnlyCommands(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -28,7 +28,6 @@ func TestAllCommandHandlersIgnoreNonPrivateChats(t *testing.T) {
 	}{
 		{"start", func() { handler.Start(ctx, nil, update("/start")) }},
 		{"download", func() { handler.Download(ctx, nil, update("/download")) }},
-		{"servers", func() { handler.Servers(ctx, nil, update("/servers")) }},
 		{"support", func() { handler.Support(ctx, nil, update("/support")) }},
 		{"profile", func() { handler.Profile(ctx, nil, update("/profile")) }},
 		{"settings", func() { handler.Settings(ctx, nil, update("/settings")) }},

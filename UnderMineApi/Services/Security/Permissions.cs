@@ -27,6 +27,7 @@ public static class Permissions
     public const string ServersCreate = "servers.create";
     public const string ServersEdit = "servers.edit";
     public const string BuildsUpload = "builds.upload";
+    public const string CleanBuildsIssue = "clean_builds.issue";
     public const string PresetsCreate = "presets.create";
     public const string UsersBan = "users.ban";
     public const string UsersChangePassword = "users.change_password";
@@ -53,6 +54,7 @@ public static class Permissions
         new PermissionDescriptor(ServersCreate, "Create servers", "Create new servers."),
         new PermissionDescriptor(ServersEdit, "Edit servers", "Edit and delete servers."),
         new PermissionDescriptor(BuildsUpload, "Upload builds", "Create, import, edit and delete builds."),
+        new PermissionDescriptor(CleanBuildsIssue, "Issue clean builds", "View, generate and distribute clean client archives for third-party launchers."),
         new PermissionDescriptor(PresetsCreate, "Create presets", "Create and manage build presets and their mods."),
         new PermissionDescriptor(UsersBan, "Ban users", "View the user list, ban and unban regular users."),
         new PermissionDescriptor(UsersChangePassword, "Change user passwords", "Reset the password of a regular user."),
