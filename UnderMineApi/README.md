@@ -161,7 +161,9 @@ SerilogRequestLogging
   (`POST /api/v1.0/auth/server-assertion/validate`) атомарно расходует `jti` и
   перепроверяет ban/role/`token_version`/отзыв ключа. Старый `/validate-token`
   оставлен как управляемый флагом `ServerAuth:LegacyUserTokenValidationEnabled`
-  переходный fallback.
+  переходный fallback. Публичный ключ сервера автоматически генерируется модом и
+  регистрируется через `POST /api/v1.0/servers/{id}/auth-keys` с `X-Internal-Token`;
+  API сохраняет его в `server_auth_keys` вместе с SHA-256 fingerprint.
 
 Публичные эндпоинты: login/register/validate-token, health и манифест сборки/сервера.
 Остальные требуют JWT; админские — соответствующего permission.

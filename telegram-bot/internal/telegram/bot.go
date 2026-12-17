@@ -14,6 +14,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/captcha"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/telegram/handlers"
 )
@@ -337,6 +338,7 @@ func New(
 	supportFSMTTL time.Duration,
 	serversRefreshCooldown time.Duration,
 	adminFSMTTL time.Duration,
+	captchaService *captcha.Service,
 ) (*Service, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -352,11 +354,26 @@ func New(
 	handler.ConfigureServers(serversRefreshCooldown)
 	handler.ConfigureAdmin(adminFSMTTL, messenger)
 	limiter := NewRateLimiter(rateLimitPerMinute, time.Minute)
-	callbackRouter := newCallbackRouter(handler, messenger, metric, logger)
+	callbackRouter := newCallbackRouter(handler, messenger, metric, logger, captchaService)
+
+	defaultHandler := func(ctx context.Context, b *bot.Bot, update *models.Update) {
+		if update != nil && update.ChatJoinRequest != nil {
+			if captchaService != nil {
+				if err := captchaService.HandleJoinRequest(ctx, update.ChatJoinRequest); err != nil {
+					logger.WarnContext(ctx, "failed to process captcha chat join request",
+						"update_id", update.ID,
+						"error", err,
+					)
+				}
+			}
+			return
+		}
+		handler.Default(ctx, b, update)
+	}
 
 	sdkBot, err := bot.New(
 		token,
-		bot.WithDefaultHandler(handler.Default),
+		bot.WithDefaultHandler(defaultHandler),
 		bot.WithMiddlewares(
 			Recovery(logger, metric),
 			Logging(logger),
@@ -364,7 +381,7 @@ func New(
 			UserRateLimit(limiter, logger, metric),
 			CommandAccessGuard(api, logger, 30*time.Second),
 		),
-		bot.WithAllowedUpdates(bot.AllowedUpdates{"message", "callback_query"}),
+		bot.WithAllowedUpdates(bot.AllowedUpdates{"message", "callback_query", "chat_join_request"}),
 		bot.WithErrorsHandler(func(err error) {
 			if err == nil {
 				return
@@ -379,6 +396,10 @@ func New(
 	messenger.bot = sdkBot
 	if id := sdkBot.ID(); id != 0 {
 		handler.ConfigureSupport(supportGroupID, supportThreadID, supportFSMTTL, id)
+	}
+	if captchaService != nil {
+		captchaService.AttachTelegram(
+			newCaptchaTelegramAdapter(sdkBot, captchaService.Provider(), token, logger))
 	}
 
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/start", bot.MatchTypePrefix, handler.Start)

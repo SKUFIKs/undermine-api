@@ -33,6 +33,39 @@ require `servers.edit`.
 
 The web admin panel exposes the same operations in **Servers → Edit → Server auth keys**.
 
+### Automatic server registration
+
+The authmod generates the Ed25519 key pair on the game server at startup (when
+`serverId` is configured) and uploads only the public key to:
+
+```http
+POST /api/v1.0/servers/{serverId}/auth-keys
+X-Internal-Token: <ServerAuth__KeyRegistrationToken>
+Content-Type: application/json
+```
+
+```json
+{
+  "publicKey": "base64url-32-byte-ed25519-key",
+  "fingerprint": "64-char-lowercase-sha256",
+  "label": "authmod-auto"
+}
+```
+
+`fingerprint` is optional; when present the API verifies it matches the public key.
+The API always stores the canonical base64url raw 32-byte key and its computed
+SHA-256 fingerprint. Repeating registration with the same active key for the same
+server is idempotent and confirms the stored key. A key registered for another server
+or a previously revoked key is rejected (`AUTH_KEY_ALREADY_REGISTERED` /
+`AUTH_KEY_REVOKED`).
+
+The endpoint is authenticated by the shared `X-Internal-Token` (never by a user JWT):
+
+- use `ServerAuth__KeyRegistrationToken` when configured;
+- if it is empty, `ServerChat__InternalToken` is used as a compatibility fallback;
+- when both are empty, automatic registration is disabled (`503
+  SERVER_AUTH_REGISTRATION_DISABLED`).
+
 ### Public key lookup
 
 Launchers and mods verify that a challenge's `serverPublicKey` belongs to the claimed
@@ -297,6 +330,7 @@ Other settings:
 | `ServerAuth__ProofRetentionHours` | `24` | Replay-protection row retention |
 | `ServerAuth__CleanupIntervalMinutes` | `60` | Expired proof cleanup interval |
 | `ServerAuth__MaxActiveKeysPerServer` | `5` | Active key limit for rotation |
+| `ServerAuth__KeyRegistrationToken` | empty | Shared `X-Internal-Token` for automatic auth-key registration; falls back to `ServerChat__InternalToken`; minimum 32 characters when set |
 
 ## Migration and legacy mode
 

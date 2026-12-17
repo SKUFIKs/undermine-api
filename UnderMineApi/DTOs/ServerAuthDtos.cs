@@ -83,6 +83,13 @@ public sealed class RegisterServerAuthKeyRequestDto
     [MaxLength(128)]
     public string PublicKey { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Optional lowercase hex SHA-256 fingerprint. When present it must match
+    /// <see cref="PublicKey"/>; the API always computes and stores the canonical value.
+    /// </summary>
+    [MaxLength(64)]
+    public string? Fingerprint { get; set; }
+
     [MaxLength(100)]
     public string? Label { get; set; }
 }

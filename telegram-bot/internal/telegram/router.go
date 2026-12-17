@@ -8,6 +8,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/captcha"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/telegram/handlers"
 )
@@ -177,6 +178,7 @@ type CallbackRouter struct {
 	metric    *metrics.Metrics
 	logger    *slog.Logger
 	handler   *handlers.Handler
+	captcha   *captcha.Service
 }
 
 func newCallbackRouter(
@@ -184,6 +186,7 @@ func newCallbackRouter(
 	messenger callbackMessenger,
 	metric *metrics.Metrics,
 	logger *slog.Logger,
+	captchaService *captcha.Service,
 ) *CallbackRouter {
 	if logger == nil {
 		logger = slog.Default()
@@ -195,6 +198,7 @@ func newCallbackRouter(
 		metric:    metric,
 		logger:    logger,
 		handler:   handler,
+		captcha:   captchaService,
 	}
 
 	if handler == nil {
@@ -442,6 +446,19 @@ func (r *CallbackRouter) Handle(ctx context.Context, _ *bot.Bot, update *models.
 	}
 
 	callback := update.CallbackQuery
+	if strings.HasPrefix(callback.Data, captcha.CallbackPrefix) {
+		if r.captcha != nil {
+			if err := r.captcha.HandleCallback(ctx, callback); err != nil {
+				r.logger.WarnContext(ctx, "failed to process captcha callback query",
+					"update_id", update.ID,
+					"telegram_id", callback.From.ID,
+					"error", err,
+				)
+			}
+			return
+		}
+	}
+
 	answered := false
 	answer := func(text string, alert bool) {
 		if answered {

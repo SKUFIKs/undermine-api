@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using UnderMineApi.DTOs;
 using UnderMineApi.Extensions;
+using UnderMineApi.Middleware;
 using UnderMineApi.Services;
 
 namespace UnderMineApi.Controllers;
@@ -32,6 +34,40 @@ public class ServerAuthKeysController : ControllerBase
         {
             Response.Headers.CacheControl = "public, max-age=60";
             return Ok(await _keys.GetPublicKeysAsync(id, cancellationToken));
+        }
+        catch (ServerAuthException ex)
+        {
+            return StatusCode(ex.StatusCode, new
+            {
+                status = ex.StatusCode,
+                error = ex.Code,
+                message = ex.Message
+            });
+        }
+    }
+
+    /// <summary>
+    /// Automatic self-registration for game servers. Protected by a shared
+    /// <c>X-Internal-Token</c>; repeated calls with the same key are idempotent.
+    /// </summary>
+    [HttpPost("servers/{id:long}/auth-keys")]
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitingExtensions.ServerAuthKeyRegistrationPolicy)]
+    [ServiceFilter(typeof(ServerAuthRegistrationAuthFilter))]
+    public async Task<IActionResult> Register(
+        long id,
+        [FromBody] RegisterServerAuthKeyRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            Response.Headers.CacheControl = "no-store";
+            var key = await _keys.EnsureRegisteredAsync(
+                id,
+                request,
+                $"server:{id}",
+                cancellationToken);
+            return Ok(key);
         }
         catch (ServerAuthException ex)
         {

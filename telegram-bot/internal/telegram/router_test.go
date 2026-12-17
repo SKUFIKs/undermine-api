@@ -179,7 +179,7 @@ func TestAdminDynamicCallbackRoutes(t *testing.T) {
 	t.Parallel()
 
 	handler := handlers.New(nil, nil, discardLogger(), nil)
-	router := newCallbackRouter(handler, &fakeCallbackMessenger{}, metrics.New(), discardLogger())
+	router := newCallbackRouter(handler, &fakeCallbackMessenger{}, metrics.New(), discardLogger(), nil)
 
 	for _, data := range []string{
 		"adm:menu", "adm:close", "adm:usr:search", "adm:ban:done_files", "adm:ban:confirm",
@@ -249,7 +249,7 @@ func TestCallbackRouterAdminBanConfirmShowsProgressBeforeWork(t *testing.T) {
 
 	messenger := &fakeCallbackMessenger{}
 	handler := handlers.New(nil, nil, discardLogger(), nil)
-	router := newCallbackRouter(handler, messenger, metrics.New(), discardLogger())
+	router := newCallbackRouter(handler, messenger, metrics.New(), discardLogger(), nil)
 	router.routes["adm:ban:confirm"] = callbackRouteEntry{
 		module: "adm",
 		action: "ban",
@@ -284,7 +284,7 @@ func TestCallbackRouterRegistersSettingsRoutes(t *testing.T) {
 	t.Parallel()
 
 	handler := handlers.New(nil, nil, discardLogger(), nil)
-	router := newCallbackRouter(handler, &fakeCallbackMessenger{}, metrics.New(), discardLogger())
+	router := newCallbackRouter(handler, &fakeCallbackMessenger{}, metrics.New(), discardLogger(), nil)
 	for _, data := range []string{
 		"notify:open",
 		"notify:toggle:login_new_ip",
@@ -305,7 +305,7 @@ func TestCallbackRouterAlwaysAnswersAndEdits(t *testing.T) {
 
 	messenger := &fakeCallbackMessenger{}
 	collector := metrics.New()
-	router := newCallbackRouter(nil, messenger, collector, discardLogger())
+	router := newCallbackRouter(nil, messenger, collector, discardLogger(), nil)
 	router.routes["dl:open"] = callbackRouteEntry{
 		module: "dl",
 		action: "open",
@@ -357,7 +357,7 @@ func TestCallbackRouterMessageNotModifiedAndFallback(t *testing.T) {
 		messenger := &fakeCallbackMessenger{
 			editErr: errors.New("Bad Request: message is not modified: specified new message content"),
 		}
-		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger())
+		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger(), nil)
 		router.routes["dl:open"] = callbackRouteEntry{
 			module: "dl", action: "open",
 			run: func(context.Context, int64) handlers.CallbackResult {
@@ -377,7 +377,7 @@ func TestCallbackRouterMessageNotModifiedAndFallback(t *testing.T) {
 		messenger := &fakeCallbackMessenger{
 			editErr: errors.New("Bad Request: message to edit not found"),
 		}
-		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger())
+		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger(), nil)
 		router.routes["dl:open"] = callbackRouteEntry{
 			module: "dl", action: "open",
 			run: func(context.Context, int64) handlers.CallbackResult {
@@ -406,7 +406,7 @@ func TestCallbackRouterMessageNotModifiedAndFallback(t *testing.T) {
 		messenger := &fakeCallbackMessenger{
 			editErr: errors.New("Bad Request: message can't be edited"),
 		}
-		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger())
+		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger(), nil)
 		router.routes["dl:open"] = callbackRouteEntry{
 			module: "dl", action: "open",
 			run: func(context.Context, int64) handlers.CallbackResult {
@@ -439,7 +439,7 @@ func TestCallbackRouterMessageNotModifiedAndFallback(t *testing.T) {
 	t.Run("missing message sends to user chat", func(t *testing.T) {
 		t.Parallel()
 		messenger := &fakeCallbackMessenger{}
-		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger())
+		router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger(), nil)
 		router.routes["dl:open"] = callbackRouteEntry{
 			module: "dl", action: "open",
 			run: func(context.Context, int64) handlers.CallbackResult {
@@ -468,7 +468,7 @@ func TestCallbackRouterUnknownAndBrokenDataNeverLeak(t *testing.T) {
 	collector := metrics.New()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	router := newCallbackRouter(nil, messenger, collector, logger)
+	router := newCallbackRouter(nil, messenger, collector, logger, nil)
 
 	router.Handle(context.Background(), nil, routerCallbackUpdate("secret:payload-that-should-not-leak"))
 	if len(messenger.answers) != 1 || messenger.answers[0].text != "Кнопка устарела." {
@@ -502,7 +502,7 @@ func TestCallbackRouterAnswersEvenOnPanic(t *testing.T) {
 	t.Parallel()
 
 	messenger := &fakeCallbackMessenger{}
-	router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger())
+	router := newCallbackRouter(nil, messenger, metrics.New(), discardLogger(), nil)
 	router.routes["dl:open"] = callbackRouteEntry{
 		module: "dl", action: "open",
 		run: func(context.Context, int64) handlers.CallbackResult {

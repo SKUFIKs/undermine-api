@@ -38,6 +38,13 @@ public sealed class ServerAuthOptions
     public int ProofRetentionHours { get; set; } = 24;
     public int CleanupIntervalMinutes { get; set; } = 60;
     public int MaxActiveKeysPerServer { get; set; } = 5;
+
+    /// <summary>
+    /// Optional shared <c>X-Internal-Token</c> that lets game servers register their
+    /// Ed25519 public key automatically. When empty, <c>ServerChat:InternalToken</c> is
+    /// used as a fallback. Automatic registration is disabled when both are empty.
+    /// </summary>
+    public string KeyRegistrationToken { get; set; } = string.Empty;
 }
 
 public sealed class S3Options
@@ -183,6 +190,8 @@ public static class StartupOptionsExtensions
                 "ServerAuth:CleanupIntervalMinutes must be between 1 and 1440.")
             .Validate(o => o.MaxActiveKeysPerServer is >= 1 and <= 20,
                 "ServerAuth:MaxActiveKeysPerServer must be between 1 and 20.")
+            .Validate(o => string.IsNullOrWhiteSpace(o.KeyRegistrationToken) || o.KeyRegistrationToken.Trim().Length >= 32,
+                "ServerAuth:KeyRegistrationToken must be at least 32 characters when configured.")
             .ValidateOnStart();
 
         services.AddOptions<S3Options>()

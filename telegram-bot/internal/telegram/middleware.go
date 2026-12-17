@@ -152,7 +152,14 @@ func ChatScopeGuard(logger *slog.Logger, supportGroupID int64, selfBotID int64) 
 
 	return func(next bot.HandlerFunc) bot.HandlerFunc {
 		return func(ctx context.Context, b *bot.Bot, update *models.Update) {
-			if update == nil || (update.Message == nil && update.CallbackQuery == nil) {
+			if update == nil {
+				return
+			}
+			if update.ChatJoinRequest != nil {
+				next(ctx, b, update)
+				return
+			}
+			if update.Message == nil && update.CallbackQuery == nil {
 				return
 			}
 
@@ -468,6 +475,9 @@ func commandForMetric(update *models.Update) string {
 }
 
 func commandForLog(update *models.Update) string {
+	if update != nil && update.ChatJoinRequest != nil {
+		return "chat_join_request"
+	}
 	if update != nil && update.CallbackQuery != nil {
 		route, ok := ParseCallbackRoute(update.CallbackQuery.Data)
 		if !ok {

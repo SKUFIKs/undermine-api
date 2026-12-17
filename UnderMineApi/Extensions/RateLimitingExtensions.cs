@@ -27,6 +27,7 @@ public static class RateLimitingExtensions
     public const string ReportsPolicy = "reports";
     public const string InternalBotPolicy = "internal-bot";
     public const string ServerChatPolicy = "server-chat";
+    public const string ServerAuthKeyRegistrationPolicy = "server-auth-key-registration";
     public const string ServerAssertionPolicy = "server-assertion";
     public const string ServerProofValidationPolicy = "server-proof-validation";
 
@@ -67,6 +68,11 @@ public static class RateLimitingExtensions
         var serverChatPermit = Math.Max(1, configuration.GetValue("RateLimiting:ServerChat:PermitLimit", 3000));
         var serverChatWindow = Seconds(configuration.GetValue("RateLimiting:ServerChat:WindowSeconds", 60));
 
+        var serverAuthKeyRegistrationPermit = Math.Max(1,
+            configuration.GetValue("RateLimiting:ServerAuthKeyRegistration:PermitLimit", 30));
+        var serverAuthKeyRegistrationWindow = Seconds(
+            configuration.GetValue("RateLimiting:ServerAuthKeyRegistration:WindowSeconds", 60));
+
         var serverAssertionPermit = Math.Max(1, configuration.GetValue("RateLimiting:ServerAssertions:PermitLimit", 30));
         var serverAssertionWindow = Seconds(configuration.GetValue("RateLimiting:ServerAssertions:WindowSeconds", 60));
 
@@ -78,6 +84,11 @@ public static class RateLimitingExtensions
         // by source IP until the authorization filter rejects the request.
         var internalBotToken = configuration["TelegramBot:InternalToken"] ?? string.Empty;
         var serverChatToken = configuration["ServerChat:InternalToken"] ?? string.Empty;
+        var serverAuthKeyRegistrationToken = configuration["ServerAuth:KeyRegistrationToken"] ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(serverAuthKeyRegistrationToken))
+            serverAuthKeyRegistrationToken = serverChatToken;
+        if (serverAuthKeyRegistrationToken.Trim().Length < 32)
+            serverAuthKeyRegistrationToken = string.Empty;
 
         var ipv4Prefix = Math.Clamp(configuration.GetValue("Registration:Ipv4PrefixLength", 32), 1, 32);
         var ipv6Prefix = Math.Clamp(configuration.GetValue("Registration:Ipv6PrefixLength", 64), 1, 128);
@@ -155,6 +166,17 @@ public static class RateLimitingExtensions
                         ipv4Prefix,
                         ipv6Prefix),
                     factory: _ => FixedWindow(serverChatPermit, serverChatWindow)));
+
+            options.AddPolicy(ServerAuthKeyRegistrationPolicy, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: InternalPolicyPartitionKey(
+                        httpContext,
+                        serverAuthKeyRegistrationToken,
+                        "server-auth-key-registration",
+                        "server-auth-key-registration-invalid",
+                        ipv4Prefix,
+                        ipv6Prefix),
+                    factory: _ => FixedWindow(serverAuthKeyRegistrationPermit, serverAuthKeyRegistrationWindow)));
 
             options.AddPolicy(ServerAssertionPolicy, httpContext =>
                 RateLimitPartition.GetFixedWindowLimiter(
