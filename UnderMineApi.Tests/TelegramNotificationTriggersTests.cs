@@ -387,6 +387,202 @@ public class TelegramNotificationTriggersTests
         Assert.DoesNotContain(fallback, n => n.UserId == plain.Id);
     }
 
+    [Fact]
+    public async Task ReportUpdates_DeliverReplyAndStatusSeparatelyWithoutInternalData()
+    {
+        using var env = new NotificationTestEnvironment();
+        var user = await env.SeedUserAsync("steve", telegramId: 777);
+        const string title = "Shader crash";
+        const string secretSummary = "REPORT_SUMMARY_SECRET";
+        const string internalNote = "INTERNAL_NOTE_SECRET";
+        const string reply = "Disable the shader pack and restart the launcher.";
+
+        var report = new ClientReport
+        {
+            UserId = user.Id,
+            DeviceId = "device-0123456789abcdef",
+            Kind = "minecraft",
+            Title = title,
+            Summary = secretSummary,
+            Status = "new",
+            ConsentVersion = "1",
+            CreatedAt = 100
+        };
+        env.Context.ClientReports.Add(report);
+        await env.Context.SaveChangesAsync();
+
+        var reports = new ClientReportService(
+            env.Context, NullLogger<ClientReportService>.Instance, env.Notifications);
+
+        var first = await reports.UpdateAsync(
+            report.Id, "investigating", internalNote, reply, "mod", viaTelegram: false,
+            maxNoteLength: 4000, maxReplyLength: 4000);
+        Assert.NotNull(first);
+        Assert.Equal(reply, first!.AdminReply);
+        Assert.Equal("mod", first.AdminReplyBy);
+        Assert.NotNull(first.AdminReplyAt);
+        Assert.True(first.TelegramLinked);
+        Assert.True(first.NotificationQueued);
+        Assert.Null(first.NotificationReason);
+
+        var rows = await env.Context.TelegramNotifications.AsNoTracking()
+            .OrderBy(n => n.Id).ToListAsync();
+        var firstNotification = Assert.Single(rows);
+        Assert.Equal(TelegramNotificationEventTypes.ReportReply, firstNotification.EventType);
+        Assert.Equal(777, firstNotification.ChatId);
+        Assert.Equal(user.Id, firstNotification.UserId);
+        Assert.StartsWith($"report.reply:{report.Id}:", firstNotification.DedupKey);
+        Assert.DoesNotContain(secretSummary, firstNotification.PayloadJson);
+        Assert.DoesNotContain(internalNote, firstNotification.PayloadJson);
+        using (var payload = JsonDocument.Parse(firstNotification.PayloadJson))
+        {
+            Assert.Equal(report.Id, payload.RootElement.GetProperty("reportId").GetInt64());
+            Assert.Equal("investigating", payload.RootElement.GetProperty("status").GetString());
+            Assert.Equal(reply, payload.RootElement.GetProperty("reply").GetString());
+            Assert.Equal(title, payload.RootElement.GetProperty("title").GetString());
+        }
+
+        // Status-only change: the existing reply is not resent.
+        var second = await reports.UpdateAsync(
+            report.Id, "resolved", null, reply, "mod", viaTelegram: false,
+            maxNoteLength: 4000, maxReplyLength: 4000);
+        Assert.NotNull(second);
+        Assert.True(second!.NotificationQueued);
+        rows = await env.Context.TelegramNotifications.AsNoTracking()
+            .OrderBy(n => n.Id).ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(TelegramNotificationEventTypes.ReportStatusChanged, rows[1].EventType);
+        Assert.StartsWith($"report.status:{report.Id}:resolved:", rows[1].DedupKey);
+        Assert.DoesNotContain(secretSummary, rows[1].PayloadJson);
+        using (var payload = JsonDocument.Parse(rows[1].PayloadJson))
+        {
+            Assert.Equal("investigating", payload.RootElement.GetProperty("previousStatus").GetString());
+            Assert.Equal("resolved", payload.RootElement.GetProperty("status").GetString());
+        }
+
+        // Internal note alone never reaches the player.
+        var noteOnly = await reports.UpdateAsync(
+            report.Id, null, "another internal note", null, "mod", viaTelegram: false);
+        Assert.NotNull(noteOnly);
+        Assert.Null(noteOnly!.NotificationQueued);
+        Assert.Equal(2, await env.Context.TelegramNotifications.CountAsync());
+
+        // Editing the player-facing reply sends a new reply notification.
+        var third = await reports.UpdateAsync(
+            report.Id, null, null, "Updated player reply", "mod", viaTelegram: false);
+        Assert.NotNull(third);
+        Assert.True(third!.NotificationQueued);
+        rows = await env.Context.TelegramNotifications.AsNoTracking()
+            .OrderBy(n => n.Id).ToListAsync();
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(TelegramNotificationEventTypes.ReportReply, rows[2].EventType);
+        using (var payload = JsonDocument.Parse(rows[2].PayloadJson))
+        {
+            Assert.Equal("Updated player reply", payload.RootElement.GetProperty("reply").GetString());
+            Assert.Equal("resolved", payload.RootElement.GetProperty("status").GetString());
+        }
+
+        // Saving the same status and reply is not a user-visible change.
+        var unchanged = await reports.UpdateAsync(
+            report.Id, "resolved", null, "Updated player reply", "mod", viaTelegram: false);
+        Assert.NotNull(unchanged);
+        Assert.Null(unchanged!.NotificationQueued);
+        Assert.Equal(3, await env.Context.TelegramNotifications.CountAsync());
+    }
+
+    [Fact]
+    public async Task ReportNotifications_ReturnDeliveryBlockReason()
+    {
+        using var env = new NotificationTestEnvironment();
+        var reports = new ClientReportService(
+            env.Context, NullLogger<ClientReportService>.Instance, env.Notifications);
+
+        var anonymous = new ClientReport
+        {
+            DeviceId = "device-0123456789abcdef",
+            Kind = "launcher",
+            Title = "Anonymous",
+            Status = "new",
+            ConsentVersion = "1",
+            CreatedAt = 100
+        };
+        env.Context.ClientReports.Add(anonymous);
+
+        var noTelegram = await env.SeedUserAsync("notg");
+        var noTelegramReport = new ClientReport
+        {
+            UserId = noTelegram.Id,
+            DeviceId = "device-0123456789abcdef",
+            Kind = "launcher",
+            Title = "No Telegram",
+            Status = "new",
+            ConsentVersion = "1",
+            CreatedAt = 100
+        };
+        env.Context.ClientReports.Add(noTelegramReport);
+
+        var blocked = await env.SeedUserAsync("blocked", telegramId: 778);
+        env.Context.TelegramNotificationPrefs.Add(new TelegramNotificationPrefs
+        {
+            UserId = blocked.Id,
+            LoginNewIp = true,
+            PasswordChanged = true,
+            BanEvents = true,
+            IsBotBlocked = true,
+            UpdatedAt = DateTimeOffset.UtcNow
+        });
+        var blockedReport = new ClientReport
+        {
+            UserId = blocked.Id,
+            DeviceId = "device-0123456789abcdef",
+            Kind = "launcher",
+            Title = "Blocked",
+            Status = "new",
+            ConsentVersion = "1",
+            CreatedAt = 100
+        };
+        env.Context.ClientReports.Add(blockedReport);
+        await env.Context.SaveChangesAsync();
+
+        var anonResult = await reports.UpdateAsync(
+            anonymous.Id, "investigating", null, "Fix it", "mod", viaTelegram: false);
+        Assert.False(anonResult!.NotificationQueued);
+        Assert.Equal("anonymous", anonResult.NotificationReason);
+
+        var noTelegramResult = await reports.UpdateAsync(
+            noTelegramReport.Id, "investigating", null, "Fix it", "mod", viaTelegram: false);
+        Assert.False(noTelegramResult!.NotificationQueued);
+        Assert.Equal("telegram_not_linked", noTelegramResult.NotificationReason);
+
+        var blockedResult = await reports.UpdateAsync(
+            blockedReport.Id, "investigating", null, "Fix it", "mod", viaTelegram: false);
+        Assert.False(blockedResult!.NotificationQueued);
+        Assert.Equal("bot_blocked", blockedResult.NotificationReason);
+        Assert.Equal(0, await env.Context.TelegramNotifications.CountAsync());
+
+        using var disabledEnv = new NotificationTestEnvironment(o => o.NotificationsEnabled = false);
+        var disabledUser = await disabledEnv.SeedUserAsync("disabled", telegramId: 779);
+        var disabledReport = new ClientReport
+        {
+            UserId = disabledUser.Id,
+            DeviceId = "device-0123456789abcdef",
+            Kind = "launcher",
+            Title = "Disabled",
+            Status = "new",
+            ConsentVersion = "1",
+            CreatedAt = 100
+        };
+        disabledEnv.Context.ClientReports.Add(disabledReport);
+        await disabledEnv.Context.SaveChangesAsync();
+
+        var disabledReports = new ClientReportService(
+            disabledEnv.Context, NullLogger<ClientReportService>.Instance, disabledEnv.Notifications);
+        var disabledResult = await disabledReports.UpdateAsync(
+            disabledReport.Id, "resolved", null, "Fixed", "mod", viaTelegram: false);
+        Assert.False(disabledResult!.NotificationQueued);
+        Assert.Equal("telegram_disabled", disabledResult.NotificationReason);
+    }
+
     private sealed class TriggerPingService : IMinecraftServerPingService
     {
         public MinecraftPingResult Result { get; set; } = new(true, 0, 20, "1.21.1", "Test", 10, null);

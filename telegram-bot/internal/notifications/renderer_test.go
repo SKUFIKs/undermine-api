@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-func TestRenderer_AllTenTemplatesEscapeFields(t *testing.T) {
+func TestRenderer_AllTemplatesEscapeFields(t *testing.T) {
 	t.Parallel()
 
 	xss := "<script>alert(1)</script> & <b>"
@@ -67,6 +67,16 @@ func TestRenderer_AllTenTemplatesEscapeFields(t *testing.T) {
 			`{"reportId":112,"kind":"minecraft","title":"` + xss + `","username":"steve","deviceId":"device-1","minecraftVersion":"1.21.1","loader":"neoforge","os":"Windows 11","occurredAt":1797429900}`,
 			[]string{"Краш-репорт #112", "minecraft", "steve", "1.21.1", "Windows 11", "&lt;script&gt;"},
 		},
+		{
+			"report.status_changed",
+			`{"reportId":112,"title":"` + xss + `","previousStatus":"new","status":"investigating","occurredAt":1797429900}`,
+			[]string{"Статус обращения", "краш-репорту #112", "В работе", "&lt;script&gt;"},
+		},
+		{
+			"report.reply",
+			`{"reportId":112,"title":"` + xss + `","status":"resolved","reply":"` + xss + `","occurredAt":1797429900}`,
+			[]string{"Ответ по краш-репорту #112", "Статус обращения: Решён", "&lt;script&gt;", "16.12.2026 14:05 UTC"},
+		},
 	}
 
 	for _, test := range tests {
@@ -105,6 +115,24 @@ func TestRenderer_TruncatesLongFieldsAndRejectsUnknownOrMalformed(t *testing.T) 
 	}
 	if strings.Count(text, "&lt;") > 301 {
 		t.Fatalf("reason was not truncated before escaping: %d entities", strings.Count(text, "&lt;"))
+	}
+
+	longReply, _ := json.Marshal(map[string]any{
+		"reportId":   112,
+		"title":      "Crash",
+		"status":     "resolved",
+		"reply":      longReason,
+		"occurredAt": 1797429900,
+	})
+	replyText, err := (HTMLRenderer{}).Render("report.reply", longReply)
+	if err != nil {
+		t.Fatalf("Render report.reply: %v", err)
+	}
+	if utf8.RuneCountInString(replyText) > maxTelegramMessageRunes {
+		t.Fatalf("reply message exceeds Telegram limit: %d", utf8.RuneCountInString(replyText))
+	}
+	if strings.Count(replyText, "&lt;") > 2001 {
+		t.Fatalf("reply was not truncated before escaping: %d entities", strings.Count(replyText, "&lt;"))
 	}
 
 	if _, err := (HTMLRenderer{}).Render("unknown.event", json.RawMessage(`{}`)); !errors.Is(err, ErrUnknownEventType) {

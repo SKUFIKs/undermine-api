@@ -94,7 +94,7 @@
 
 - Веб-панель (SPA) на `/admin/`: дашборд, серверы, сборки, пресеты, **Reports**,
   пользователи, **Activity** и настройки.
-- Роли и права: `admin` всегда имеет все права; для `moderator` и `user` набор из 11 прав
+- Роли и права: `admin` всегда имеет все права; для `moderator` и `user` набор из 12 прав
   настраивается в **Settings → Roles & access**. Интерфейс скрывает недоступные разделы
   и действия.
 - Управление пользователями: бан/разбан, смена роли и пароля, удаление аккаунта.
@@ -103,8 +103,9 @@
   хранятся в PostgreSQL и доступны только через авторизованный API.
 - История банов с причинами, сроками и вложениями показывается в статистике пользователя.
 - **Reports** — краш-репорты лаунчера и Minecraft: фильтры по игроку/устройству/статусу,
-  просмотр метаданных, скачивание логов, статусы (`new` / `investigating` / `resolved`)
-  и заметки администратора. Отчёт принимается только с согласия игрока.
+  просмотр метаданных, скачивание логов, статусы (`new` / `investigating` / `resolved`),
+  внутренние заметки и ответ игроку через Telegram-бота. Отчёт принимается только с
+  согласия игрока.
 - **Файловый редактор сборок** — создание/удаление каталогов, редактирование текстовых
   файлов, загрузка и drag-and-drop нескольких файлов из проводника.
 - **Activity** — журнал действий администраторов: фильтры по администратору, действию,
@@ -345,6 +346,23 @@ BootstrapAdminPassword=CHANGE_ME_MIN_8_CHARS
 | `Jwt__Issuer` | Издатель токена | `ApiUnderMine` |
 | `Jwt__Audience` | Аудитория токена | `ApiUnderMine` |
 
+### Аутентификация игровых серверов (protocol v3)
+
+Полный протокол, формат Ed25519-challenge, claims `server_proof` и примеры запросов
+описаны в [SERVER_AUTH.md](SERVER_AUTH.md). Пользовательский bearer-токен передаётся
+только API; игровой сервер получает короткоживущий ES256 proof с `aud = serverId`,
+который нельзя использовать повторно или на другом сервере.
+
+| Параметр | Описание | По умолчанию |
+|---|---|---|
+| `ServerAuth__ProofTtlSeconds` | Срок жизни server proof (10–300 с) | `60` |
+| `ServerAuth__ProofSigningKey` | Опциональный base64 PKCS#8 P-256 ключ или PEM для подписи proof; при пустом значении ключ генерируется и хранится в `server_proof_signing_keys` | — |
+| `ServerAuth__ProofSigningKeyId` | `kid` для ключа из конфигурации | `server-proof-config` |
+| `ServerAuth__RequireChallengeSignature` | Требовать Ed25519-подпись challenge на стороне API (клиент всегда проверяет её локально; API проверяет, если поля переданы) | `false` |
+| `ServerAuth__LegacyUserTokenValidationEnabled` | Временная совместимость старого `/validate-token` с пользовательским bearer | `true` |
+| `ServerAuth__MaxActiveKeysPerServer` | Максимум активных ключей сервера при ротации | `5` |
+| `ServerAuth__ProofRetentionHours` / `CleanupIntervalMinutes` | Хранение записей proof для replay-protection и интервал очистки | `24` / `60` |
+
 ### Хранилище файлов (S3 / MinIO / Garage)
 
 | В `.env` | Описание | Пример |
@@ -527,6 +545,8 @@ API и бот обмениваются отдельным `TelegramBot__Internal
 | `RateLimiting__Reports__PermitLimit` / `WindowSeconds` | Загрузка краш-репортов | `10` / `600` |
 | `RateLimiting__InternalBot__PermitLimit` / `WindowSeconds` | Внутренний API Telegram-бота (общий ключ `internal-bot`) | `600` / `60` |
 | `RateLimiting__ServerChat__PermitLimit` / `WindowSeconds` | Chat ingest от authmod (общий ключ `server-chat`) | `3000` / `60` |
+| `RateLimiting__ServerAssertions__PermitLimit` / `WindowSeconds` | Выпуск server proof (на пользователя) | `30` / `60` |
+| `RateLimiting__ServerProofValidation__PermitLimit` / `WindowSeconds` | Проверка/погашение server proof (по IP сервера) | `1200` / `60` |
 | `Reports__RetentionDays` | Хранить краш-репорты N дней (`0` — не удалять) | `90` |
 | `Reports__RetentionIntervalHours` | Интервал фоновой очистки отчётов | `24` |
 | `RateLimiting__Static__PermitLimit` / `WindowSeconds` | Статика и `/health` | `1000` / `10` |
@@ -762,7 +782,7 @@ undermine-api/
 | `users.change_role` | Смена роли пользователя | нет |
 | `activity.view` | Журнал Activity | нет |
 | `reports.view` | Просмотр краш-репортов и скачивание логов | да |
-| `reports.manage` | Смена статуса/заметки и удаление отчётов | да |
+| `reports.manage` | Смена статуса, ответ пользователю, заметка и удаление отчётов | да |
 
 Дополнительно:
 
@@ -789,6 +809,8 @@ undermine-api/
 | `register` | `POST /register` | 10 / 600 с | подсеть |
 | `static` | статика админки, `/health` и прочее вне `/api` | 1000 / 10 с | общий ключ |
 | `reports` | загрузка краш-репортов (`POST /api/v1.0/reports`) | 10 / 600 с | user id, иначе подсеть |
+| `server-assertion` | выпуск server proof (`POST /api/v1.0/auth/server-assertion`) | 30 / 60 с | user id |
+| `server-proof-validation` | погашение server proof (`POST /api/v1.0/auth/server-assertion/validate`) | 1200 / 60 с | подсеть/IP сервера |
 
 При превышении — **HTTP 429**, заголовок `Retry-After` и JSON:
 
@@ -850,7 +872,15 @@ maintenance + глобальный обработчик):
 | `POST` | `/api/v1.0/login` | анонимно | Вход, выдача JWT |
 | `POST` | `/api/v1.0/auth/telegram/confirm` | анонимно | Подтверждение 6-значного кода и выдача JWT |
 | `POST` | `/api/v1.0/auth/telegram/resend` | анонимно | Перевыпуск Telegram challenge |
-| `POST` | `/api/v1.0/validate-token` | анонимно | Проверка Bearer-токена |
+| `POST` | `/api/v1.0/validate-token` | анонимно | Устаревшая проверка пользовательского Bearer (legacy compatibility) |
+| `POST` | `/api/v1.0/auth/server-assertion` | пользовательский JWT | Выпуск короткоживущего server-scoped proof |
+| `GET` | `/api/v1.0/auth/server-assertion` | анонимно | Feature negotiation: версия protocol v3, TTL, legacy-флаг |
+| `POST` | `/api/v1.0/auth/server-assertion/validate` | server proof | Однократная проверка/погашение proof игровым сервером |
+| `GET` | `/api/v1.0/auth/server-assertion/jwks` | анонимно | JWKS (P-256/ES256) для проверки подписи proof |
+| `GET` | `/api/v1.0/servers/{id}/auth-keys` | анонимно | Активные Ed25519-ключи сервера для проверки challenge |
+
+Подробный протокол v3, включая каноническую подпись challenge и миграцию со старого
+режима, находится в [SERVER_AUTH.md](SERVER_AUTH.md).
 
 **`POST /register`**
 
@@ -919,7 +949,7 @@ maintenance + глобальный обработчик):
 | `GET` | `/api/v1.0/admin/reports` | `reports.view` | Список с фильтрами и пагинацией |
 | `GET` | `/api/v1.0/admin/reports/{id}` | `reports.view` | Детали и список файлов |
 | `GET` | `/api/v1.0/admin/reports/{id}/files/{fileId}` | `reports.view` | Скачать вложение |
-| `PATCH` | `/api/v1.0/admin/reports/{id}` | `reports.manage` | Статус и заметка администратора |
+| `PATCH` | `/api/v1.0/admin/reports/{id}` | `reports.manage` | Статус, ответ игроку и внутренняя заметка |
 | `DELETE` | `/api/v1.0/admin/reports/{id}` | `reports.manage` | Удалить отчёт |
 | `GET` | `/api/v1.0/admin/reports/stats` | `reports.view` | Счётчики для админки |
 
@@ -936,8 +966,15 @@ Minecraft-файл. Файлы хранятся в PostgreSQL и доступн�
 
 - анонимный отчёт обязан передать `deviceId`; авторизованный привязывается к аккаунту;
 - на устройство/IP/аккаунт действует лимит 10 отчётов за 24 часа;
-- статусы `new` / `investigating` / `resolved`, заметка администратора и дата решения
-  хранятся в `client_reports`;
+- статусы `new` / `investigating` / `resolved`, внутренняя заметка, публичный ответ игроку
+  (`admin_reply`, `admin_reply_at`, `admin_reply_by`) и дата решения хранятся в
+  `client_reports`;
+- при сохранении нового ответа или смене статуса API ставит персональное уведомление в
+  `telegram_notifications`; бот доставляет его связанному игроку. Если ответ и статус
+  изменены одним сохранением, приходит одно сообщение с ответом и новым статусом.
+  Внутренняя заметка администратора (`admin_note`) игроку не отправляется;
+- для анонимных отчётов и аккаунтов без привязанного Telegram уведомление не создаётся:
+  API возвращает `notificationQueued=false` и причину в `notificationReason`;
 - старые отчёты удаляются фоновой службой через `Reports__RetentionDays` (по умолчанию
   через 90 дней; `0` — не удалять);
 - вложения лежат в `client_report_files` в PostgreSQL и не попадают в публичный S3/CDN.
@@ -1844,12 +1881,12 @@ Fingerprint учитывает пути, SHA-256 и размеры включё�
 | Вкладка | Возможности |
 |---|---|
 | **Dashboard** | Сводка: пользователи, активные серверы, сборки, режим техработ |
-| **Servers** | Создание, редактирование, удаление серверов; привязка сборки; вкл/выкл; Metrics URL; online/offline, игроки, latency, TPS и uptime из SLP/экспортёра; кнопки **Ping** и **Stats** с карточками (средний/пиковый онлайн, uptime %, MSPT) и графиками за 1 ч / 6 ч / 24 ч / 7 дней |
+| **Servers** | Создание, редактирование, удаление серверов; привязка сборки; Ed25519 auth keys для protocol v3 (добавление/ротация/отзыв); вкл/выкл; Metrics URL; online/offline, игроки, latency, TPS и uptime из SLP/экспортёра; кнопки **Ping** и **Stats** с карточками (средний/пиковый онлайн, uptime %, MSPT) и графиками за 1 ч / 6 ч / 24 ч / 7 дней |
 | **Chat** | Игровой чат от authmod: фильтр по серверу, поиск по игроку/сообщению, пагинация и live-обновление |
 | **Builds** | Создание сборки, импорт модпаков (Modrinth и CurseForge), прогресс-бар, живой журнал, файловый редактор с drag-and-drop, удаление, **Repack** ZIP-чанков (по одной или все) |
 | **Clean builds** | ZIP-архивы активных серверов для сторонних лаунчеров: статус, генерация/пересборка, размер, SHA-256, скачивание и копирование публичной ссылки; доступ по праву `clean_builds.issue` |
 | **Presets** | Пресеты сборок и их моды (поиск в Modrinth, загрузка своих файлов) |
-| **Reports** | Краш-репорты лаунчера/Minecraft: фильтры, статусы, заметки, просмотр и скачивание логов |
+| **Reports** | Краш-репорты лаунчера/Minecraft: фильтры, статусы, ответ игроку через Telegram, внутренние заметки, просмотр и скачивание логов |
 | **Users** | Список, поиск, статистика, бан/разбан с причиной и доказательствами, история банов, смена роли и пароля, удаление |
 | **Activity** | Журнал действий администраторов: фильтры, сводка, топ действий и администраторов |
 | **Settings** | Maintenance mode и **Roles & access** — права ролей `moderator` и `user` |
@@ -1886,12 +1923,15 @@ Fingerprint учитывает пути, SHA-256 и размеры включё�
 | `role_permissions` | Права ролей | `(role, permission)` — PK; для `moderator` и `user` |
 | `server_manifests` | Игровые серверы | `id`, `name` (уникально), `type` (загрузчик), `app_version` (версия игры), `ip_address`, `is_active`, `build_manifest` (text), `build_id` (привязка сборки, максимум 64), `metrics_url` (максимум 500), `metrics_skip_tls_verify` |
 | `server_configs` | Настройки сервера | `server_id` (PK и FK), `type_version` (версия загрузчика), `config_hash_sum` |
+| `server_auth_keys` | Ed25519-ключи идентификации серверов | `server_id` (FK), `fingerprint` (unique SHA-256), `public_key`, `algorithm`, `label`, `is_active`, `created_at/by`, `revoked_at/by` |
+| `server_proofs` | Выпущенные server proof для replay-protection | `jti` (unique), `server_id` (FK), `user_id` (FK), `key_fingerprint`, `nonce`, `issued_at`, `expires_at`, `consumed_at`, `token_version`, `role`; unique `(server_id, nonce)` |
+| `server_proof_signing_keys` | Автоматически созданный ключ подписи API proof | `kid` (unique), `algorithm`, `private_key_pkcs8`, `public_key_spki`, `is_active`, `created_at` |
 | `server_statuses` | Последний SLP и метрики | `server_id` (PK и FK), `is_online`, `players_online`, `players_max`, `version_name`, `motd`, `latency_ms`, `last_checked_at`, `last_success_at`, `last_error`, `tps`, `mspt`, `uptime_seconds`, `online_since`, `metrics_checked_at`, `metrics_last_success_at`, `metrics_error`, `tick_count`, `tick_sum` |
 | `server_metric_samples` | История метрик для графиков | `id`, `server_id` (FK), `recorded_at`, `is_online`, `players_online`, `players_max`, `tps`, `mspt`, `uptime_seconds`, `api_uptime_seconds`, `latency_ms`; индексы `(server_id, recorded_at)` и `recorded_at` |
 | `server_chat_messages` | Игровой чат от authmod | `id`, `server_id` (FK), `player_uuid`, `player_name`, `message`, `source`, `sent_at` (ms), `received_at` (ms); индексы `(server_id, sent_at)` и `sent_at` |
 | `global_settings` | Глобальные настройки | `setting_key` (PK), `setting_value` (в том числе `Maintenance`) |
 | `admin_audits` | Аудит действий админов | `actor`, `action`, `target_type`, `target_id`, `details`, `created_at` (индекс для Activity) |
-| `client_reports` | Краш-репорты лаунчера/Minecraft | `user_id` (FK, nullable), `device_id`, `kind`, `title`, `summary`, версии/ОС, `status`, `admin_note`, `consent_version`, `created_at`, `resolved_at`, `resolved_by`, `ip` |
+| `client_reports` | Краш-репорты лаунчера/Minecraft | `user_id` (FK, nullable), `device_id`, `kind`, `title`, `summary`, версии/ОС, `status`, `admin_note`, `admin_reply`, `admin_reply_at`, `admin_reply_by`, `consent_version`, `created_at`, `resolved_at`, `resolved_by`, `ip` |
 | `client_report_files` | Вложения краш-репортов | `report_id` (FK), `kind` (`launcher_log`/`minecraft_*`), `file_name`, `content_type`, `size`, `sha256`, `data` (bytea) |
 | `build_instances` | Сборки | `id`, `name`, `mc_version`, `loader_type`, `loader_version`, `status`, `build_id` (unique, максимум 100), `manifest_json` (text), `error_message` (`попытка\|ошибка`), `build_preset_id`, `modpack_import` + колонки живого прогресса |
 | `build_files` | Файлы сборки | `build_id` (FK), `path` (максимум 500), `sha256` (индексирован — дедупликация), `size`, `policy`, `s3_key` |
@@ -2122,6 +2162,7 @@ sum by (result) (rate(undermine_auth_login_total{result!="success"}[5m]))
 | Пароли | Только BCrypt-хеши; политика 8–72 байта (UTF-8) |
 | Перебор/энумерация | Для несуществующего логина выполняется «пустая» BCrypt-проверка (выравнивание времени) |
 | Токены | JWT HS256, проверка подписи, издателя, аудитории и срока |
+| Server auth v3 | Пользовательский bearer не уходит игровому серверу; сервер получает ES256 proof с `aud=serverId`, nonce и коротким TTL, погашаемый однократно; challenge подписан зарегистрированным Ed25519-ключом сервера |
 | Отзыв сессий | `token_version` в JWT; смена/сброс пароля инкрементирует версию и инвалидирует старые токены (`401 TOKEN_REVOKED`) |
 | Ключ JWT | Приложение отказывается стартовать с ключом короче 32 символов |
 | Авторизация | Роль `admin` и permission-политики для `moderator`/`user`; интерфейс и API проверяют одно и то же право |
@@ -2206,6 +2247,8 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 | `20261205072951_AddServerStatistics` | Метрики серверов: поля статуса, `metrics_url`, `server_metric_samples` |
 | `20261205073215_AddServerMetricSampleTimeIndex` | Индекс `server_metric_samples.recorded_at` для ретеншена и агрегатов |
 | `20261205080200_AddServerChatMessages` | Таблица `server_chat_messages` для chat ingest от authmod |
+| `20261217091511_AddClientReportReply` | Ответ администратора игроку по краш-репорту (`admin_reply*`) |
+| `20261217093900_AddServerAuthKeysAndProofs` | Ed25519-ключи серверов, server proofs и ключи подписи API (protocol v3) |
 
 > Миграции применяются автоматически при старте с ретраями
 > (`Database__MigrateRetries` / `Database__MigrateRetryDelaySeconds`). Если все попытки

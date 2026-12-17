@@ -279,6 +279,17 @@ try
             };
             options.Events = new JwtBearerEvents
             {
+                OnTokenValidated = context =>
+                {
+                    var tokenType = context.Principal?.FindFirst("typ")?.Value;
+                    if (!string.IsNullOrEmpty(tokenType) &&
+                        !string.Equals(tokenType, "user", StringComparison.Ordinal))
+                    {
+                        context.Fail("Unexpected token type.");
+                    }
+
+                    return Task.CompletedTask;
+                },
                 OnChallenge = async context =>
                 {
                     context.HandleResponse();
@@ -368,6 +379,10 @@ try
     // Links a server to the build whose client manifest it serves.
     builder.Services.AddScoped<BuildLinkService>();
     builder.Services.AddScoped<CleanBuildArchiveService>();
+    builder.Services.AddScoped<ServerAuthKeyService>();
+    builder.Services.AddScoped<ServerProofTokenService>();
+    builder.Services.AddScoped<ServerAssertionService>();
+    builder.Services.AddHostedService<ServerProofRetentionService>();
     builder.Services.AddHttpClient();
 
     // Server metrics endpoints are admin-configured; do not follow redirects so a public URL

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.Extensions.Options;
 
 namespace UnderMineApi.Options;
@@ -7,6 +8,36 @@ public sealed class JwtOptions
     public string Key { get; set; } = string.Empty;
     public string Issuer { get; set; } = string.Empty;
     public string Audience { get; set; } = string.Empty;
+}
+
+public sealed class ServerAuthOptions
+{
+    /// <summary>Lifetime of a one-time server proof in seconds (recommended: 60).</summary>
+    public int ProofTtlSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// Optional base64 PKCS#8 P-256 private key or PEM. When empty the API generates and
+    /// persists a shared P-256 key in server_proof_signing_keys.
+    /// </summary>
+    public string? ProofSigningKey { get; set; }
+
+    public string ProofSigningKeyId { get; set; } = "server-proof-config";
+
+    /// <summary>
+    /// Verify the Ed25519 challenge signature forwarded by the client. Disable only for a
+    /// temporary migration window; production should keep this enabled.
+    /// </summary>
+    public bool RequireChallengeSignature { get; set; }
+
+    /// <summary>
+    /// Temporary compatibility switch for old authmod versions that still call /validate-token
+    /// with a user bearer token. Disable after all servers and clients support protocol v3.
+    /// </summary>
+    public bool LegacyUserTokenValidationEnabled { get; set; } = true;
+
+    public int ProofRetentionHours { get; set; } = 24;
+    public int CleanupIntervalMinutes { get; set; } = 60;
+    public int MaxActiveKeysPerServer { get; set; } = 5;
 }
 
 public sealed class S3Options
@@ -138,6 +169,22 @@ public static class StartupOptionsExtensions
                 "Jwt:Issuer and Jwt:Audience are required.")
             .ValidateOnStart();
 
+        services.AddOptions<ServerAuthOptions>()
+            .Bind(configuration.GetSection("ServerAuth"))
+            .Validate(o => o.ProofTtlSeconds is >= 10 and <= 300,
+                "ServerAuth:ProofTtlSeconds must be between 10 and 300.")
+            .Validate(o => IsValidServerProofSigningKey(o.ProofSigningKey),
+                "ServerAuth:ProofSigningKey must be a base64 PKCS#8 or PEM P-256 private key.")
+            .Validate(o => !string.IsNullOrWhiteSpace(o.ProofSigningKeyId) && o.ProofSigningKeyId.Length <= 64,
+                "ServerAuth:ProofSigningKeyId must be 1-64 characters.")
+            .Validate(o => o.ProofRetentionHours is >= 1 and <= 720,
+                "ServerAuth:ProofRetentionHours must be between 1 and 720.")
+            .Validate(o => o.CleanupIntervalMinutes is >= 1 and <= 1440,
+                "ServerAuth:CleanupIntervalMinutes must be between 1 and 1440.")
+            .Validate(o => o.MaxActiveKeysPerServer is >= 1 and <= 20,
+                "ServerAuth:MaxActiveKeysPerServer must be between 1 and 20.")
+            .ValidateOnStart();
+
         services.AddOptions<S3Options>()
             .Bind(configuration.GetSection("S3"))
             .Validate(o => !string.IsNullOrWhiteSpace(o.Endpoint), "S3:Endpoint is required.")
@@ -250,5 +297,26 @@ public static class StartupOptionsExtensions
             .ValidateOnStart();
 
         return services;
+    }
+
+    private static bool IsValidServerProofSigningKey(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return true;
+
+        try
+        {
+            using var ecdsa = ECDsa.Create();
+            var trimmed = value.Trim();
+            if (trimmed.Contains("BEGIN", StringComparison.Ordinal))
+                ecdsa.ImportFromPem(trimmed);
+            else
+                ecdsa.ImportPkcs8PrivateKey(Convert.FromBase64String(trimmed), out _);
+            return ecdsa.KeySize == 256;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

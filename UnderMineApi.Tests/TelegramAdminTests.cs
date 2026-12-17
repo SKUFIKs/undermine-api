@@ -186,6 +186,9 @@ public class TelegramAdminTests
             new TelegramAdminUpdateReportRequestDto { ActorTelegramId = 2001, AdminNote = new string('x', 1001) },
             CancellationToken.None), 400, "NOTE_TOO_LONG");
         AssertError(await env.Controller.UpdateReport(reportNew.Id,
+            new TelegramAdminUpdateReportRequestDto { ActorTelegramId = 2001, AdminReply = new string('x', 2001) },
+            CancellationToken.None), 400, "REPLY_TOO_LONG");
+        AssertError(await env.Controller.UpdateReport(reportNew.Id,
             new TelegramAdminUpdateReportRequestDto { ActorTelegramId = 2001 },
             CancellationToken.None), 400, "NO_CHANGES");
         AssertError(await env.Controller.UpdateReport(9999,
@@ -208,9 +211,16 @@ public class TelegramAdminTests
             NullLogger<AdminReportsController>.Instance);
         var result = await controller.Update(report.Id, new UpdateClientReportDto
         {
-            Status = "investigating"
+            Status = "investigating",
+            AdminReply = "Disable the conflicting mod and relaunch."
         });
-        Assert.IsType<OkObjectResult>(result);
+        var payload = JsonSerializer.SerializeToElement(
+            Assert.IsType<OkObjectResult>(result).Value,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("Disable the conflicting mod and relaunch.", payload.GetProperty("adminReply").GetString());
+        Assert.False(payload.GetProperty("telegramLinked").GetBoolean());
+        Assert.False(payload.GetProperty("notificationQueued").GetBoolean());
+        Assert.Equal("anonymous", payload.GetProperty("notificationReason").GetString());
 
         var audit = await env.Context.AdminAudits.AsNoTracking().SingleAsync();
         Assert.Equal("update_report", audit.Action);

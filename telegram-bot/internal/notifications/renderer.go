@@ -55,6 +55,9 @@ type notificationPayload struct {
 	MinecraftVer    *string  `json:"minecraftVersion"`
 	Loader          *string  `json:"loader"`
 	OS              *string  `json:"os"`
+	PreviousStatus  string   `json:"previousStatus"`
+	Status          string   `json:"status"`
+	Reply           string   `json:"reply"`
 }
 
 const maxTelegramMessageRunes = 4096
@@ -63,7 +66,8 @@ func (HTMLRenderer) Render(eventType string, payload json.RawMessage) (string, e
 	switch eventType {
 	case "auth.login_new_ip", "auth.password_changed", "account.banned", "account.unbanned",
 		"server.down", "server.up", "server.low_tps",
-		"build.completed", "build.failed", "report.created":
+		"build.completed", "build.failed", "report.created",
+		"report.status_changed", "report.reply":
 	default:
 		return "", ErrUnknownEventType
 	}
@@ -209,6 +213,25 @@ func (HTMLRenderer) Render(eventType string, payload json.RawMessage) (string, e
 			osName,
 			date,
 		)), nil
+
+	case "report.status_changed":
+		return safeMessage(fmt.Sprintf(
+			"Статус обращения по краш-репорту #%d изменён\n\nТема: %s\nСтатус: %s\nВремя: %s",
+			data.ReportID,
+			escapeValue(optionalText(data.Title, "без заголовка"), 200),
+			reportStatusLabel(data.Status),
+			date,
+		)), nil
+
+	case "report.reply":
+		return safeMessage(fmt.Sprintf(
+			"Ответ по краш-репорту #%d\n\nТема: %s\nСтатус обращения: %s\n\n%s\n\nВремя: %s",
+			data.ReportID,
+			escapeValue(optionalText(data.Title, "без заголовка"), 200),
+			reportStatusLabel(data.Status),
+			escapeValue(optionalText(data.Reply, "—"), 2000),
+			date,
+		)), nil
 	}
 
 	return "", ErrUnknownEventType
@@ -262,6 +285,19 @@ func truncateRunes(value string, maxRunes int) string {
 		return "…"
 	}
 	return string(runes[:maxRunes-1]) + "…"
+}
+
+func reportStatusLabel(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "new":
+		return "Новый"
+	case "investigating":
+		return "В работе"
+	case "resolved":
+		return "Решён"
+	default:
+		return escapeValue(optionalText(status, "неизвестно"), 40)
+	}
 }
 
 func formatDate(unixSeconds int64) string {

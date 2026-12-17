@@ -342,6 +342,10 @@ public sealed class ClientReportService
                 Ip = r.Ip,
                 Status = r.Status,
                 AdminNote = r.AdminNote,
+                AdminReply = r.AdminReply,
+                AdminReplyAt = r.AdminReplyAt,
+                AdminReplyBy = r.AdminReplyBy,
+                TelegramLinked = r.User != null && r.User.TelegramId != null,
                 ConsentVersion = r.ConsentVersion,
                 CreatedAt = r.CreatedAt,
                 ResolvedAt = r.ResolvedAt,
@@ -377,6 +381,27 @@ public sealed class ClientReportService
         bool viaTelegram,
         int maxNoteLength = 4000,
         CancellationToken cancellationToken = default)
+        => await UpdateAsync(
+            id,
+            status,
+            adminNote,
+            adminReply: null,
+            actor,
+            viaTelegram,
+            maxNoteLength,
+            maxReplyLength: 4000,
+            cancellationToken);
+
+    public async Task<ClientReportDetailsDto?> UpdateAsync(
+        long id,
+        string? status,
+        string? adminNote,
+        string? adminReply,
+        string actor,
+        bool viaTelegram,
+        int maxNoteLength = 4000,
+        int maxReplyLength = 4000,
+        CancellationToken cancellationToken = default)
     {
         var report = await _context.ClientReports
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
@@ -403,12 +428,27 @@ public sealed class ClientReportService
             }
         }
 
-        if (normalizedStatus == null && adminNote == null)
+        string? reply = null;
+        if (adminReply != null)
+        {
+            reply = adminReply.Trim();
+            if (reply.Length > maxReplyLength)
+            {
+                throw new ClientReportException(
+                    "REPLY_TOO_LONG",
+                    $"The player reply can be at most {maxReplyLength} characters.");
+            }
+        }
+
+        if (normalizedStatus == null && adminNote == null && adminReply == null)
             throw new ClientReportException("NO_CHANGES", "Nothing to update.");
 
+        var previousStatus = report.Status;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var statusChanged = false;
         if (normalizedStatus != null)
         {
+            statusChanged = !string.Equals(report.Status, normalizedStatus, StringComparison.Ordinal);
             report.Status = normalizedStatus;
             if (normalizedStatus == "resolved")
             {
@@ -425,13 +465,64 @@ public sealed class ClientReportService
         if (note != null)
             report.AdminNote = note;
 
+        var replyChanged = false;
+        if (adminReply != null)
+        {
+            var normalizedReply = string.IsNullOrEmpty(reply) ? null : reply;
+            replyChanged = !string.Equals(
+                report.AdminReply ?? string.Empty,
+                normalizedReply ?? string.Empty,
+                StringComparison.Ordinal);
+
+            if (replyChanged)
+            {
+                report.AdminReply = normalizedReply;
+                if (normalizedReply != null)
+                {
+                    report.AdminReplyAt = now;
+                    report.AdminReplyBy = actor;
+                }
+                else
+                {
+                    report.AdminReplyAt = null;
+                    report.AdminReplyBy = null;
+                }
+            }
+        }
+
         await _context.SaveChangesAsync(cancellationToken);
+
+        bool? notificationQueued = null;
+        string? notificationReason = null;
+        var publicReplyChanged = replyChanged && !string.IsNullOrEmpty(report.AdminReply);
+
+        if (publicReplyChanged || statusChanged)
+        {
+            if (_notifications == null)
+            {
+                notificationQueued = false;
+                notificationReason = "telegram_disabled";
+            }
+            else if (publicReplyChanged)
+            {
+                var result = await _notifications.NotifyReportReplyAsync(report, now, cancellationToken);
+                notificationQueued = result.Queued;
+                notificationReason = result.Reason;
+            }
+            else
+            {
+                var result = await _notifications.NotifyReportStatusChangedAsync(
+                    report, previousStatus, now, cancellationToken);
+                notificationQueued = result.Queued;
+                notificationReason = result.Reason;
+            }
+        }
 
         if (_audit != null)
         {
             var details = viaTelegram
-                ? $"via=telegram; status={report.Status}; noteUpdated={(adminNote != null).ToString().ToLowerInvariant()}; noteChars={note?.Length ?? 0}"
-                : $"status={report.Status}";
+                ? $"via=telegram; status={report.Status}; noteUpdated={(adminNote != null).ToString().ToLowerInvariant()}; noteChars={note?.Length ?? 0}; replyUpdated={replyChanged.ToString().ToLowerInvariant()}; replyChars={report.AdminReply?.Length ?? 0}; notified={notificationQueued?.ToString().ToLowerInvariant() ?? "none"}"
+                : $"status={report.Status}; noteUpdated={(adminNote != null).ToString().ToLowerInvariant()}; replyUpdated={replyChanged.ToString().ToLowerInvariant()}; notified={notificationQueued?.ToString().ToLowerInvariant() ?? "none"}";
             await _audit.LogAsync(
                 actor,
                 "update_report",
@@ -447,7 +538,14 @@ public sealed class ClientReportService
             LogSanitizer.Clean(report.Status),
             LogSanitizer.Clean(actor));
 
-        return await GetDetailsAsync(report.Id, cancellationToken);
+        var updated = await GetDetailsAsync(report.Id, cancellationToken);
+        if (updated != null)
+        {
+            updated.NotificationQueued = notificationQueued;
+            updated.NotificationReason = notificationReason;
+        }
+
+        return updated;
     }
 
     private static async Task<ReportUploadFile?> ReadFileAsync(

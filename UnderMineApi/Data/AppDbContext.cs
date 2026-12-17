@@ -13,6 +13,9 @@ namespace UnderMineApi.Data
         public DbSet<UnderMineApi.Domain.Entities.UserIpHistory> UserIpHistory => Set<UnderMineApi.Domain.Entities.UserIpHistory>();
         public DbSet<UnderMineApi.Domain.Entities.RolePermission> RolePermissions => Set<UnderMineApi.Domain.Entities.RolePermission>();
         public DbSet<ServerManifest> ServerManifests => Set<ServerManifest>();
+        public DbSet<ServerAuthKey> ServerAuthKeys => Set<ServerAuthKey>();
+        public DbSet<ServerProof> ServerProofs => Set<ServerProof>();
+        public DbSet<ServerProofSigningKey> ServerProofSigningKeys => Set<ServerProofSigningKey>();
         public DbSet<ServerStatus> ServerStatuses => Set<ServerStatus>();
         public DbSet<ServerMetricSample> ServerMetricSamples => Set<ServerMetricSample>();
         public DbSet<ServerChatMessage> ServerChatMessages => Set<ServerChatMessage>();
@@ -112,6 +115,62 @@ namespace UnderMineApi.Data
                       .WithOne(st => st.Server)
                       .HasForeignKey<ServerStatus>(st => st.ServerId)
                       .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasMany(s => s.AuthKeys)
+                      .WithOne(k => k.Server)
+                      .HasForeignKey(k => k.ServerId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<ServerAuthKey>(entity =>
+            {
+                entity.ToTable("server_auth_keys");
+                entity.HasKey(k => k.Id);
+                entity.Property(k => k.Fingerprint).HasMaxLength(64).IsRequired();
+                entity.Property(k => k.PublicKey).HasMaxLength(64).IsRequired();
+                entity.Property(k => k.Algorithm).HasMaxLength(20).IsRequired();
+                entity.Property(k => k.Label).HasMaxLength(100);
+                entity.Property(k => k.CreatedBy).HasMaxLength(100).IsRequired();
+                entity.Property(k => k.RevokedBy).HasMaxLength(100);
+                entity.HasIndex(k => k.Fingerprint).IsUnique();
+                entity.HasIndex(k => new { k.ServerId, k.IsActive });
+                entity.HasIndex(k => k.CreatedAt);
+            });
+
+            modelBuilder.Entity<ServerProof>(entity =>
+            {
+                entity.ToTable("server_proofs");
+                entity.HasKey(p => p.Id);
+                entity.Property(p => p.Jti).HasMaxLength(64).IsRequired();
+                entity.Property(p => p.KeyFingerprint).HasMaxLength(64).IsRequired();
+                entity.Property(p => p.Nonce).HasMaxLength(64).IsRequired();
+                entity.Property(p => p.Role).HasMaxLength(50).IsRequired();
+                entity.HasIndex(p => p.Jti).IsUnique();
+                entity.HasIndex(p => new { p.ServerId, p.Nonce }).IsUnique();
+                entity.HasIndex(p => p.ExpiresAt);
+                entity.HasIndex(p => new { p.UserId, p.ExpiresAt });
+
+                entity.HasOne(p => p.Server)
+                      .WithMany()
+                      .HasForeignKey(p => p.ServerId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(p => p.User)
+                      .WithMany()
+                      .HasForeignKey(p => p.UserId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<ServerProofSigningKey>(entity =>
+            {
+                entity.ToTable("server_proof_signing_keys");
+                entity.HasKey(k => k.Id);
+                entity.Property(k => k.Kid).HasMaxLength(64).IsRequired();
+                entity.Property(k => k.Algorithm).HasMaxLength(20).IsRequired();
+                entity.Property(k => k.PrivateKeyPkcs8).IsRequired();
+                entity.Property(k => k.PublicKeySpki).IsRequired();
+                entity.Property(k => k.IsActive).HasDefaultValue(true);
+                entity.HasIndex(k => k.Kid).IsUnique();
             });
 
             modelBuilder.Entity<ServerStatus>(entity =>
@@ -328,6 +387,8 @@ namespace UnderMineApi.Data
                 entity.Property(e => e.Title).HasMaxLength(200);
                 entity.Property(e => e.Summary).HasMaxLength(4000);
                 entity.Property(e => e.AdminNote).HasMaxLength(4000);
+                entity.Property(e => e.AdminReply).HasMaxLength(4000);
+                entity.Property(e => e.AdminReplyBy).HasMaxLength(100);
                 entity.Property(e => e.LauncherVersion).HasMaxLength(64);
                 entity.Property(e => e.MinecraftVersion).HasMaxLength(64);
                 entity.Property(e => e.Loader).HasMaxLength(64);

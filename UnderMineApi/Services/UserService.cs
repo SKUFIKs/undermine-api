@@ -335,6 +335,10 @@ namespace UnderMineApi.Services
                     .Where(v => v.UserId == id)
                     .ExecuteDeleteAsync(cancellationToken);
 
+                await _context.ServerProofs
+                    .Where(p => p.UserId == id)
+                    .ExecuteDeleteAsync(cancellationToken);
+
                 await _context.UserData
                     .Where(s => s.AccountId == id)
                     .ExecuteDeleteAsync(cancellationToken);

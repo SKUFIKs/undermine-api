@@ -15,7 +15,9 @@ public record BuildManifestDto(
     List<string> GameArgs,
     List<ManifestFileDto> Files,
     List<ManifestBundleDto>? Bundles = null,
-    int PolicyVersion = 0);
+    int PolicyVersion = 0,
+    string? ServerPublicKey = null,
+    string? ServerKeyFingerprint = null);
 
 /// <summary>
 /// Represents a single file entry in the build manifest.

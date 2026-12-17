@@ -124,14 +124,26 @@ public class AdminReportsController : ControllerBase
                 id,
                 request.Status,
                 request.AdminNote,
+                request.AdminReply,
                 GetActor(),
                 viaTelegram: false,
                 maxNoteLength: 4000,
+                maxReplyLength: 2000,
                 cancellationToken: cancellationToken);
             if (updated == null)
                 return NotFound(new { Error = "REPORT_NOT_FOUND", Message = "Report not found." });
 
-            return Ok(new { Message = "Report updated.", Status = updated.Status });
+            return Ok(new
+            {
+                Message = "Report updated.",
+                Status = updated.Status,
+                AdminReply = updated.AdminReply,
+                AdminReplyAt = updated.AdminReplyAt,
+                AdminReplyBy = updated.AdminReplyBy,
+                TelegramLinked = updated.TelegramLinked,
+                NotificationQueued = updated.NotificationQueued,
+                NotificationReason = updated.NotificationReason
+            });
         }
         catch (ClientReportException ex)
         {

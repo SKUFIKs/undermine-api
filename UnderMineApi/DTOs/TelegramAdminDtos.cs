@@ -47,6 +47,7 @@ public sealed class TelegramAdminUpdateReportRequestDto
     public long ActorTelegramId { get; set; }
     public string? Status { get; set; }
     public string? AdminNote { get; set; }
+    public string? AdminReply { get; set; }
 }
 
 public sealed class TelegramAdminBanRequestDto

@@ -154,6 +154,7 @@ public class Stage4ObservabilityTests
         const string reportSecretTitle = "REPORT_TITLE_SECRET_450";
         const string reportSecretSummary = "REPORT_SUMMARY_SECRET_450";
         const string reportSecretNote = "REPORT_NOTE_SECRET_450";
+        const string reportSecretReply = "REPORT_REPLY_SECRET_450";
         var report = new ClientReport
         {
             UserId = target.Id,
@@ -171,12 +172,13 @@ public class Stage4ObservabilityTests
         var reports = new ClientReportService(
             env.Context, reportLogger, env.Notifications, env.Audit);
         var updated = await reports.UpdateAsync(
-            report.Id, "resolved", reportSecretNote, "admin", viaTelegram: true);
+            report.Id, "resolved", reportSecretNote, reportSecretReply, "admin", viaTelegram: true);
         Assert.NotNull(updated);
         var reportLogs = string.Join("\n", reportLogger.Entries);
         Assert.DoesNotContain(reportSecretTitle, reportLogs);
         Assert.DoesNotContain(reportSecretSummary, reportLogs);
         Assert.DoesNotContain(reportSecretNote, reportLogs);
+        Assert.DoesNotContain(reportSecretReply, reportLogs);
 
         // UserService ban: reason and evidence bytes are never logged.
         const string banSecretReason = "BAN_REASON_SECRET_450";

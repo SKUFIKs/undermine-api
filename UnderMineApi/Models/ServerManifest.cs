@@ -56,5 +56,8 @@ namespace UnderMineApi.Models
 
         /// <summary>Latest Server List Ping result, if the server has been checked.</summary>
         public virtual ServerStatus? Status { get; set; }
+
+        /// <summary>Ed25519 keys used to identify this server in auth protocol v3.</summary>
+        public virtual ICollection<ServerAuthKey> AuthKeys { get; set; } = new List<ServerAuthKey>();
     }
 }
