@@ -27,6 +27,8 @@ public static class RateLimitingExtensions
     public const string ReportsPolicy = "reports";
     public const string InternalBotPolicy = "internal-bot";
     public const string ServerChatPolicy = "server-chat";
+    public const string ServerAssertionPolicy = "server-assertion";
+    public const string ServerProofValidationPolicy = "server-proof-validation";
 
     public static IServiceCollection AddConfiguredRateLimiting(
         this IServiceCollection services,
@@ -64,6 +66,12 @@ public static class RateLimitingExtensions
 
         var serverChatPermit = Math.Max(1, configuration.GetValue("RateLimiting:ServerChat:PermitLimit", 3000));
         var serverChatWindow = Seconds(configuration.GetValue("RateLimiting:ServerChat:WindowSeconds", 60));
+
+        var serverAssertionPermit = Math.Max(1, configuration.GetValue("RateLimiting:ServerAssertions:PermitLimit", 30));
+        var serverAssertionWindow = Seconds(configuration.GetValue("RateLimiting:ServerAssertions:WindowSeconds", 60));
+
+        var serverProofValidationPermit = Math.Max(1, configuration.GetValue("RateLimiting:ServerProofValidation:PermitLimit", 1200));
+        var serverProofValidationWindow = Seconds(configuration.GetValue("RateLimiting:ServerProofValidation:WindowSeconds", 60));
 
         // A request with an invalid shared token must never be able to exhaust the single
         // internal caller budget. Valid callers share one bucket; everyone else is partitioned
@@ -147,6 +155,16 @@ public static class RateLimitingExtensions
                         ipv4Prefix,
                         ipv6Prefix),
                     factory: _ => FixedWindow(serverChatPermit, serverChatWindow)));
+
+            options.AddPolicy(ServerAssertionPolicy, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: PartitionKey(httpContext, ipv4Prefix, ipv6Prefix, preferUser: true),
+                    factory: _ => FixedWindow(serverAssertionPermit, serverAssertionWindow)));
+
+            options.AddPolicy(ServerProofValidationPolicy, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: PartitionKey(httpContext, ipv4Prefix, ipv6Prefix, preferUser: false),
+                    factory: _ => FixedWindow(serverProofValidationPermit, serverProofValidationWindow)));
 
             options.OnRejected = async (context, token) =>
             {

@@ -134,7 +134,9 @@ const ACTIVITY_ACTION_LABELS = {
     create_build_file: 'Create build file',
     set_client_downloads: 'Set client downloads',
     update_download_artifact: 'Update download artifact',
-    build_clean_archive: 'Build clean archive'
+    build_clean_archive: 'Build clean archive',
+    register_server_auth_key: 'Register server auth key',
+    revoke_server_auth_key: 'Revoke server auth key'
 };
 
 function activityActionLabel(action) {
@@ -1384,13 +1386,14 @@ function initVersionPickers(prefix, initial, onChange) {
     refreshMinecraft(settings.mcVersion || '', settings.loaderVersion || '');
 }
 
-function serverModal(server, builds) {
+function serverModal(server, builds, authKeys) {
     const s = server || {};
     const c = s.config || {};
     const isEdit = s.id !== undefined && s.id !== null;
     const selected = (s.loaderType || 'vanilla').toLowerCase();
 
     serverBuilds = builds || [];
+    const serverAuthKeys = authKeys || [];
 
     const options = LOADER_OPTIONS.map(l =>
         `<option value="${l}" ${l === selected ? 'selected' : ''}>${l}</option>`
@@ -1433,6 +1436,7 @@ function serverModal(server, builds) {
             <input type="text" id="server-metrics-url" placeholder="https://play.example.com:49155/metrics" value="${esc(s.metricsUrl || '')}">
             <p class="hint">Prometheus exporter endpoint. Provides TPS, MSPT and process uptime; without it only Server List Ping data is collected.</p>
         </div>
+        <div id="server-auth-keys-section" class="form-group"></div>
         <div class="form-group check-row">
             <input type="checkbox" id="server-metrics-insecure" ${s.metricsSkipTlsVerify ? 'checked' : ''}>
             <label for="server-metrics-insecure" class="inline">Allow self-signed certificate</label>
@@ -1447,6 +1451,8 @@ function serverModal(server, builds) {
         </div>
     `);
 
+    renderServerAuthKeys(isEdit ? s.id : null, serverAuthKeys);
+
     // Keep the "Client Build" choice across the async version loads, and re-render it whenever
     // the chosen MC / loader versions change so the "Auto" option reflects the matching build.
     let serverBuildChoice = (s.buildId === null || s.buildId === undefined) ? '__auto__'
@@ -1455,6 +1461,95 @@ function serverModal(server, builds) {
     renderServerBuildPicker(serverBuildChoice);
     const buildEl = document.getElementById('server-build');
     if (buildEl) buildEl.addEventListener('change', () => { serverBuildChoice = buildEl.value; });
+}
+
+function renderServerAuthKeys(serverId, keys) {
+    const host = document.getElementById('server-auth-keys-section');
+    if (!host) return;
+
+    if (!serverId) {
+        host.innerHTML = '<p class="hint">Save the server first, then register its Ed25519 auth key.</p>';
+        return;
+    }
+
+    const rows = (keys || []).map(k => {
+        const status = k.isActive
+            ? '<span class="status status-active">Active</span>'
+            : '<span class="status status-inactive">Revoked</span>';
+        const action = k.isActive
+            ? `<button class="btn btn-sm btn-danger" data-action="revoke-server-auth-key"
+                       data-server="${serverId}" data-fingerprint="${esc(k.fingerprint)}">Revoke</button>`
+            : '—';
+        return `<tr>
+            <td><code title="${esc(k.fingerprint)}">${esc(String(k.fingerprint).slice(0, 16))}…</code>
+                ${k.label ? `<br><small class="muted">${esc(k.label)}</small>` : ''}</td>
+            <td>${status}</td>
+            <td>${esc(fmtDate(k.createdAt))}<br><small class="muted">${esc(k.createdBy || '')}</small></td>
+            <td>${action}</td>
+        </tr>`;
+    }).join('');
+
+    host.innerHTML = `
+        <label>Server auth keys (Ed25519)</label>
+        <p class="hint">The game server signs its v3 auth challenge with the matching private key. Register the public key here; rotate by adding a new key and revoking the old one.</p>
+        ${rows
+            ? `<table class="report-files">
+                   <thead><tr><th>Fingerprint</th><th>Status</th><th>Created</th><th></th></tr></thead>
+                   <tbody>${rows}</tbody>
+               </table>`
+            : '<p class="muted">No auth keys registered.</p>'}
+        <div class="form-group">
+            <label for="server-auth-key-public">New Ed25519 public key (base64url or hex)</label>
+            <input type="text" id="server-auth-key-public" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="form-group">
+            <label for="server-auth-key-label">Key label (optional)</label>
+            <input type="text" id="server-auth-key-label" maxlength="100">
+        </div>
+        <button class="btn btn-sm" data-action="add-server-auth-key" data-id="${serverId}">Add auth key</button>
+    `;
+}
+
+async function refreshServerAuthKeys(serverId) {
+    try {
+        const data = await api(`/admin/servers/${serverId}/auth-keys`);
+        renderServerAuthKeys(serverId, data?.keys || []);
+    } catch (e) {
+        toast('error', 'Failed to load server auth keys: ' + e.message);
+    }
+}
+
+async function addServerAuthKey(serverId) {
+    const publicKey = val('server-auth-key-public').trim();
+    const label = val('server-auth-key-label').trim();
+    if (!publicKey) {
+        toast('error', 'Paste the Ed25519 public key first.');
+        return;
+    }
+
+    try {
+        await api(`/admin/servers/${serverId}/auth-keys`, {
+            method: 'POST',
+            body: JSON.stringify({ publicKey, label: label || null })
+        });
+        toast('success', 'Server auth key registered.');
+        await refreshServerAuthKeys(serverId);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function revokeServerAuthKey(serverId, fingerprint) {
+    if (!confirm('Revoke this server auth key? The server will not be able to issue proofs with it anymore.')) return;
+    try {
+        await api(`/admin/servers/${serverId}/auth-keys/${encodeURIComponent(fingerprint)}`, {
+            method: 'DELETE'
+        });
+        toast('success', 'Server auth key revoked.');
+        await refreshServerAuthKeys(serverId);
+    } catch (e) {
+        toast('error', e.message);
+    }
 }
 
 async function fetchCompletedBuilds() {
@@ -1475,11 +1570,12 @@ async function addServer() {
 async function editServer(id) {
     try {
         // Single server endpoint also returns config + build manifest straight from the database.
-        const [server, builds] = await Promise.all([
+        const [server, builds, authKeys] = await Promise.all([
             api(`/admin/servers/${id}`),
-            fetchCompletedBuilds()
+            fetchCompletedBuilds(),
+            api(`/admin/servers/${id}/auth-keys`).catch(() => ({ keys: [] }))
         ]);
-        serverModal(server, builds);
+        serverModal(server, builds, authKeys?.keys || []);
     } catch (e) {
         toast('error', 'Failed to load server: ' + e.message);
     }
@@ -3771,6 +3867,9 @@ async function viewReport(id) {
                 ${report.username ? `Player @${esc(report.username)}` : 'Anonymous report'}
                 · ${esc(report.kind)} · ${fmtDate(report.createdAt)}
                 ${report.serverName ? ` · server ${esc(report.serverName)}` : ''}
+                · ${report.telegramLinked
+                    ? '<span class="status status-active">Telegram linked</span>'
+                    : '<span class="status status-inactive">Telegram not linked</span>'}
             </p>
 
             <div class="report-meta">
@@ -3798,20 +3897,33 @@ async function viewReport(id) {
 
             ${manage ? `
                 <h4>Support workflow</h4>
+                <p class="hint">
+                    ${report.telegramLinked
+                        ? 'Saving a reply or changing the status sends a Telegram notification to the player.'
+                        : 'The player has no linked Telegram account — replies and status changes cannot be delivered through the bot.'}
+                </p>
                 <div class="form-group">
                     <label>Status</label>
                     <select id="report-status">${statusOptions}</select>
                 </div>
                 <div class="form-group">
-                    <label>Admin note</label>
+                    <label for="report-reply">Reply to player</label>
+                    <textarea id="report-reply" rows="5" maxlength="2000"
+                              placeholder="Explain the cause and the solution. This text is sent to the player via the Telegram bot.">${esc(report.adminReply || '')}</textarea>
+                </div>
+                <div class="form-group">
+                    <label for="report-note">Internal admin note</label>
                     <textarea id="report-note" rows="4" maxlength="4000"
-                              placeholder="What was found and what to tell the player...">${esc(report.adminNote || '')}</textarea>
+                              placeholder="Internal note for the team (not sent to the player)...">${esc(report.adminNote || '')}</textarea>
                 </div>
                 <div class="btn-group">
                     <button class="btn btn-primary" data-action="save-report" data-id="${report.id}">Save</button>
                 </div>
             ` : ''}
 
+            ${report.adminReplyAt
+                ? `<p class="hint">Player reply saved ${fmtDate(report.adminReplyAt)} by ${esc(report.adminReplyBy || '—')}</p>`
+                : ''}
             ${report.resolvedAt
                 ? `<p class="hint">Resolved ${fmtDate(report.resolvedAt)} by ${esc(report.resolvedBy || '—')}</p>`
                 : ''}
@@ -3824,13 +3936,28 @@ async function viewReport(id) {
 async function saveReport(id) {
     const status = document.getElementById('report-status')?.value || null;
     const note = document.getElementById('report-note')?.value ?? null;
+    const reply = document.getElementById('report-reply')?.value ?? null;
 
     try {
-        await api(`/admin/reports/${id}`, {
+        const result = await api(`/admin/reports/${id}`, {
             method: 'PATCH',
-            body: JSON.stringify({ status, adminNote: note })
+            body: JSON.stringify({ status, adminNote: note, adminReply: reply })
         });
-        toast('success', 'Report updated');
+        if (result?.notificationQueued === true) {
+            toast('success', 'Report updated. Player notified via Telegram.');
+        } else if (result?.notificationQueued === false) {
+            const reason = String(result.notificationReason || '');
+            const detail = reason === 'anonymous' || reason === 'telegram_not_linked'
+                ? 'the player has no linked Telegram account'
+                : reason === 'bot_blocked'
+                    ? 'the player blocked the bot'
+                    : reason === 'telegram_disabled'
+                        ? 'Telegram notifications are disabled'
+                        : 'the notification could not be queued';
+            toast('info', `Report updated; ${detail}.`);
+        } else {
+            toast('success', 'Report updated');
+        }
         closeModal();
         await loadReports();
     } catch (e) {
@@ -4544,6 +4671,8 @@ document.addEventListener('click', (event) => {
         case 'upload-custom-mod': uploadCustomMod(Number(button.dataset.id)); break;
         case 'create-preset': createPreset(); break;
         case 'save-server': saveServer(button.dataset.id ? Number(button.dataset.id) : undefined); break;
+        case 'add-server-auth-key': addServerAuthKey(Number(button.dataset.id)); break;
+        case 'revoke-server-auth-key': revokeServerAuthKey(Number(button.dataset.server), button.dataset.fingerprint); break;
         case 'save-build': saveBuild(); break;
         case 'import-modpack-modrinth': importModpackFromModrinth(); break;
         case 'import-modpack-file': importModpackFromFile(); break;

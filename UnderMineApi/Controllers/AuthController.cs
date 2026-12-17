@@ -37,6 +37,7 @@ public class AuthController : ControllerBase
     private readonly ITelegramVerificationService _telegram;
     private readonly IOptions<TelegramBotOptions> _telegramOptions;
     private readonly TelegramNotificationService? _notifications;
+    private readonly ServerAuthOptions _serverAuthOptions;
 
     // Real BCrypt hash used to keep the "unknown user" path as slow as a real login attempt,
     // so user enumeration by response time is not practical.
@@ -53,7 +54,8 @@ public class AuthController : ControllerBase
         IPasswordHasher passwordHasher,
         ITelegramVerificationService telegram,
         IOptions<TelegramBotOptions> telegramOptions,
-        TelegramNotificationService? notifications = null)
+        TelegramNotificationService? notifications = null,
+        IOptions<ServerAuthOptions>? serverAuthOptions = null)
     {
         _context = context;
         _logger = logger;
@@ -65,6 +67,7 @@ public class AuthController : ControllerBase
         _telegram = telegram;
         _telegramOptions = telegramOptions;
         _notifications = notifications;
+        _serverAuthOptions = serverAuthOptions?.Value ?? new ServerAuthOptions();
     }
 
     [HttpPost("register")]
@@ -682,6 +685,20 @@ public class AuthController : ControllerBase
         var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;
         using (_logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId }))
         {
+            if (!_serverAuthOptions.LegacyUserTokenValidationEnabled)
+            {
+                Response.Headers["Deprecation"] = "true";
+                return StatusCode(StatusCodes.Status410Gone, new
+                {
+                    valid = false,
+                    error = "LEGACY_AUTH_DISABLED",
+                    message = "Legacy user-token validation is disabled. Upgrade to server authentication v3."
+                });
+            }
+
+            Response.Headers["Deprecation"] = "true";
+            Response.Headers["Warning"] = "299 - \"Legacy user-token validation for game servers is deprecated\"";
+
             try
             {
                 var token = ExtractBearerToken(authorization);

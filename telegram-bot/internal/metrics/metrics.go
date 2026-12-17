@@ -201,7 +201,8 @@ var (
 	allowedNotificationEvents = map[string]struct{}{
 		"auth.login_new_ip": {}, "auth.password_changed": {}, "account.banned": {},
 		"account.unbanned": {}, "server.down": {}, "server.up": {}, "server.low_tps": {},
-		"build.completed": {}, "build.failed": {}, "report.created": {}, "unknown": {},
+		"build.completed": {}, "build.failed": {}, "report.created": {},
+		"report.status_changed": {}, "report.reply": {}, "unknown": {},
 	}
 	allowedNotificationResults = map[string]struct{}{
 		"sent": {}, "retry": {}, "blocked": {}, "failed": {}, "unknown": {},

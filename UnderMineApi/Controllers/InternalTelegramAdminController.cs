@@ -183,9 +183,11 @@ public class InternalTelegramAdminController : ControllerBase
                 reportId,
                 request.Status,
                 request.AdminNote,
+                request.AdminReply,
                 actor.Username,
                 viaTelegram: true,
                 maxNoteLength: 1000,
+                maxReplyLength: 2000,
                 cancellationToken: cancellationToken);
             if (updated == null)
                 return Error(StatusCodes.Status404NotFound, "REPORT_NOT_FOUND", "Report not found.");

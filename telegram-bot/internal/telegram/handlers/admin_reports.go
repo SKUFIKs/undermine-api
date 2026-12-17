@@ -296,6 +296,9 @@ func renderAdminReportCard(report *api.AdminReportDetails, canManage bool) Callb
 		note = escapeAdminText(*report.AdminNote, 1000)
 	}
 	fmt.Fprintf(&b, "\nЗаметка админа: %s", note)
+	if report.AdminReply != nil && strings.TrimSpace(*report.AdminReply) != "" {
+		fmt.Fprintf(&b, "\nОтвет игроку: %s", escapeAdminText(*report.AdminReply, 1000))
+	}
 
 	rows := make([][]models.InlineKeyboardButton, 0, 5)
 	if canManage {

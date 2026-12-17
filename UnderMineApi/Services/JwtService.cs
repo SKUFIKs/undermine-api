@@ -44,6 +44,7 @@ namespace UnderMineApi.Services
     new Claim(ClaimTypes.Name, user.Username), 
     new Claim(ClaimTypes.Role, user.Role ?? "user"),
     new Claim("token_version", user.TokenVersion.ToString()),
+    new Claim("typ", "user"),
     new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
 };
 
@@ -87,6 +88,13 @@ namespace UnderMineApi.Services
                 ValidateLifetime = true,
                 ClockSkew = TimeSpan.Zero
             }, out _);
+
+            var tokenType = principal.FindFirst("typ")?.Value;
+            if (!string.IsNullOrEmpty(tokenType) &&
+                !string.Equals(tokenType, "user", StringComparison.Ordinal))
+            {
+                throw new SecurityTokenException("Unexpected token type.");
+            }
 
             return principal;
         }

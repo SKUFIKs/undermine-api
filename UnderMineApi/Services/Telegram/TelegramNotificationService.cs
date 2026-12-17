@@ -305,6 +305,99 @@ public sealed class TelegramNotificationService
             cancellationToken);
     }
 
+    /// <summary>Notifies the linked player that the admin changed the report status.</summary>
+    public async Task<TelegramUserNotificationResult> NotifyReportStatusChangedAsync(
+        ClientReport report,
+        string previousStatus,
+        long occurredAt,
+        CancellationToken cancellationToken = default)
+    {
+        return await NotifyReportUserAsync(
+            report,
+            TelegramNotificationEventTypes.ReportStatusChanged,
+            payload: new
+            {
+                reportId = report.Id,
+                title = Truncate(report.Title, 200),
+                previousStatus,
+                status = report.Status,
+                occurredAt
+            },
+            dedupKey: $"report.status:{report.Id}:{report.Status}:{occurredAt}",
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Notifies the linked player about an admin reply. The current status is included in the
+    /// same message so a combined reply+status save does not produce two notifications.
+    /// </summary>
+    public async Task<TelegramUserNotificationResult> NotifyReportReplyAsync(
+        ClientReport report,
+        long occurredAt,
+        CancellationToken cancellationToken = default)
+    {
+        var reply = Truncate(report.AdminReply, 2000);
+        if (string.IsNullOrWhiteSpace(reply))
+            return TelegramUserNotificationResult.NotQueued("empty_reply");
+
+        var replyHash = Convert.ToHexString(
+            SHA256.HashData(Encoding.UTF8.GetBytes(reply))).ToLowerInvariant()[..8];
+
+        return await NotifyReportUserAsync(
+            report,
+            TelegramNotificationEventTypes.ReportReply,
+            payload: new
+            {
+                reportId = report.Id,
+                title = Truncate(report.Title, 200),
+                status = report.Status,
+                reply,
+                occurredAt
+            },
+            dedupKey: $"report.reply:{report.Id}:{report.AdminReplyAt ?? occurredAt}:{replyHash}",
+            cancellationToken);
+    }
+
+    private async Task<TelegramUserNotificationResult> NotifyReportUserAsync(
+        ClientReport report,
+        string eventType,
+        object payload,
+        string dedupKey,
+        CancellationToken cancellationToken)
+    {
+        if (!Enabled)
+            return TelegramUserNotificationResult.NotQueued("telegram_disabled");
+
+        if (!report.UserId.HasValue)
+            return TelegramUserNotificationResult.NotQueued("anonymous");
+
+        try
+        {
+            var user = await _context.McAuthAccounts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == report.UserId.Value, cancellationToken);
+            if (user == null)
+                return TelegramUserNotificationResult.NotQueued("user_not_found");
+
+            return await EnqueueUserNotificationDetailedAsync(
+                user,
+                eventType,
+                preference: TelegramNotificationPrefsSelect.ReportUpdates,
+                payload,
+                dedupKey,
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to enqueue report notification for user");
+            return TelegramUserNotificationResult.NotQueued("error");
+        }
+    }
+
     // ---------------------------------------------------------------------
     // User notification prefs / internal endpoints
     // ---------------------------------------------------------------------
@@ -703,7 +796,8 @@ public sealed class TelegramNotificationService
     {
         LoginNewIp,
         PasswordChanged,
-        BanEvents
+        BanEvents,
+        ReportUpdates
     }
 
     private async Task<bool> EnqueueUserNotificationAsync(
@@ -714,30 +808,44 @@ public sealed class TelegramNotificationService
         string dedupKey,
         CancellationToken cancellationToken)
     {
+        var result = await EnqueueUserNotificationDetailedAsync(
+            user, eventType, preference, payload, dedupKey, cancellationToken);
+        return result.Queued;
+    }
+
+    private async Task<TelegramUserNotificationResult> EnqueueUserNotificationDetailedAsync(
+        UserAccount user,
+        string eventType,
+        TelegramNotificationPrefsSelect preference,
+        object payload,
+        string dedupKey,
+        CancellationToken cancellationToken)
+    {
         if (!Enabled)
-            return false;
+            return TelegramUserNotificationResult.NotQueued("telegram_disabled");
 
         try
         {
             if (user.TelegramId is not long telegramId || telegramId <= 0)
-                return false;
+                return TelegramUserNotificationResult.NotQueued("telegram_not_linked");
 
             var prefs = await _context.TelegramNotificationPrefs
                 .AsNoTracking()
                 .FirstOrDefaultAsync(p => p.UserId == user.Id, cancellationToken);
 
             if (prefs?.IsBotBlocked == true)
-                return false;
+                return TelegramUserNotificationResult.NotQueued("bot_blocked");
 
             var allowed = preference switch
             {
                 TelegramNotificationPrefsSelect.LoginNewIp => prefs?.LoginNewIp ?? true,
                 TelegramNotificationPrefsSelect.PasswordChanged => prefs?.PasswordChanged ?? true,
                 TelegramNotificationPrefsSelect.BanEvents => prefs?.BanEvents ?? true,
+                TelegramNotificationPrefsSelect.ReportUpdates => true,
                 _ => false
             };
             if (!allowed)
-                return false;
+                return TelegramUserNotificationResult.NotQueued("preference_disabled");
 
             var notification = CreateNotification(
                 eventType,
@@ -746,12 +854,15 @@ public sealed class TelegramNotificationService
                 payload,
                 NormalizeDedupKey(dedupKey));
 
-            return await InsertNotificationAsync(notification, cancellationToken);
+            var inserted = await InsertNotificationAsync(notification, cancellationToken);
+            return inserted
+                ? TelegramUserNotificationResult.QueuedResult
+                : TelegramUserNotificationResult.NotQueued("duplicate");
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to enqueue Telegram notification");
-            return false;
+            return TelegramUserNotificationResult.NotQueued("error");
         }
     }
 
@@ -961,4 +1072,11 @@ public sealed class TelegramNotificationService
         var cleaned = value.Trim();
         return cleaned.Length <= maxLength ? cleaned : cleaned[..maxLength];
     }
+}
+
+public sealed record TelegramUserNotificationResult(bool Queued, string? Reason)
+{
+    public static TelegramUserNotificationResult QueuedResult { get; } = new(true, null);
+
+    public static TelegramUserNotificationResult NotQueued(string reason) => new(false, reason);
 }

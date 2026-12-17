@@ -405,6 +405,10 @@ type AdminReportDetails struct {
 	IP               *string           `json:"ip"`
 	Status           string            `json:"status"`
 	AdminNote        *string           `json:"adminNote"`
+	AdminReply       *string           `json:"adminReply"`
+	AdminReplyAt     *int64            `json:"adminReplyAt"`
+	AdminReplyBy     *string           `json:"adminReplyBy"`
+	TelegramLinked   bool              `json:"telegramLinked"`
 	ConsentVersion   string            `json:"consentVersion"`
 	CreatedAt        int64             `json:"createdAt"`
 	ResolvedAt       *int64            `json:"resolvedAt"`
@@ -419,6 +423,7 @@ type UpdateAdminReportRequest struct {
 	ActorTelegramID int64   `json:"actorTelegramId"`
 	Status          *string `json:"status,omitempty"`
 	AdminNote       *string `json:"adminNote,omitempty"`
+	AdminReply      *string `json:"adminReply,omitempty"`
 }
 
 // AdminUserSearchItem is one user search match.

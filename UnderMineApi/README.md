@@ -116,6 +116,7 @@ Jwt__Audience
 | `ServerStatusMonitorService` | фоновый SLP + scrape метрик всех серверов |
 | `ServerStatsRetentionService` | очистка старых `server_metric_samples` |
 | `ServerChatRetentionService` | очистка старых `server_chat_messages` |
+| `ServerProofRetentionService` | очистка истёкших записей `server_proofs` |
 | `MetricsSnapshotService` | gauges из БД/S3/Redis |
 
 `Database:MigrateOnStartup=false` и `Build:WorkerEnabled=false` используются на
@@ -145,7 +146,7 @@ SerilogRequestLogging
 
 ## Аутентификация и права
 
-- JWT HS256, срок 30 дней, claims: пользователь, роль, `token_version`, `jti`.
+- JWT HS256, срок 30 дней, claims: пользователь, роль, `token_version`, `jti`, `typ=user`.
 - Пароли — BCrypt; смена/сброс пароля инкрементирует `token_version`, старые JWT
   получают `401 TOKEN_REVOKED`.
 - Роль `admin` неявно имеет все права.
@@ -153,6 +154,14 @@ SerilogRequestLogging
 - Базовые права: `servers.*`, `builds.upload`, `clean_builds.issue`,
   `presets.create`, `users.*`, `activity.view`, `reports.view`, `reports.manage`.
 - UI скрывает недоступные разделы, но окончательная проверка всегда на API.
+- Protocol v3 для игровых серверов: Ed25519 challenge подписывается
+  зарегистрированным ключом сервера; клиент получает у API короткоживущий ES256
+  `server_proof` (`aud=serverId`, `nonce`, `jti`) и отправляет серверу только его.
+  Подробный контракт — в [SERVER_AUTH.md](../SERVER_AUTH.md). Погашение proof
+  (`POST /api/v1.0/auth/server-assertion/validate`) атомарно расходует `jti` и
+  перепроверяет ban/role/`token_version`/отзыв ключа. Старый `/validate-token`
+  оставлен как управляемый флагом `ServerAuth:LegacyUserTokenValidationEnabled`
+  переходный fallback.
 
 Публичные эндпоинты: login/register/validate-token, health и манифест сборки/сервера.
 Остальные требуют JWT; админские — соответствующего permission.
