@@ -9,6 +9,8 @@ import (
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
+
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/tz"
 )
 
 const (
@@ -137,16 +139,16 @@ func (h *Handler) serversScreen(ctx context.Context, includeProfile bool) Callba
 				b.WriteString("\n")
 			}
 		} else {
-			fmt.Fprintf(&b, "  Последняя проверка: %s\n", formatUnixTimestamp(*server.LastCheckedAt))
+			fmt.Fprintf(&b, "  Последняя проверка: %s\n", formatUnixTimestamp(*server.LastCheckedAt, h.location()))
 		}
 	}
-	fmt.Fprintf(&b, "\nОбновлено: %s UTC", h.now().UTC().Format("15:04:05"))
+	fmt.Fprintf(&b, "\nОбновлено: %s", tz.FormatClock(h.now(), h.location()))
 
 	return CallbackResult{Text: b.String(), Keyboard: keyboard, Result: "success"}
 }
 
-func formatUnixTimestamp(seconds int64) string {
-	return time.Unix(seconds, 0).UTC().Format("02.01.2006 15:04 UTC")
+func formatUnixTimestamp(seconds int64, location *time.Location) string {
+	return tz.FormatDateTime(time.Unix(seconds, 0), location)
 }
 
 func formatUptime(seconds int64) string {

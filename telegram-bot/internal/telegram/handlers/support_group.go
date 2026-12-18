@@ -12,6 +12,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/tz"
 )
 
 const (
@@ -286,7 +287,7 @@ func (h *Handler) refreshSupportCard(ctx context.Context, ticketID int, actorTel
 		ctx,
 		*ticket.GroupChatID,
 		*ticket.GroupMessageID,
-		formatSupportCard(ticket),
+		formatSupportCard(ticket, h.location()),
 		supportAdminCardKeyboard(ticket.ID, ticket.Status),
 	)
 	if err != nil && !strings.Contains(strings.ToLower(err.Error()), "message is not modified") {
@@ -375,7 +376,13 @@ func renderSupportCard(
 	lastAdminName string,
 	lastAdminText string,
 	lastDelivered bool,
+	locations ...*time.Location,
 ) string {
+	location := time.UTC
+	if len(locations) > 0 && locations[0] != nil {
+		location = locations[0]
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "Обращение #%d [%s]\n\n", ticketID, supportAdminHeader(status, lastAdminName))
 	b.WriteString("Пользователь:\n")
@@ -399,7 +406,7 @@ func renderSupportCard(
 			}
 			until := "навсегда"
 			if user.BanExpiresAt != nil {
-				until = "до " + formatSupportTime(*user.BanExpiresAt)
+				until = "до " + formatSupportTime(*user.BanExpiresAt, location)
 			}
 			fmt.Fprintf(&b, "• Статус: ЗАБЛОКИРОВАН (причина: %s, %s)\n",
 				html.EscapeString(reason), html.EscapeString(until))
@@ -419,7 +426,7 @@ func renderSupportCard(
 	} else {
 		fmt.Fprintf(&b, "• Telegram: ID: %d\n", telegramID)
 	}
-	fmt.Fprintf(&b, "• Создано: %s\n", formatSupportTime(createdAt))
+	fmt.Fprintf(&b, "• Создано: %s\n", formatSupportTime(createdAt, location))
 	fmt.Fprintf(&b, "\nСообщение:\n%s", html.EscapeString(strings.TrimSpace(messageText)))
 
 	if strings.TrimSpace(lastAdminText) != "" {
@@ -438,7 +445,7 @@ func renderSupportCard(
 	return b.String()
 }
 
-func formatSupportCard(ticket *api.SupportTicketDetails) string {
+func formatSupportCard(ticket *api.SupportTicketDetails, locations ...*time.Location) string {
 	if ticket == nil {
 		return ""
 	}
@@ -469,6 +476,7 @@ func formatSupportCard(ticket *api.SupportTicketDetails) string {
 		derefString(ticket.LastAdminName),
 		lastAdminText,
 		lastDelivered,
+		locations...,
 	)
 }
 
@@ -483,11 +491,11 @@ func supportRoleLabel(role string) string {
 	}
 }
 
-func formatSupportTime(value time.Time) string {
+func formatSupportTime(value time.Time, location *time.Location) string {
 	if value.IsZero() {
 		return "неизвестно"
 	}
-	return value.UTC().Format("02.01.2006 15:04 UTC")
+	return tz.FormatDateTime(value, location)
 }
 
 func supportAdminErrorMessage(err error) string {

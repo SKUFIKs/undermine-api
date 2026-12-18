@@ -49,6 +49,11 @@ type UserStatistics struct {
 	Deaths   int   `json:"deaths"`
 }
 
+// BotConfig is the runtime configuration exposed by the internal bot API.
+type BotConfig struct {
+	TimeZone string `json:"timeZone"`
+}
+
 // errorEnvelope mirrors the unified error contract of UnderMineApi.
 type errorEnvelope struct {
 	Status    int    `json:"status"`

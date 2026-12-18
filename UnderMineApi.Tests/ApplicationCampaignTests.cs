@@ -138,6 +138,30 @@ public sealed class ApplicationCampaignTests
     }
 
     [Fact]
+    public async Task DeleteQuestion_WithoutAnswersHardDeletesAndAuditsDelete()
+    {
+        using var env = new ApplicationTestEnvironment();
+        var campaign = await env.SeedCampaignAsync(status: ApplicationCampaignStatuses.Draft);
+        var keep = await env.SeedQuestionAsync(campaign, "Keep", ApplicationQuestionTypes.Text, "{}", sortOrder: 0);
+        var question = await env.SeedQuestionAsync(campaign, "Remove me", ApplicationQuestionTypes.Text, "{}", sortOrder: 1);
+
+        var deleted = await env.Campaigns.DeleteQuestionAsync(campaign.Id, question.Id, "admin");
+
+        Assert.NotNull(deleted);
+        Assert.Equal(question.Id, deleted.Id);
+        Assert.True(deleted.Deleted);
+        Assert.False(deleted.Deactivated);
+        Assert.False(deleted.HasAnswers);
+        Assert.False(await env.Context.ApplicationQuestions.AsNoTracking().AnyAsync(q => q.Id == question.Id));
+        Assert.True(await env.Context.ApplicationQuestions.AsNoTracking().AnyAsync(q => q.Id == keep.Id));
+
+        var audit = await env.Context.AdminAudits.AsNoTracking()
+            .SingleAsync(a => a.Action == "delete_application_question" && a.TargetId == question.Id);
+        Assert.Equal("application_question", audit.TargetType);
+        Assert.Contains("hasAnswers=false", audit.Details ?? string.Empty);
+    }
+
+    [Fact]
     public async Task DeleteQuestion_WithAnswersDeactivatesAndPreservesSnapshot()
     {
         using var env = new ApplicationTestEnvironment();
@@ -165,7 +189,10 @@ public sealed class ApplicationCampaignTests
         await env.Context.SaveChangesAsync();
 
         var deleted = await env.Campaigns.DeleteQuestionAsync(campaign.Id, question.Id, "admin");
-        Assert.True(deleted);
+        Assert.NotNull(deleted);
+        Assert.False(deleted.Deleted);
+        Assert.True(deleted.Deactivated);
+        Assert.True(deleted.HasAnswers);
 
         var stored = await env.Context.ApplicationQuestions.AsNoTracking()
             .SingleAsync(q => q.Id == question.Id);
@@ -173,5 +200,19 @@ public sealed class ApplicationCampaignTests
         var answer = await env.Context.ApplicationAnswers.AsNoTracking().SingleAsync();
         Assert.Equal(question.Id, answer.QuestionId);
         Assert.Equal("secret answer", answer.AnswerText);
+
+        var details = await env.Campaigns.GetCampaignAsync(campaign.Id);
+        var dto = Assert.Single(details!.Questions!);
+        Assert.False(dto.IsActive);
+        Assert.Equal(1, dto.AnswerCount);
+        Assert.True(dto.HasAnswers);
+
+        var restored = await env.Campaigns.RestoreQuestionAsync(campaign.Id, question.Id, "admin");
+        Assert.NotNull(restored);
+        Assert.True(restored.IsActive);
+        Assert.True(restored.HasAnswers);
+        var audit = await env.Context.AdminAudits.AsNoTracking()
+            .SingleAsync(a => a.Action == "restore_application_question" && a.TargetId == question.Id);
+        Assert.Equal("application_question", audit.TargetType);
     }
 }

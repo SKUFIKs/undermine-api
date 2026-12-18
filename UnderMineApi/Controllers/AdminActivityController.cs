@@ -6,6 +6,7 @@ using UnderMineApi.Data;
 using UnderMineApi.DTOs;
 using UnderMineApi.Extensions;
 using UnderMineApi.Models;
+using UnderMineApi.Services;
 using UnderMineApi.Services.Security;
 
 namespace UnderMineApi.Controllers;
@@ -21,10 +22,12 @@ namespace UnderMineApi.Controllers;
 public class AdminActivityController : ControllerBase
 {
     private readonly AppDbContext _context;
+    private readonly ConfigCacheService? _cache;
 
-    public AdminActivityController(AppDbContext context)
+    public AdminActivityController(AppDbContext context, ConfigCacheService? cache = null)
     {
         _context = context;
+        _cache = cache;
     }
 
     /// <summary>
@@ -107,7 +110,8 @@ public class AdminActivityController : ControllerBase
             })
             .ToListAsync(ct);
 
-        var todayStart = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero).ToUnixTimeSeconds();
+        var zone = TimeZoneResolver.Resolve(_cache?.TimeZoneId);
+        var todayStart = TimeZoneResolver.StartOfDayUnix(now, zone);
         var weekStart = now.AddDays(-7).ToUnixTimeSeconds();
 
         var todayCount = await filtered.CountAsync(a => a.CreatedAt >= todayStart, ct);

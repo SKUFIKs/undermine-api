@@ -25,6 +25,7 @@ namespace UnderMineApi.Services
         public virtual bool AccessGateProtectDownloads { get; set; } = true;
         public virtual bool AccessGateProtectCleanArchives { get; set; } = true;
         public virtual string AccessGateMessage { get; set; } = AccessGateDefaults.DefaultMessage;
+        public virtual string TimeZoneId { get; set; } = TimeZoneDefaults.DefaultTimeZoneId;
         public ConfigCacheService(IServiceScopeFactory scopeFactory, ILogger<ConfigCacheService> logger, IConnectionMultiplexer? redis = null)
         {
             _scopeFactory = scopeFactory;
@@ -71,6 +72,8 @@ namespace UnderMineApi.Services
                     AccessGateMessage =
                         settings.FirstOrDefault(s => s.Key == AccessGateDefaults.MessageSettingKey)?.Value
                         ?? AccessGateDefaults.DefaultMessage;
+                    TimeZoneId = TimeZoneResolver.NormalizeOrDefault(
+                        settings.FirstOrDefault(s => s.Key == TimeZoneDefaults.SettingKey)?.Value);
                     CachedDownloadArtifacts = await dbContext.ClientDownloadArtifacts
                         .AsNoTracking()
                         .OrderBy(a => a.SortOrder)

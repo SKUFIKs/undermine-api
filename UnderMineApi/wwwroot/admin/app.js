@@ -44,6 +44,7 @@ let applicationsSearchTimer = null;
 let currentQuestionsCampaign = null;
 let currentQuestions = [];
 let editingQuestionId = null;
+let questionsModalNotice = null;
 let accessGrantsPage = 1;
 let accessGrantsTotalPages = 0;
 const accessGrantsPageSize = 20;
@@ -69,6 +70,10 @@ let chatServersLoaded = false;
 let myPermissions = new Set();
 let myRole = '';
 let isAdmin = false;
+// Display time zone configured in the API (global_settings["TimeZone"]). All dates in the
+// panel are formatted in this zone rather than the browser's local zone so every admin sees
+// the same wall-clock time as the Telegram bot and the API messages.
+let currentTimeZone = 'Asia/Yekaterinburg';
 
 function can(permission) {
     return isAdmin || myPermissions.has(permission);
@@ -209,16 +214,57 @@ function val(id) {
     return el ? String(el.value || '').trim() : '';
 }
 
+function tzDate(value) {
+    if (value === null || value === undefined || value === '') return null;
+    let d;
+    if (value instanceof Date) {
+        d = value;
+    } else if (typeof value === 'number') {
+        d = new Date(value);
+    } else {
+        d = new Date(String(value).replace(/(\.\d{3})\d+/, '$1'));
+    }
+    return isNaN(d.getTime()) ? null : d;
+}
+
+function fmtInZone(date, options) {
+    if (!date || isNaN(date.getTime())) return '';
+    const opts = options || {};
+    if (currentTimeZone) {
+        try {
+            return new Intl.DateTimeFormat('ru-RU', { ...opts, timeZone: currentTimeZone })
+                .format(date)
+                .replace(',', '');
+        } catch {
+            // Invalid/unsupported zone: fall back to the browser zone below.
+        }
+    }
+    return new Intl.DateTimeFormat('ru-RU', opts).format(date).replace(',', '');
+}
+
+function fmtDateTime(date, withSeconds) {
+    const options = {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+    };
+    if (withSeconds) options.second = '2-digit';
+    return fmtInZone(date, options);
+}
+
 function fmtDate(unixSeconds) {
     if (!unixSeconds) return 'Never';
-    const d = new Date(Number(unixSeconds) * 1000);
-    return isNaN(d.getTime()) ? 'Never' : d.toLocaleString();
+    const d = tzDate(Number(unixSeconds) * 1000);
+    return d ? fmtDateTime(d) : 'Never';
 }
 
 function fmtMillis(value) {
     if (!value) return '-';
-    const d = new Date(Number(value));
-    return isNaN(d.getTime()) ? '-' : d.toLocaleString();
+    const d = tzDate(Number(value));
+    return d ? fmtDateTime(d, true) : '-';
 }
 
 function fmtBanExpiry(unixSeconds) {
@@ -261,14 +307,14 @@ function fmtSpeed(bytesPerSecond) {
 // so normalize before parsing to stay safe across browsers.
 function fmtLogTime(value) {
     if (!value) return '';
-    const d = new Date(String(value).replace(/(\.\d{3})\d+/, '$1'));
-    return isNaN(d.getTime()) ? '' : d.toLocaleString();
+    const d = tzDate(String(value));
+    return d ? fmtDateTime(d, true) : '';
 }
 
 function fmtTimestamp(value) {
     if (!value) return '—';
-    const d = new Date(String(value).replace(/(\.\d{3})\d+/, '$1'));
-    return isNaN(d.getTime()) ? '—' : d.toLocaleString();
+    const d = tzDate(String(value));
+    return d ? fmtDateTime(d, true) : '—';
 }
 
 // ---------- toast notifications ----------
@@ -342,7 +388,8 @@ const API_ERROR_TEXT = {
     'GITHUB_RATE_LIMITED': 'GitHub API rate limit exceeded. Try again later.',
     'GITHUB_TIMEOUT': 'GitHub API request timed out. Try again later.',
     'GITHUB_UNAVAILABLE': 'Could not reach GitHub Releases.',
-    'GITHUB_INVALID_RESPONSE': 'GitHub Releases returned an unexpected response.'
+    'GITHUB_INVALID_RESPONSE': 'GitHub Releases returned an unexpected response.',
+    'INVALID_TIME_ZONE': 'Unknown time zone. Use an IANA id such as Asia/Yekaterinburg.'
 };
 
 function friendlyError(message) {
@@ -994,12 +1041,12 @@ function renderStatsChart(containerId, points, getValue, options) {
 }
 
 function fmtChartTime(value, spanMs) {
-    const date = new Date(value);
-    if (isNaN(date.getTime())) return '';
+    const date = tzDate(value);
+    if (!date) return '';
     if (spanMs > 2 * 86400000) {
-        return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        return fmtInZone(date, { month: 'short', day: 'numeric' });
     }
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return fmtInZone(date, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
 // ---------- presets ----------
@@ -3574,6 +3621,8 @@ async function copyCleanArchiveLink(button) {
 async function loadSettings() {
     if (!isAdmin) return;
 
+    await loadTimeZoneSettings();
+
     try {
         const data = await api('/admin/status/maintenance');
         document.getElementById('maintenance-toggle').checked = !!data.isMaintenance;
@@ -3584,6 +3633,60 @@ async function loadSettings() {
 
     await loadRolePermissions();
     await loadTelegramCommandAccess();
+}
+
+async function loadTimeZoneSettings() {
+    const select = document.getElementById('timezone-select');
+
+    try {
+        const data = await api('/admin/settings/timezone');
+        currentTimeZone = data.timeZone || currentTimeZone;
+        if (!select) return;
+
+        const options = data.options || [];
+        select.innerHTML = options.map(option =>
+            `<option value="${esc(option.id)}">${esc(option.label)}</option>`).join('');
+        if (!options.some(option => option.id === currentTimeZone)) {
+            select.insertAdjacentHTML('afterbegin',
+                `<option value="${esc(currentTimeZone)}">${esc(currentTimeZone)}</option>`);
+        }
+        select.value = currentTimeZone;
+    } catch (e) {
+        console.error(e);
+        if (select) {
+            select.innerHTML = `<option value="${esc(currentTimeZone)}">${esc(currentTimeZone)}</option>`;
+        }
+    }
+}
+
+async function saveTimeZone() {
+    const select = document.getElementById('timezone-select');
+    const timeZone = select ? String(select.value || '').trim() : '';
+    if (!timeZone) {
+        toast('error', 'Choose a time zone first.');
+        return;
+    }
+
+    try {
+        const data = await api('/admin/settings/timezone', {
+            method: 'PUT',
+            body: JSON.stringify({ timeZone })
+        });
+        currentTimeZone = data.timeZone || timeZone;
+        toast('success', `Time zone saved: ${currentTimeZone}`);
+        await loadPage(currentPage);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function loadPublicTimeZone() {
+    try {
+        const data = await api('/timezone');
+        if (data && data.timeZone) currentTimeZone = data.timeZone;
+    } catch (e) {
+        console.warn('Failed to load time zone:', e);
+    }
 }
 
 async function loadRolePermissions() {
@@ -4070,18 +4173,81 @@ async function viewReportFile(el) {
 
 function toDateTimeLocal(value) {
     if (!value) return '';
-    const d = new Date(String(value).replace(/(\.\d{3})\d+/, '$1'));
-    if (isNaN(d.getTime())) return '';
-    const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
-    return local.toISOString().slice(0, 16);
+    const d = tzDate(String(value));
+    if (!d) return '';
+    const parts = zonedParts(d);
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+function zonedParts(date) {
+    const options = {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23'
+    };
+    let formatter;
+    try {
+        formatter = new Intl.DateTimeFormat('en-CA', currentTimeZone
+            ? { ...options, timeZone: currentTimeZone }
+            : options);
+    } catch {
+        formatter = new Intl.DateTimeFormat('en-CA', options);
+    }
+
+    const result = {};
+    for (const part of formatter.formatToParts(date)) {
+        if (part.type !== 'literal') result[part.type] = part.value;
+    }
+    return result;
+}
+
+// Converts a datetime-local wall-clock value (YYYY-MM-DDTHH:mm[:ss]) interpreted in
+// currentTimeZone to a real Date instant. Handles DST boundaries by refining the offset once.
+function zonedWallTimeToDate(raw) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(raw || '').trim());
+    if (!match) throw new Error('Invalid date/time value.');
+
+    const [, year, month, day, hour, minute, second = '00'] = match;
+    const guess = Date.UTC(
+        Number(year),
+        Number(month) - 1,
+        Number(day),
+        Number(hour),
+        Number(minute),
+        Number(second));
+    if (!currentTimeZone) {
+        const direct = new Date(guess);
+        if (isNaN(direct.getTime())) throw new Error('Invalid date/time value.');
+        return direct;
+    }
+
+    const offsetAt = (millis) => {
+        const parts = zonedParts(new Date(millis));
+        const asUtc = Date.UTC(
+            Number(parts.year),
+            Number(parts.month) - 1,
+            Number(parts.day),
+            Number(parts.hour),
+            Number(parts.minute),
+            Number(parts.second));
+        return asUtc - Math.floor(millis / 1000) * 1000;
+    };
+
+    let instant = guess - offsetAt(guess);
+    instant = guess - offsetAt(instant);
+    const result = new Date(instant);
+    if (isNaN(result.getTime())) throw new Error('Invalid date/time value.');
+    return result;
 }
 
 function parseDateTimeInput(id) {
     const raw = val(id);
     if (!raw) return null;
-    const d = new Date(raw);
-    if (isNaN(d.getTime())) throw new Error('Invalid date/time value.');
-    return d.toISOString();
+    return zonedWallTimeToDate(raw).toISOString();
 }
 
 function optionalNumber(id) {
@@ -4325,15 +4491,45 @@ async function saveCampaignStatus(id) {
     }
 }
 
-async function manageApplicationQuestions(campaignId) {
+async function manageApplicationQuestions(campaignId, notice = null) {
     try {
         currentQuestionsCampaign = await api(`/admin/applications/campaigns/${campaignId}`);
         currentQuestions = currentQuestionsCampaign.questions || [];
         editingQuestionId = null;
+        questionsModalNotice = notice;
         renderQuestionsModal();
     } catch (e) {
-        toast('error', e.message);
+        setQuestionsModalNotice('error', e.message);
     }
+}
+
+function questionsNoticeMarkup() {
+    if (!questionsModalNotice) return '';
+    const type = questionsModalNotice.type || 'info';
+    return `<div id="questions-modal-notice" class="modal-notice modal-notice-${esc(type)}" role="alert">${esc(questionsModalNotice.text)}</div>`;
+}
+
+function setQuestionsModalNotice(type, text) {
+    questionsModalNotice = text ? { type, text } : null;
+    const host = document.querySelector('#modal-body .wide-dialog');
+    if (!host) {
+        if (text && type === 'error') toast('error', text);
+        return;
+    }
+
+    let el = document.getElementById('questions-modal-notice');
+    if (!questionsModalNotice) {
+        if (el) el.remove();
+        return;
+    }
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'questions-modal-notice';
+        el.setAttribute('role', 'alert');
+        host.insertBefore(el, host.firstChild);
+    }
+    el.className = `modal-notice modal-notice-${questionsModalNotice.type}`;
+    el.textContent = questionsModalNotice.text;
 }
 
 function renderQuestionsModal() {
@@ -4347,19 +4543,27 @@ function renderQuestionsModal() {
     const optionsText = (cfg.options || []).map(o => `${o.value}|${o.label}`).join('\n');
     const canManage = can('applications.manage');
     const list = currentQuestions.length
-        ? currentQuestions.map((item, index) => `
-            <div class="question-card">
+        ? currentQuestions.map((item, index) => {
+            const hasAnswers = !!item.hasAnswers || Number(item.answerCount || 0) > 0;
+            const badge = item.isActive
+                ? '<span class="question-badge question-badge-active">Активен</span>'
+                : `<span class="question-badge question-badge-hidden">${hasAnswers ? 'Скрыт (есть ответы)' : 'Скрыт'}</span>`;
+            return `
+            <div class="question-card${item.isActive ? '' : ' is-hidden'}">
                 <div class="question-card-main">
-                    <strong>${index + 1}. ${esc(item.title)}</strong>
-                    <small>${esc(item.questionType)} · ${item.isRequired ? 'required' : 'optional'} · ${item.isActive ? 'active' : 'inactive'} · sort ${item.sortOrder}</small>
+                    <strong>${index + 1}. ${esc(item.title)} ${badge}</strong>
+                    <small>${esc(item.questionType)} · ${item.isRequired ? 'обязательный' : 'необязательный'} · sort ${item.sortOrder}${hasAnswers ? ` · ответов: ${Number(item.answerCount || 0) || 'есть'}` : ''}</small>
                 </div>
                 ${canManage ? `<div class="question-card-actions">
                     <button class="btn btn-sm" data-action="question-move-up" data-index="${index}" ${index === 0 ? 'disabled' : ''}>↑</button>
                     <button class="btn btn-sm" data-action="question-move-down" data-index="${index}" ${index === currentQuestions.length - 1 ? 'disabled' : ''}>↓</button>
                     <button class="btn btn-sm" data-action="edit-application-question" data-id="${item.id}">Edit</button>
-                    <button class="btn btn-sm btn-danger" data-action="delete-application-question" data-id="${item.id}">Delete</button>
+                    ${item.isActive
+                        ? `<button class="btn btn-sm btn-danger" data-action="delete-application-question" data-id="${item.id}" title="${hasAnswers ? 'Будет скрыт: на вопрос уже есть ответы' : ''}">Удалить</button>`
+                        : `<button class="btn btn-sm" data-action="restore-application-question" data-id="${item.id}">Вернуть</button>`}
                 </div>` : ''}
-            </div>`).join('')
+            </div>`;
+        }).join('')
         : '<p class="muted">No questions yet.</p>';
 
     const editor = canManage ? `
@@ -4397,6 +4601,7 @@ function renderQuestionsModal() {
 
     showModal(`
         <div class="wide-dialog">
+            ${questionsNoticeMarkup()}
             <h3>Questions — ${esc(c.title)}</h3>
             <div class="application-modal-actions">
                 <button class="btn" data-action="back-to-campaigns">← Back to campaigns</button>
@@ -4423,6 +4628,7 @@ function updateQuestionConfigFields() {
 
 function editApplicationQuestion(id) {
     editingQuestionId = Number(id);
+    questionsModalNotice = null;
     renderQuestionsModal();
 }
 
@@ -4467,21 +4673,51 @@ async function saveApplicationQuestion(campaignId, questionId) {
             ? `/admin/applications/campaigns/${campaignId}/questions/${questionId}`
             : `/admin/applications/campaigns/${campaignId}/questions`;
         await api(url, { method: questionId ? 'PUT' : 'POST', body: JSON.stringify(body) });
-        toast('success', questionId ? 'Question updated' : 'Question added');
-        await manageApplicationQuestions(campaignId);
+        await manageApplicationQuestions(campaignId, {
+            type: 'success',
+            text: questionId ? 'Вопрос обновлён.' : 'Вопрос добавлен.'
+        });
     } catch (e) {
-        toast('error', e.message);
+        setQuestionsModalNotice('error', e.message);
     }
 }
 
 async function deleteApplicationQuestion(campaignId, questionId) {
-    if (!confirm(`Delete question #${questionId}? Questions with existing answers are deactivated instead.`)) return;
+    if (!confirm(`Удалить вопрос #${questionId}? Если на него уже есть ответы, вопрос будет скрыт (is_active=false), а ответы сохранятся.`)) return;
     try {
-        await api(`/admin/applications/campaigns/${campaignId}/questions/${questionId}`, { method: 'DELETE' });
-        toast('success', 'Question removed');
-        await manageApplicationQuestions(campaignId);
+        const result = await api(`/admin/applications/campaigns/${campaignId}/questions/${questionId}`, { method: 'DELETE' });
+        const deactivated = !!(result && (result.deactivated || result.hasAnswers));
+        if (deactivated) {
+            const question = currentQuestions.find(item => Number(item.id) === Number(questionId));
+            if (question) {
+                question.isActive = false;
+                question.hasAnswers = true;
+                question.answerCount = Math.max(1, Number(question.answerCount || 0));
+            }
+        } else {
+            currentQuestions = currentQuestions.filter(item => Number(item.id) !== Number(questionId));
+            if (Number(editingQuestionId) === Number(questionId)) editingQuestionId = null;
+        }
+        const notice = deactivated
+            ? { type: 'info', text: 'На вопрос уже есть ответы в заявках — вопрос скрыт (is_active=false) и больше не показывается игрокам. Ответы сохранены.' }
+            : { type: 'success', text: 'Вопрос удалён.' };
+        questionsModalNotice = notice;
+        renderQuestionsModal();
+        await manageApplicationQuestions(campaignId, notice);
     } catch (e) {
-        toast('error', e.message);
+        setQuestionsModalNotice('error', e.message);
+    }
+}
+
+async function restoreApplicationQuestion(campaignId, questionId) {
+    try {
+        await api(`/admin/applications/campaigns/${campaignId}/questions/${questionId}/restore`, { method: 'POST' });
+        await manageApplicationQuestions(campaignId, {
+            type: 'success',
+            text: 'Вопрос снова активен.'
+        });
+    } catch (e) {
+        setQuestionsModalNotice('error', e.message);
     }
 }
 
@@ -4498,7 +4734,7 @@ async function moveApplicationQuestion(campaignId, index, delta) {
         });
         await manageApplicationQuestions(campaignId);
     } catch (e) {
-        toast('error', e.message);
+        setQuestionsModalNotice('error', e.message);
     }
 }
 
@@ -4855,6 +5091,7 @@ function closeModal() {
     stopBuildLogRefresh();
     closeEditorRowMenu();
     modal.classList.remove('active', 'editor', 'logs');
+    questionsModalNotice = null;
     editorDirty = false;
     editorBuild = null;
     editorFiles = [];
@@ -4958,21 +5195,24 @@ async function viewUser(id) {
 }
 
 function toDateInputValue(date) {
-    const pad = value => String(value).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    const parts = zonedParts(date);
+    return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 function toTimeInputValue(date) {
-    const pad = value => String(value).padStart(2, '0');
-    return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const parts = zonedParts(date);
+    return `${parts.hour}:${parts.minute}`;
 }
 
 function banExpiryDate() {
     const date = val('ban-date');
     const time = val('ban-time');
     if (!date || !time) return null;
-    const parsed = new Date(`${date}T${time}:00`);
-    return isNaN(parsed.getTime()) ? null : parsed;
+    try {
+        return zonedWallTimeToDate(`${date}T${time}:00`);
+    } catch {
+        return null;
+    }
 }
 
 function fmtRemaining(ms) {
@@ -5026,7 +5266,7 @@ function syncBanForm() {
         } else if (expiry.getTime() <= Date.now()) {
             preview.textContent = 'The end date and time must be in the future.';
         } else {
-            preview.textContent = `Until ${expiry.toLocaleString()} · in ${fmtRemaining(expiry.getTime() - Date.now())}`;
+            preview.textContent = `Until ${fmtDateTime(expiry)} · in ${fmtRemaining(expiry.getTime() - Date.now())}`;
         }
     }
 
@@ -5424,6 +5664,8 @@ document.getElementById('maintenance-toggle').addEventListener('change', async (
     }
 });
 
+document.getElementById('timezone-save-btn')?.addEventListener('click', saveTimeZone);
+
 document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type="submit"]');
@@ -5440,6 +5682,7 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
             logout();
             throw new Error('This account has no access to the admin panel.');
         }
+        await loadPublicTimeZone();
         showScreen('main');
         selectPage('dashboard');
         loadPage('dashboard');
@@ -5526,6 +5769,9 @@ document.addEventListener('click', (event) => {
         case 'edit-application-question': editApplicationQuestion(Number(button.dataset.id)); break;
         case 'cancel-edit-question': editingQuestionId = null; renderQuestionsModal(); break;
         case 'delete-application-question': deleteApplicationQuestion(
+            currentQuestionsCampaign.id,
+            Number(button.dataset.id)); break;
+        case 'restore-application-question': restoreApplicationQuestion(
             currentQuestionsCampaign.id,
             Number(button.dataset.id)); break;
         case 'question-move-up': moveApplicationQuestion(currentQuestionsCampaign.id, Number(button.dataset.index), -1); break;
@@ -5886,6 +6132,7 @@ async function boot() {
             logout();
             return;
         }
+        await loadPublicTimeZone();
         showScreen('main');
         selectPage('dashboard');
         loadPage('dashboard');

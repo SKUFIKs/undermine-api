@@ -12,6 +12,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/tz"
 )
 
 const adminChatPageSize = 15
@@ -222,8 +223,7 @@ func (h *Handler) adminChatScreen(response *api.AdminChatResponse, serverName st
 		b.WriteString("\n…")
 	}
 	b.WriteString("\n\nОбновлено: ")
-	b.WriteString(h.now().UTC().Format("15:04:05"))
-	b.WriteString(" UTC")
+	b.WriteString(tz.FormatClock(h.now(), h.location()))
 
 	serverID := int64(0)
 	if len(response.Servers) > 0 {

@@ -110,7 +110,10 @@ public sealed class ApplicationCampaignService
                 a => a.CampaignId == id && a.Status == ApplicationStatuses.Approved,
                 cancellationToken);
 
-        return ToDto(campaign, total, approved, includeQuestions: true);
+        var answerCounts = await GetAnswerCountsAsync(
+            campaign.Questions.Select(q => q.Id),
+            cancellationToken);
+        return ToDto(campaign, total, approved, includeQuestions: true, answerCounts);
     }
 
     public async Task<ApplicationCampaignDto> CreateCampaignAsync(
@@ -386,7 +389,12 @@ public sealed class ApplicationCampaignService
             .ThenBy(q => q.Id)
             .ToListAsync(cancellationToken);
 
-        return questions.Select(ToQuestionDto).ToList();
+        var answerCounts = await GetAnswerCountsAsync(
+            questions.Select(q => q.Id),
+            cancellationToken);
+        return questions
+            .Select(q => ToQuestionDto(q, answerCounts.GetValueOrDefault(q.Id)))
+            .ToList();
     }
 
     public async Task<ApplicationQuestionDto> CreateQuestionAsync(
@@ -432,7 +440,7 @@ public sealed class ApplicationCampaignService
             $"campaignId={campaignId}; type={type}; sortOrder={sortOrder}; required={(question.IsRequired ? "true" : "false")}; active={(question.IsActive ? "true" : "false")}",
             cancellationToken);
 
-        return ToQuestionDto(question, config);
+        return ToQuestionDto(question, config, answerCount: 0);
     }
 
     public async Task<ApplicationQuestionDto?> UpdateQuestionAsync(
@@ -489,10 +497,10 @@ public sealed class ApplicationCampaignService
             $"campaignId={campaignId}; type={type}; sortOrder={sortOrder}; required={(question.IsRequired ? "true" : "false")}; active={(question.IsActive ? "true" : "false")}",
             cancellationToken);
 
-        return ToQuestionDto(question, config);
+        return ToQuestionDto(question, config, answerCount: 0);
     }
 
-    public async Task<bool> DeleteQuestionAsync(
+    public async Task<ApplicationQuestionDeleteResultDto?> DeleteQuestionAsync(
         long campaignId,
         long questionId,
         string actor,
@@ -506,7 +514,7 @@ public sealed class ApplicationCampaignService
         var question = await _context.ApplicationQuestions
             .FirstOrDefaultAsync(q => q.Id == questionId && q.CampaignId == campaignId, cancellationToken);
         if (question == null)
-            return false;
+            return null;
 
         if (question.IsActive)
         {
@@ -539,7 +547,49 @@ public sealed class ApplicationCampaignService
             questionId,
             $"campaignId={campaignId}; hasAnswers={(hasAnswers ? "true" : "false")}",
             cancellationToken);
-        return true;
+        return new ApplicationQuestionDeleteResultDto
+        {
+            Id = questionId,
+            Deleted = !hasAnswers,
+            Deactivated = hasAnswers,
+            HasAnswers = hasAnswers,
+            Message = hasAnswers
+                ? "Question has existing answers and was hidden instead of deleted."
+                : "Question deleted."
+        };
+    }
+
+    public async Task<ApplicationQuestionDto?> RestoreQuestionAsync(
+        long campaignId,
+        long questionId,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        var campaign = await _context.ApplicationCampaigns
+            .FirstOrDefaultAsync(c => c.Id == campaignId, cancellationToken)
+            ?? throw CampaignNotFound();
+        EnsureNotArchived(campaign);
+
+        var question = await _context.ApplicationQuestions
+            .FirstOrDefaultAsync(q => q.Id == questionId && q.CampaignId == campaignId, cancellationToken);
+        if (question == null)
+            return null;
+
+        question.IsActive = true;
+        campaign.UpdatedAt = DateTimeOffset.UtcNow;
+        await _context.SaveChangesAsync(cancellationToken);
+
+        await AuditAsync(
+            NormalizeActor(actor),
+            "restore_application_question",
+            questionId,
+            $"campaignId={campaignId}",
+            cancellationToken);
+
+        var answerCount = await _context.ApplicationAnswers
+            .AsNoTracking()
+            .CountAsync(a => a.QuestionId == questionId, cancellationToken);
+        return ToQuestionDto(question, answerCount);
     }
 
     public async Task<List<ApplicationQuestionDto>> ReorderQuestionsAsync(
@@ -584,10 +634,13 @@ public sealed class ApplicationCampaignService
             $"count={questions.Count}",
             cancellationToken);
 
+        var answerCounts = await GetAnswerCountsAsync(
+            questions.Select(q => q.Id),
+            cancellationToken);
         return questions
             .OrderBy(q => q.SortOrder)
             .ThenBy(q => q.Id)
-            .Select(ToQuestionDto)
+            .Select(q => ToQuestionDto(q, answerCounts.GetValueOrDefault(q.Id)))
             .ToList();
     }
 
@@ -765,7 +818,8 @@ public sealed class ApplicationCampaignService
         ApplicationCampaign campaign,
         int applicationCount,
         int approvedCount,
-        bool includeQuestions) => new()
+        bool includeQuestions,
+        IReadOnlyDictionary<long, int>? answerCounts = null) => new()
     {
         Id = campaign.Id,
         Slug = campaign.Slug,
@@ -792,19 +846,41 @@ public sealed class ApplicationCampaignService
             ? (campaign.Questions ?? new())
                 .OrderBy(q => q.SortOrder)
                 .ThenBy(q => q.Id)
-                .Select(ToQuestionDto)
+                .Select(q => ToQuestionDto(
+                    q,
+                    answerCounts != null && answerCounts.TryGetValue(q.Id, out var count) ? count : 0))
                 .ToList()
             : null
     };
 
-    private static ApplicationQuestionDto ToQuestionDto(ApplicationQuestion question) =>
-        ToQuestionDto(
-            question,
-            ApplicationAnswerValidator.ParseConfig(question.ConfigJson));
+    private async Task<Dictionary<long, int>> GetAnswerCountsAsync(
+        IEnumerable<long> questionIds,
+        CancellationToken cancellationToken)
+    {
+        var ids = questionIds.Distinct().ToList();
+        if (ids.Count == 0)
+            return new Dictionary<long, int>();
+
+        return await _context.ApplicationAnswers
+            .AsNoTracking()
+            .Where(a => a.QuestionId.HasValue && ids.Contains(a.QuestionId.Value))
+            .GroupBy(a => a.QuestionId!.Value)
+            .Select(g => new { QuestionId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(item => item.QuestionId, item => item.Count, cancellationToken);
+    }
 
     private static ApplicationQuestionDto ToQuestionDto(
         ApplicationQuestion question,
-        ApplicationQuestionConfigDto config) => new()
+        int answerCount) =>
+        ToQuestionDto(
+            question,
+            ApplicationAnswerValidator.ParseConfig(question.ConfigJson),
+            answerCount);
+
+    private static ApplicationQuestionDto ToQuestionDto(
+        ApplicationQuestion question,
+        ApplicationQuestionConfigDto config,
+        int answerCount = 0) => new()
     {
         Id = question.Id,
         CampaignId = question.CampaignId,
@@ -814,6 +890,7 @@ public sealed class ApplicationCampaignService
         QuestionType = question.QuestionType,
         IsRequired = question.IsRequired,
         IsActive = question.IsActive,
+        AnswerCount = answerCount,
         Config = config
     };
 

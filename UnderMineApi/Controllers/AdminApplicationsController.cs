@@ -203,8 +203,30 @@ public sealed class AdminApplicationsController : ControllerBase
     {
         try
         {
-            var deleted = await _campaigns.DeleteQuestionAsync(id, questionId, Actor, cancellationToken);
-            return deleted ? Ok(new { message = "Question removed." }) : NotFoundError("QUESTION_NOT_FOUND", "Application question not found.");
+            var result = await _campaigns.DeleteQuestionAsync(id, questionId, Actor, cancellationToken);
+            return result == null
+                ? NotFoundError("QUESTION_NOT_FOUND", "Application question not found.")
+                : Ok(result);
+        }
+        catch (ApplicationOperationException ex)
+        {
+            return Error(ex);
+        }
+    }
+
+    [HttpPost("campaigns/{id:long}/questions/{questionId:long}/restore")]
+    [Authorize(Policy = Permissions.ApplicationsManage)]
+    public async Task<IActionResult> RestoreQuestion(
+        long id,
+        long questionId,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var question = await _campaigns.RestoreQuestionAsync(id, questionId, Actor, cancellationToken);
+            return question == null
+                ? NotFoundError("QUESTION_NOT_FOUND", "Application question not found.")
+                : Ok(question);
         }
         catch (ApplicationOperationException ex)
         {

@@ -684,6 +684,20 @@
                         </div>
                     </div>
                     <div class="settings-group">
+                        <h3>Time zone</h3>
+                        <p class="hint">
+                            Controls how dates and times are displayed in the admin panel, the Telegram bot
+                            and the deterministic daily statistics. Database timestamps remain stored in UTC.
+                        </p>
+                        <div class="form-group">
+                            <label for="timezone-select">Display time zone</label>
+                            <select id="timezone-select"></select>
+                        </div>
+                        <div class="downloads-settings-actions">
+                            <button id="timezone-save-btn" class="btn btn-primary">Save time zone</button>
+                        </div>
+                    </div>
+                    <div class="settings-group">
                         <h3>Maintenance Mode <span id="maintenance-state" class="status status-active">OFF</span></h3>
                         <label class="toggle">
                             <input type="checkbox" id="maintenance-toggle">

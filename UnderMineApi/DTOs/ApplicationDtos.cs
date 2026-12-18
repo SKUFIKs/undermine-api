@@ -34,7 +34,18 @@ public sealed class ApplicationQuestionDto
     public string QuestionType { get; set; } = string.Empty;
     public bool IsRequired { get; set; }
     public bool IsActive { get; set; }
+    public int AnswerCount { get; set; }
+    public bool HasAnswers => AnswerCount > 0;
     public ApplicationQuestionConfigDto Config { get; set; } = new();
+}
+
+public sealed class ApplicationQuestionDeleteResultDto
+{
+    public long Id { get; set; }
+    public bool Deleted { get; set; }
+    public bool Deactivated { get; set; }
+    public bool HasAnswers { get; set; }
+    public string Message { get; set; } = string.Empty;
 }
 
 public sealed class ApplicationQuestionWriteDto

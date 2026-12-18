@@ -313,6 +313,7 @@ func (h *Handler) createSupportTicket(
 		"",
 		"",
 		true,
+		h.location(),
 	)
 
 	cardID, err := h.messenger.SendMessageWithOptions(ctx, h.supportGroupID, cardText, SupportMessageOptions{
@@ -394,7 +395,7 @@ func (h *Handler) appendSupportMessage(
 			h.sendSupportAttachmentToGroupWithPrefix(ctx, *response.GroupMessageID, input.attachment, "")
 		}
 		if response.Ticket != nil {
-			cardText := formatSupportCard(response.Ticket)
+			cardText := formatSupportCard(response.Ticket, h.location())
 			keyboard := supportAdminCardKeyboard(response.Ticket.ID, response.Ticket.Status)
 			if err := h.messenger.EditMessage(ctx, h.supportGroupID, *response.GroupMessageID, cardText, keyboard); err != nil &&
 				!strings.Contains(strings.ToLower(err.Error()), "message is not modified") {

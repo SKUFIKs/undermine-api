@@ -94,6 +94,17 @@ func (c *Client) GetUserByTelegramID(ctx context.Context, telegramID int64) (*Us
 	return &response, nil
 }
 
+// GetConfig returns the bot runtime configuration (notably the display time zone).
+func (c *Client) GetConfig(ctx context.Context) (*BotConfig, error) {
+	var response BotConfig
+	if err := c.do(ctx, http.MethodGet, "get_bot_config",
+		"/api/internal/v1/telegram/config", nil, &response); err != nil {
+		return nil, fmt.Errorf("get bot config: %w", err)
+	}
+
+	return &response, nil
+}
+
 // GetDownloads returns the public client download catalog for one Telegram account.
 func (c *Client) GetDownloads(ctx context.Context, telegramID int64) (*DownloadsResponse, error) {
 	var response DownloadsResponse

@@ -46,6 +46,6 @@ func (h *Handler) Profile(ctx context.Context, _ *bot.Bot, update *models.Update
 		return
 	}
 
-	h.sendWithKeyboard(ctx, message.Chat.ID, renderProfileText(profile),
+	h.sendWithKeyboard(ctx, message.Chat.ID, renderProfileText(profile, h.location()),
 		h.profileKeyboard(profile), commandProfile, "success")
 }

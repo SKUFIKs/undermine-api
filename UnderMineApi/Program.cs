@@ -191,6 +191,7 @@ try
     builder.Services.AddScoped<ApplicationCampaignService>();
     builder.Services.AddScoped<ApplicationService>();
     builder.Services.AddScoped<MaintenanceService>();
+    builder.Services.AddScoped<TimeZoneSettingsService>();
     builder.Services.AddSingleton<ServerAlertState>();
     builder.Services.AddScoped<InternalBotAuthFilter>();
     builder.Services.AddHostedService<TelegramVerificationCleanupService>();

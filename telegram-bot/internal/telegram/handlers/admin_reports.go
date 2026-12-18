@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-telegram/bot"
@@ -66,7 +67,7 @@ func (h *Handler) HandleAdminReportsCallback(
 			return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 		}
 		canManage := h.adminHasPermission(ctx, userID, "reports.manage")
-		return renderAdminReportCard(report, canManage)
+		return renderAdminReportCard(report, canManage, h.location())
 
 	case "st":
 		parts := strings.SplitN(arg, ":", 2)
@@ -97,7 +98,7 @@ func (h *Handler) HandleAdminReportsCallback(
 			return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 		}
 		h.observeAdmin("report_status", "success")
-		screen := renderAdminReportCard(updated, true)
+		screen := renderAdminReportCard(updated, true, h.location())
 		screen.AnswerText = "Статус отчёта обновлён."
 		return screen
 
@@ -236,11 +237,11 @@ func (h *Handler) handleAdminReportNoteMessage(
 		return
 	}
 	h.observeAdmin("report_note", "success")
-	screen := renderAdminReportCard(updated, true)
+	screen := renderAdminReportCard(updated, true, h.location())
 	h.sendWithKeyboard(ctx, message.Chat.ID, screen.Text, screen.Keyboard, commandReports, "success")
 }
 
-func renderAdminReportCard(report *api.AdminReportDetails, canManage bool) CallbackResult {
+func renderAdminReportCard(report *api.AdminReportDetails, canManage bool, location *time.Location) CallbackResult {
 	if report == nil {
 		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 	}
@@ -248,7 +249,7 @@ func renderAdminReportCard(report *api.AdminReportDetails, canManage bool) Callb
 	var b strings.Builder
 	fmt.Fprintf(&b, "Краш-репорт #%d [%s]\n", report.ID, escapeAdminText(report.Status, 20))
 	fmt.Fprintf(&b, "Тип: %s · Создан: %s\n",
-		adminKindLabel(report.Kind), formatAdminUnix(report.CreatedAt))
+		adminKindLabel(report.Kind), formatAdminUnix(report.CreatedAt, location))
 
 	if report.Username != nil && strings.TrimSpace(*report.Username) != "" {
 		fmt.Fprintf(&b, "Игрок: %s", escapeAdminText(*report.Username, 100))

@@ -22,7 +22,7 @@ public class AccountBanMiddleware
         _logger = logger;
     }
 
-    public async Task InvokeAsync(HttpContext context, IUserAccessService access)
+    public async Task InvokeAsync(HttpContext context, IUserAccessService access, ConfigCacheService cache)
     {
         if (!ShouldCheck(context))
         {
@@ -54,7 +54,7 @@ public class AccountBanMiddleware
         {
             await RejectAsync(
                 context, userId, StatusCodes.Status403Forbidden, "ACCOUNT_BANNED",
-                BuildBanMessage(snapshot.Ban), snapshot.Ban);
+                BuildBanMessage(snapshot.Ban, cache.TimeZoneId), snapshot.Ban);
             return;
         }
 
@@ -142,11 +142,12 @@ public class AccountBanMiddleware
         }, context.RequestAborted);
     }
 
-    private static string BuildBanMessage(BanStatus ban)
+    private static string BuildBanMessage(BanStatus ban, string? timeZoneId)
     {
+        var zone = TimeZoneResolver.Resolve(timeZoneId);
         var until = ban.ExpiresAt is null
             ? "permanently"
-            : $"until {DateTimeOffset.FromUnixTimeSeconds(ban.ExpiresAt.Value).UtcDateTime:u} UTC";
+            : $"until {TimeZoneResolver.FormatDateTime(ban.ExpiresAt.Value, zone)}";
 
         return string.IsNullOrWhiteSpace(ban.Reason)
             ? $"This account is banned {until}."
