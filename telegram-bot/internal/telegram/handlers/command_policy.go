@@ -16,6 +16,7 @@ var manageableBotCommands = map[string]struct{}{
 	"reports":     {},
 	"chat":        {},
 	"maintenance": {},
+	"apply":       {},
 }
 
 // IsManageableCommand reports whether key is a bot command whose access can be configured

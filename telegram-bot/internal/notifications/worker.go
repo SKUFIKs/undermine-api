@@ -128,7 +128,7 @@ func (w *Worker) processBatch(ctx context.Context, items []api.NotificationItem)
 			break
 		}
 
-		text, err := w.renderer.Render(item.EventType, item.Payload)
+		rendered, err := w.renderer.Render(item.EventType, item.Payload)
 		if err != nil {
 			code := "render_error"
 			if errors.Is(err, ErrUnknownEventType) {
@@ -152,7 +152,7 @@ func (w *Worker) processBatch(ctx context.Context, items []api.NotificationItem)
 			break
 		}
 
-		outcome := w.sender.Send(ctx, item.ChatID, text)
+		outcome := w.sender.Send(ctx, item.ChatID, rendered.Text, rendered.ReplyMarkup)
 		if ctx.Err() != nil && outcome.Outcome != "sent" {
 			break
 		}

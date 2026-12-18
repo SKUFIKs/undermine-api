@@ -15,6 +15,7 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 
 	collector := New()
 	collector.Command("start", "success")
+	collector.Command("apply", "success")
 	collector.Command("raw-command", "raw-result")
 	collector.DownloadsView("menu")
 	collector.DownloadsView("not-a-real-platform")
@@ -25,17 +26,22 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 	collector.Callback("notify", "open", "success")
 	collector.Callback("notify", "toggle", "success")
 	collector.Callback("adm", "rep", "success")
+	collector.Callback("app", "open", "success")
 	collector.SupportEvent("create", "success")
 	collector.SupportEvent("raw-secret", "something")
+	collector.ApplicationEvent("submit", "success")
+	collector.ApplicationEvent("raw-secret", "raw-result")
 	collector.AdminAction("ban", "success")
 	collector.AdminAction("raw-action", "raw-result")
 	collector.SetFSMActive(2)
 	collector.SetNotificationsWorkerEnabled(true)
 	collector.SetNotificationsWorkerHeartbeat(1_700_000_000)
 	collector.APIRequest("get_admin_me", "200")
+	collector.APIRequest("submit_application", "200")
 	collector.APIRequest("raw-endpoint", "500")
 	collector.APIDuration("get_admin_me", time.Second)
 	collector.Notification("server.down", "sent")
+	collector.Notification("application.approved", "sent")
 	collector.Notification("raw-secret", "raw-result")
 	collector.NotificationLag(2.5)
 	collector.NotificationLag(-1)
@@ -59,6 +65,7 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 		"undermine_tg_bot_callbacks_total",
 		"undermine_tg_bot_downloads_views_total",
 		"undermine_tg_bot_support_events_total",
+		"undermine_tg_bot_applications_events_total",
 		`action="create"`,
 		`result="success"`,
 		`action="open"`,
@@ -73,6 +80,8 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 		`module="notify"`,
 		`action="toggle"`,
 		`module="adm"`,
+		`module="app"`,
+		`command="apply"`,
 		`action="rep"`,
 		"undermine_tg_bot_admin_actions_total",
 		`action="ban"`,
@@ -80,12 +89,14 @@ func TestHealthAndMetricsHandlers(t *testing.T) {
 		"undermine_tg_bot_notifications_worker_enabled 1",
 		"undermine_tg_bot_notifications_worker_last_heartbeat_timestamp_seconds",
 		`endpoint="get_admin_me"`,
+		`endpoint="submit_application"`,
 		`endpoint="unknown"`,
 		"undermine_tg_bot_api_requests_total",
 		"undermine_tg_bot_api_duration_seconds",
 		"undermine_tg_bot_notifications_total",
 		"undermine_tg_bot_notification_lag_seconds",
 		`event_type="server.down"`,
+		`event_type="application.approved"`,
 		`result="sent"`,
 		`event_type="unknown"`,
 		"undermine_tg_bot_panics_total",

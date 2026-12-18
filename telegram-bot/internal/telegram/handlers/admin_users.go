@@ -164,6 +164,7 @@ func (h *Handler) HandleAdminUserCallback(
 		// Starting the admin FSM supersedes any active support FSM for this user so
 		// the ban reason can never be sent into a support ticket.
 		h.supportState.clearState(userID)
+		h.clearApplicationFSMForUser(userID)
 		h.adminFSM.Start(userID, adminFSMState{
 			Step:           adminFSMBanDuration,
 			TargetUserID:   card.UserID,

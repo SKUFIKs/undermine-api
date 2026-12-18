@@ -111,6 +111,8 @@ func (h *Handler) supportStartScreen(ctx context.Context, userID int64) Callback
 	if !h.supportEnabled() {
 		return CallbackResult{Text: supportUnavailableMessage, Result: "user_error"}
 	}
+	h.clearAdminFSMForUser(userID)
+	h.clearApplicationForOtherFlow(userID)
 
 	status, err := h.api.GetSupportStatus(ctx, userID)
 	if err != nil {
@@ -149,7 +151,6 @@ func (h *Handler) supportStartScreen(ctx context.Context, userID int64) Callback
 		}
 	}
 
-	h.clearAdminFSMForUser(userID)
 	h.supportState.setState(userID, supportFSMCreate, 0, h.supportFSMTTL, time.Now())
 	return CallbackResult{
 		Text: "Обращение в техподдержку UnderMine\n\n" +
@@ -182,6 +183,7 @@ func (h *Handler) HandleSupportCallback(
 			return CallbackResult{Text: supportUnavailableMessage, Result: "user_error"}
 		}
 		h.clearAdminFSMForUser(userID)
+		h.clearApplicationForOtherFlow(userID)
 		h.supportState.setState(userID, supportFSMAppend, ticketID, h.supportFSMTTL, time.Now())
 		text := fmt.Sprintf(
 			"Дополнение к обращению #%d\n\nОтправьте уточнение одним сообщением (от 5 до 2000 символов).\nПри необходимости прикрепите скриншот или файл с описанием в подписи.",
@@ -207,8 +209,7 @@ func (h *Handler) Cancel(ctx context.Context, _ *bot.Bot, update *models.Update)
 		return
 	}
 	if message.Chat.Type == models.ChatTypePrivate {
-		h.clearAdminFSMForUser(message.From.ID)
-		h.supportState.clearState(message.From.ID)
+		h.clearSupportAdminAndApplicationFSMs(message.From.ID)
 		h.send(ctx, message.Chat.ID, supportCancelDone, commandCancel, "success")
 		return
 	}
@@ -243,7 +244,7 @@ func (h *Handler) handleSupportMessage(ctx context.Context, b *bot.Bot, message 
 	}
 
 	if command, _ := parseCommand(message.Text); command == "/cancel" {
-		h.supportState.clearState(message.From.ID)
+		h.clearSupportAdminAndApplicationFSMs(message.From.ID)
 		h.send(ctx, message.Chat.ID, supportCancelDone, commandCancel, "success")
 		return true
 	}

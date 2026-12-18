@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-telegram/bot/models"
+
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
 )
@@ -94,11 +96,18 @@ func (f *fakeWorkerLimiter) Wait(_ context.Context, chatID int64) error {
 type fakeWorkerSender struct {
 	outcomes []SendOutcome
 	calls    []int64
+	markups  []*models.InlineKeyboardMarkup
 	cancel   context.CancelFunc
 }
 
-func (f *fakeWorkerSender) Send(_ context.Context, chatID int64, _ string) SendOutcome {
+func (f *fakeWorkerSender) Send(
+	_ context.Context,
+	chatID int64,
+	_ string,
+	replyMarkup *models.InlineKeyboardMarkup,
+) SendOutcome {
 	f.calls = append(f.calls, chatID)
+	f.markups = append(f.markups, replyMarkup)
 	outcome := SendOutcome{Outcome: "sent"}
 	if len(f.outcomes) > 0 {
 		outcome = f.outcomes[0]

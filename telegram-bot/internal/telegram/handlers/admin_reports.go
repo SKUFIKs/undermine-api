@@ -110,6 +110,7 @@ func (h *Handler) HandleAdminReportsCallback(
 			return CallbackResult{Text: adminDeniedText, Result: "user_error"}
 		}
 		h.supportState.clearState(userID)
+		h.clearApplicationFSMForUser(userID)
 		h.adminFSM.Start(userID, adminFSMState{
 			Step:     adminFSMReportNote,
 			ReportID: reportID,

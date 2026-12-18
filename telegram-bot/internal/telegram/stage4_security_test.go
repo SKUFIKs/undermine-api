@@ -30,6 +30,7 @@ func TestCommandForMetricAndLogCoverAllCommands(t *testing.T) {
 		{"/start", "start", "/start", ""},
 		{"/start link_super-secret", "start", "/start [redacted]", "super-secret"},
 		{"/download", "download", "/download", ""},
+		{"/apply", "apply", "/apply", ""},
 		{"/servers", "servers", "/servers", ""},
 		{"/profile", "profile", "/profile", ""},
 		{"/settings", "settings", "/settings", ""},
@@ -79,7 +80,7 @@ func TestChatScopeGuardMatrixForCommandsAndCallbacks(t *testing.T) {
 	}
 
 	privateCommands := []string{
-		"/start", "/start link_token", "/download", "/servers", "/profile", "/settings",
+		"/start", "/start link_token", "/download", "/apply", "/servers", "/profile", "/settings",
 		"/support", "/unlink", "/help", "/cancel", "/admin", "/user steve", "/reports",
 		"/chat", "/maintenance",
 	}
@@ -97,6 +98,9 @@ func TestChatScopeGuardMatrixForCommandsAndCallbacks(t *testing.T) {
 		"unlink:ask", "unlink:confirm", "unlink:cancel",
 		"adm:menu", "adm:rep:list:new:1", "adm:usr:search", "adm:ban:dur:1h",
 		"adm:fsm:cancel", "adm:chat:srv:7:1", "adm:mnt:view", "adm:dl:view",
+		"app:list", "app:open:2", "app:start:2", "app:ans:0:1", "app:tog:0:1",
+		"app:done:0", "app:back", "app:skip", "app:cancel", "app:submit",
+		"app:restart", "app:wd_ask:7", "app:wd_ok:7",
 	}
 	for _, data := range privateAllowedCallbacks {
 		cb := callbackUpdate(data)
@@ -170,6 +174,7 @@ func TestChatScopeGuardMatrixForCommandsAndCallbacks(t *testing.T) {
 		"sup:adm:unknown:42", "sup:start", "sup:cancel", "sup:append:42",
 		"dl:open", "profile:open", "servers:open", "notify:open", "unlink:ask",
 		"adm:menu", "adm:rep:list:new:1",
+		"app:list", "app:open:2", "app:ans:0:1", "app:submit",
 	} {
 		if allows(groupCallback(data)) {
 			t.Fatalf("support group callback %q must be ignored", data)
@@ -221,6 +226,7 @@ func TestLoggingUsesBoundedLabelsForAllCommands(t *testing.T) {
 		{"/maintenance", "command=/maintenance", ""},
 		{"/cancel", "command=/cancel", ""},
 		{"/download", "command=/download", ""},
+		{"/apply", "command=/apply", ""},
 		{"/support", "command=/support", ""},
 		{"/profile", "command=/profile", ""},
 		{"/admin", "command=/admin", ""},

@@ -121,6 +121,27 @@ func (r CallbackRoute) MetricLabels() (string, string) {
 		}
 	}
 
+	if r.Module == "app" {
+		switch r.Action {
+		case "list", "back", "skip", "cancel", "submit", "restart":
+			if r.Arg == "" {
+				return "app", r.Action
+			}
+		case "open", "start", "wd_ask", "wd_ok":
+			if isPositiveIntString(r.Arg) {
+				return "app", r.Action
+			}
+		case "ans", "tog":
+			if isIndexPairString(r.Arg) {
+				return "app", r.Action
+			}
+		case "done":
+			if isNonNegativeIntString(r.Arg) {
+				return "app", "done"
+			}
+		}
+	}
+
 	if r.Arg == "" {
 		switch r.Module {
 		case "profile":
@@ -155,6 +176,23 @@ func isPositiveIntString(value string) bool {
 		}
 	}
 	return strings.TrimLeft(value, "0") != ""
+}
+
+func isNonNegativeIntString(value string) bool {
+	if value == "" || len(value) > 6 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isIndexPairString(value string) bool {
+	left, right, ok := strings.Cut(value, ":")
+	return ok && isNonNegativeIntString(left) && isNonNegativeIntString(right)
 }
 
 type callbackMessenger interface {
@@ -304,7 +342,57 @@ func newCallbackRouter(
 		return handler.HandleAdminMaintenanceCallback(ctx, userID, "view", "")
 	})
 
+	for _, route := range []struct {
+		data   string
+		action string
+	}{
+		{"app:list", "list"},
+		{"app:back", "back"},
+		{"app:skip", "skip"},
+		{"app:cancel", "cancel"},
+		{"app:submit", "submit"},
+		{"app:restart", "restart"},
+	} {
+		route := route
+		router.register(route.data, "app", route.action, func(ctx context.Context, userID int64) handlers.CallbackResult {
+			return handler.HandleApplicationCallback(ctx, userID, route.action, "")
+		})
+	}
+
 	return router
+}
+
+func (r *CallbackRouter) matchApplicationRoute(
+	route CallbackRoute,
+) (callbackRouteEntry, bool) {
+	if r.handler == nil || route.Module != "app" {
+		return callbackRouteEntry{}, false
+	}
+	action := route.Action
+	switch action {
+	case "open", "start", "wd_ask", "wd_ok":
+		if !isPositiveIntString(route.Arg) {
+			return callbackRouteEntry{}, false
+		}
+	case "ans", "tog":
+		if !isIndexPairString(route.Arg) {
+			return callbackRouteEntry{}, false
+		}
+	case "done":
+		if !isNonNegativeIntString(route.Arg) {
+			return callbackRouteEntry{}, false
+		}
+	default:
+		return callbackRouteEntry{}, false
+	}
+	arg := route.Arg
+	return callbackRouteEntry{
+		module: "app",
+		action: action,
+		run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+			return r.handler.HandleApplicationCallback(ctx, userID, action, arg)
+		},
+	}, true
 }
 
 func (r *CallbackRouter) matchAdminRoute(
@@ -523,6 +611,9 @@ func (r *CallbackRouter) Handle(ctx context.Context, _ *bot.Bot, update *models.
 				found = true
 			}
 		}
+	}
+	if !found && r.handler != nil && route.Module == "app" {
+		entry, found = r.matchApplicationRoute(route)
 	}
 	if !found {
 		r.metric.Callback("unknown", "unknown", "user_error")

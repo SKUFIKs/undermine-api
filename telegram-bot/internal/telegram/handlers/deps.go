@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/go-telegram/bot/models"
@@ -25,7 +26,11 @@ type SupportMessageOptions struct {
 type VerificationAPI interface {
 	IssueCode(ctx context.Context, request api.IssueCodeRequest) (*api.IssueCodeResponse, error)
 	GetUserByTelegramID(ctx context.Context, telegramID int64) (*api.UserProfile, error)
-	GetDownloads(ctx context.Context) (*api.DownloadsResponse, error)
+	GetDownloads(ctx context.Context, telegramID int64) (*api.DownloadsResponse, error)
+	GetOpenCampaigns(ctx context.Context, telegramID int64) (*api.TelegramOpenCampaignsResponse, error)
+	GetCampaignDetails(ctx context.Context, campaignID, telegramID int64) (*api.TelegramApplicationCampaignResponse, error)
+	SubmitApplication(ctx context.Context, request api.TelegramApplicationSubmitRequest) (*api.TelegramApplicationSubmitResponse, error)
+	WithdrawApplication(ctx context.Context, applicationID, telegramID int64) (*api.TelegramApplicationSubmitResponse, error)
 	GetAdminDownloads(ctx context.Context, actorTelegramID int64) (*api.AdminDownloadsStatus, error)
 	ToggleDownloads(ctx context.Context, actorTelegramID int64, enabled bool, disabledMessage string) (*api.ToggleDownloadsResponse, error)
 	GetSupportStatus(ctx context.Context, telegramID int64) (*api.SupportStatus, error)
@@ -75,6 +80,7 @@ type Observer interface {
 	Command(command, result string)
 	DownloadsView(platform string)
 	SupportEvent(action, result string)
+	ApplicationEvent(action, result string)
 	AdminAction(action, result string)
 	SetFSMActive(count int)
 }
@@ -110,6 +116,13 @@ type Handler struct {
 	adminFSMTTL time.Duration
 	adminFSM    *adminFSMStore
 	files       FileDownloader
+
+	applicationFSMTTL time.Duration
+	applicationFSM    *applicationFSMStore
+
+	fsmCountsMu          sync.Mutex
+	adminFSMActive       int
+	applicationFSMActive int
 }
 
 // New builds a Handler. A nil logger falls back to slog.Default.
@@ -134,8 +147,13 @@ func New(
 		uxState:                newUXStateStore(),
 		now:                    time.Now,
 		adminFSMTTL:            10 * time.Minute,
+		applicationFSMTTL:      20 * time.Minute,
 	}
-	h.adminFSM = newAdminFSMStore(h.adminFSMTTL, h.observeFSMActive)
+	h.adminFSM = newAdminFSMStore(h.adminFSMTTL, h.observeAdminFSMActive)
+	h.applicationFSM = newApplicationFSMStore(
+		h.applicationFSMTTL,
+		h.observeApplicationFSMActive,
+	)
 	return h
 }
 
@@ -149,7 +167,8 @@ func (h *Handler) ConfigureAdmin(ttl time.Duration, files FileDownloader) {
 	}
 	h.adminFSMTTL = ttl
 	h.files = files
-	h.adminFSM = newAdminFSMStore(ttl, h.observeFSMActive)
+	h.adminFSM = newAdminFSMStore(ttl, h.observeAdminFSMActive)
+	h.observeAdminFSMActive(0)
 	if files == nil {
 		return
 	}
@@ -158,10 +177,27 @@ func (h *Handler) ConfigureAdmin(ttl time.Duration, files FileDownloader) {
 	h.adminFSM.startJanitor(time.Minute)
 }
 
-// Close stops background admin FSM cleanup.
+// ConfigureApplications sets the in-memory application FSM TTL.
+func (h *Handler) ConfigureApplications(ttl time.Duration) {
+	if ttl <= 0 {
+		ttl = 20 * time.Minute
+	}
+	if h.applicationFSM != nil {
+		h.applicationFSM.Close()
+	}
+	h.applicationFSMTTL = ttl
+	h.applicationFSM = newApplicationFSMStore(ttl, h.observeApplicationFSMActive)
+	h.applicationFSM.startJanitor(time.Minute)
+	h.observeApplicationFSMActive(0)
+}
+
+// Close stops background admin and application FSM cleanup.
 func (h *Handler) Close() {
 	if h.adminFSM != nil {
 		h.adminFSM.Close()
+	}
+	if h.applicationFSM != nil {
+		h.applicationFSM.Close()
 	}
 }
 
@@ -198,6 +234,28 @@ func (h *Handler) observeAdmin(action, result string) {
 	if h.observer != nil {
 		h.observer.AdminAction(action, result)
 	}
+}
+
+func (h *Handler) observeApplication(action, result string) {
+	if h.observer != nil {
+		h.observer.ApplicationEvent(action, result)
+	}
+}
+
+func (h *Handler) observeAdminFSMActive(count int) {
+	h.fsmCountsMu.Lock()
+	h.adminFSMActive = count
+	total := h.adminFSMActive + h.applicationFSMActive
+	h.fsmCountsMu.Unlock()
+	h.observeFSMActive(total)
+}
+
+func (h *Handler) observeApplicationFSMActive(count int) {
+	h.fsmCountsMu.Lock()
+	h.applicationFSMActive = count
+	total := h.adminFSMActive + h.applicationFSMActive
+	h.fsmCountsMu.Unlock()
+	h.observeFSMActive(total)
 }
 
 func (h *Handler) observeFSMActive(count int) {

@@ -73,6 +73,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		cfg.SupportFSMTTL,
 		cfg.ServersRefreshCooldown,
 		cfg.AdminFSMTTL,
+		cfg.ApplicationFSMTTL,
 		captchaService,
 	)
 	if err != nil {

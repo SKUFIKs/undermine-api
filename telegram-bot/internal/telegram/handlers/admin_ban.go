@@ -199,6 +199,7 @@ func (h *Handler) HandleAdminBanCallback(
 	case "cancel":
 		h.adminFSM.Clear(userID, now)
 		h.supportState.clearState(userID)
+		h.clearApplicationFSMForUser(userID)
 		return CallbackResult{Text: supportCancelDone, Result: "success"}
 	}
 	return CallbackResult{Text: "Кнопка устарела.", Result: "user_error"}
@@ -328,6 +329,7 @@ func (h *Handler) handleAdminFSMMessage(
 	if command, _ := parseCommand(message.Text); command == "/cancel" {
 		h.adminFSM.Clear(message.From.ID, now)
 		h.supportState.clearState(message.From.ID)
+		h.clearApplicationFSMForUser(message.From.ID)
 		h.send(ctx, message.Chat.ID, supportCancelDone, commandCancel, "success")
 		return true
 	}

@@ -173,6 +173,21 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 		t.Fatal("private-only command in ordinary group must be ignored")
 	}
 
+	applyInGroup := privateUpdate("/apply")
+	applyInGroup.Message.Chat = models.Chat{ID: ordinaryGroupID, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, applyInGroup)
+	if called != 4 {
+		t.Fatal("/apply must be ignored in ordinary groups")
+	}
+
+	appGroupCallback := callbackUpdate("app:list")
+	appGroupCallback.CallbackQuery.Message.Message.Chat =
+		models.Chat{ID: ordinaryGroupID, Type: models.ChatTypeSupergroup}
+	wrapped(context.Background(), nil, appGroupCallback)
+	if called != 4 {
+		t.Fatal("app callback must be ignored in ordinary groups")
+	}
+
 	serversGroupCallback := callbackUpdate("servers:refresh")
 	serversGroupCallback.CallbackQuery.Message.Message.Chat =
 		models.Chat{ID: ordinaryGroupID, Type: models.ChatTypeSupergroup}
@@ -194,6 +209,7 @@ func TestChatScopeGuardPrivateCallbacksAndSupportGroup(t *testing.T) {
 		"notify:open", "notify:toggle:login_new_ip", "notify:toggle:password_changed",
 		"notify:toggle:ban_events", "unlink:ask", "unlink:confirm", "unlink:cancel",
 		"adm:menu", "adm:close", "adm:rep:list:new:1", "adm:ban:confirm", "adm:fsm:cancel",
+		"app:list", "app:open:7", "app:ans:0:1", "app:submit",
 	}
 	expected := 5
 	for _, data := range newStageCallbacks {

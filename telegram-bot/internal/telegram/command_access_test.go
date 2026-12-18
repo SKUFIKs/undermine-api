@@ -103,6 +103,31 @@ func TestCommandAccessGuardMapsAdminCallbacksToTheirCommands(t *testing.T) {
 	}
 }
 
+func TestCommandAccessGuardMapsApplicationCommandAndCallbacksToApply(t *testing.T) {
+	t.Parallel()
+
+	provider := &fakeCommandAccessProvider{
+		access: &api.TelegramCommandAccess{
+			Role:             "user",
+			DisabledCommands: []string{"apply"},
+		},
+	}
+	called := 0
+	wrapped := CommandAccessGuard(provider, discardLogger(), 30*time.Second)(func(
+		context.Context, *bot.Bot, *models.Update,
+	) {
+		called++
+	})
+
+	wrapped(context.Background(), nil, privateUpdate("/apply"))
+	wrapped(context.Background(), nil, callbackUpdate("app:list"))
+	wrapped(context.Background(), nil, callbackUpdate("app:start:7"))
+	wrapped(context.Background(), nil, callbackUpdate("app:submit"))
+	if called != 0 {
+		t.Fatalf("disabled apply command must block command and app callbacks, called=%d", called)
+	}
+}
+
 func TestCommandAccessGuardFallsBackWhenPolicyLookupFails(t *testing.T) {
 	t.Parallel()
 

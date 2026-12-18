@@ -1,0 +1,637 @@
+package handlers
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
+)
+
+const (
+	applicationEmptyListText = "Сейчас нет открытых наборов."
+	applicationStaleToast    = "Этот шаг уже неактуален"
+	applicationSubmitting    = "Заявка уже отправляется."
+	applicationCancelText    = "Заявка отменена."
+)
+
+func (h *Handler) clearApplicationFSMForUser(userID int64) {
+	if h.applicationFSM != nil {
+		h.applicationFSM.Clear(userID, h.now())
+	}
+}
+
+func (h *Handler) clearSupportAdminAndApplicationFSMs(userID int64) {
+	h.clearAdminFSMForUser(userID)
+	if h.supportState != nil {
+		h.supportState.clearState(userID)
+	}
+	h.clearApplicationFSMForUser(userID)
+}
+
+func (h *Handler) clearApplicationForOtherFlow(userID int64) {
+	h.clearApplicationFSMForUser(userID)
+}
+
+func (h *Handler) applicationSubmitting(userID int64) bool {
+	if h.applicationFSM == nil {
+		return false
+	}
+	state, ok := h.applicationFSM.Get(userID, h.now())
+	return ok && state.Submitting
+}
+
+func (h *Handler) shouldShowApplyEntry(ctx context.Context, userID int64) bool {
+	if !h.commandAllowed(ctx, userID, commandApply) {
+		return false
+	}
+	campaigns, err := h.api.GetOpenCampaigns(ctx, userID)
+	if err != nil {
+		h.logAPIError(ctx, commandApply, err)
+		return false
+	}
+	return campaigns != nil && len(campaigns.Campaigns) > 0
+}
+
+// Apply handles the private /apply command.
+func (h *Handler) Apply(ctx context.Context, _ *bot.Bot, update *models.Update) {
+	message, ok := userMessage(update)
+	if !ok {
+		return
+	}
+	command, _ := parseCommand(message.Text)
+	if command != "/apply" {
+		h.Default(ctx, nil, update)
+		return
+	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
+
+	if h.applicationSubmitting(message.From.ID) {
+		h.send(ctx, message.Chat.ID, applicationSubmitting, commandApply, "user_error")
+		return
+	}
+	h.clearSupportAdminAndApplicationFSMs(message.From.ID)
+	result := h.applicationListScreen(ctx, message.From.ID)
+	h.observeApplication("list", result.Result)
+	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandApply, result.Result)
+}
+
+// HandleApplicationCallback serves all app:* callback routes.
+func (h *Handler) HandleApplicationCallback(
+	ctx context.Context,
+	userID int64,
+	action string,
+	arg string,
+) CallbackResult {
+	switch action {
+	case "list":
+		if h.applicationSubmitting(userID) {
+			return CallbackResult{SkipEdit: true, AnswerText: applicationSubmitting, Result: "user_error"}
+		}
+		h.clearSupportAdminAndApplicationFSMs(userID)
+		result := h.applicationListScreen(ctx, userID)
+		h.observeApplication("list", result.Result)
+		return result
+
+	case "open":
+		campaignID, ok := parseAdminID(arg)
+		if !ok {
+			return h.staleApplicationCallback("open", "user_error")
+		}
+		if h.applicationSubmitting(userID) {
+			return CallbackResult{SkipEdit: true, AnswerText: applicationSubmitting, Result: "user_error"}
+		}
+		h.clearSupportAdminAndApplicationFSMs(userID)
+		campaign, err := h.api.GetCampaignDetails(ctx, campaignID, userID)
+		if err != nil {
+			result := h.applicationFetchError(ctx, err)
+			h.observeApplication("open", result.Result)
+			return result
+		}
+		if campaign == nil {
+			h.observeApplication("open", "api_error")
+			return CallbackResult{Text: temporaryMessage, Result: "api_error"}
+		}
+		h.observeApplication("open", "success")
+		return h.applicationCampaignCard(campaign)
+
+	case "start":
+		campaignID, ok := parseAdminID(arg)
+		if !ok {
+			return h.staleApplicationCallback("start", "user_error")
+		}
+		if h.applicationSubmitting(userID) {
+			return CallbackResult{SkipEdit: true, AnswerText: applicationSubmitting, Result: "user_error"}
+		}
+		return h.startApplicationFlow(ctx, userID, campaignID)
+
+	case "ans":
+		qIdx, optIdx, ok := parseIndexPair(arg)
+		if !ok {
+			return h.staleApplicationCallback("answer", "user_error")
+		}
+		return h.applicationAnswerCallback(ctx, userID, qIdx, optIdx)
+
+	case "tog":
+		qIdx, optIdx, ok := parseIndexPair(arg)
+		if !ok {
+			return h.staleApplicationCallback("toggle", "user_error")
+		}
+		return h.applicationToggleCallback(ctx, userID, qIdx, optIdx)
+
+	case "done":
+		qIdx, ok := parseApplicationIndex(arg)
+		if !ok {
+			return h.staleApplicationCallback("answer", "user_error")
+		}
+		return h.applicationDoneCallback(ctx, userID, qIdx)
+
+	case "back":
+		return h.applicationBackCallback(ctx, userID)
+
+	case "skip":
+		return h.applicationSkipCallback(ctx, userID)
+
+	case "restart":
+		return h.applicationRestartCallback(ctx, userID)
+
+	case "cancel":
+		return h.applicationCancelCallback(ctx, userID)
+
+	case "submit":
+		return h.applicationSubmitCallback(ctx, userID)
+
+	case "wd_ask":
+		applicationID, ok := parseAdminID(arg)
+		if !ok {
+			return h.staleApplicationCallback("withdraw_ask", "user_error")
+		}
+		return h.applicationWithdrawAsk(ctx, userID, applicationID)
+
+	case "wd_ok":
+		applicationID, ok := parseAdminID(arg)
+		if !ok {
+			return h.staleApplicationCallback("withdraw_confirm", "user_error")
+		}
+		return h.applicationWithdrawConfirm(ctx, userID, applicationID)
+
+	default:
+		return h.staleApplicationCallback("unknown", "user_error")
+	}
+}
+
+func (h *Handler) startApplicationFlow(
+	ctx context.Context,
+	userID, campaignID int64,
+) CallbackResult {
+	h.clearSupportAdminAndApplicationFSMs(userID)
+	campaign, err := h.api.GetCampaignDetails(ctx, campaignID, userID)
+	if err != nil {
+		result := h.applicationFetchError(ctx, err)
+		h.observeApplication("start", result.Result)
+		return result
+	}
+	if campaign == nil {
+		h.observeApplication("start", "api_error")
+		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
+	}
+	if !campaign.Availability.CanApply {
+		card := h.applicationCampaignCard(campaign)
+		card.AnswerText = applicationBlockedMessage(campaign.Availability)
+		card.Result = applicationBlockedResult(campaign.Availability)
+		h.observeApplication("start", card.Result)
+		return card
+	}
+
+	questions := make([]api.TelegramApplicationQuestion, 0, len(campaign.Questions))
+	for _, question := range campaign.Questions {
+		if question.IsActive {
+			questions = append(questions, question)
+		}
+	}
+	if len(questions) == 0 {
+		h.observeApplication("start", "user_error")
+		return CallbackResult{
+			Text:     "В этой кампании пока нет вопросов для заполнения.",
+			Keyboard: singleCallbackKeyboard("К списку", "app:list"),
+			Result:   "user_error",
+		}
+	}
+
+	state := applicationFSMState{
+		CampaignID:    campaign.ID,
+		CampaignTitle: campaign.Title,
+		Questions:     questions,
+		CurrentIndex:  0,
+		Stage:         applicationStageQuestions,
+		Answers:       make([]applicationAnswerState, len(questions)),
+	}
+	if h.applicationFSM == nil {
+		h.applicationFSM = newApplicationFSMStore(
+			h.applicationFSMTTL,
+			h.observeApplicationFSMActive,
+		)
+	}
+	h.applicationFSM.Start(userID, state, h.now())
+	h.observeApplication("start", "success")
+	return h.renderApplicationState(state)
+}
+
+func (h *Handler) applicationListScreen(ctx context.Context, userID int64) CallbackResult {
+	campaigns, err := h.api.GetOpenCampaigns(ctx, userID)
+	if err != nil {
+		return h.applicationFetchError(ctx, err)
+	}
+	if campaigns == nil || len(campaigns.Campaigns) == 0 {
+		return CallbackResult{
+			Text:     applicationEmptyListText,
+			Keyboard: emptyInlineKeyboard(),
+			Result:   "success",
+		}
+	}
+	if len(campaigns.Campaigns) == 1 {
+		campaign := campaigns.Campaigns[0]
+		details, detailErr := h.api.GetCampaignDetails(ctx, campaign.ID, userID)
+		if detailErr != nil {
+			return h.applicationFetchError(ctx, detailErr)
+		}
+		if details == nil {
+			return CallbackResult{Text: temporaryMessage, Result: "api_error"}
+		}
+		return h.applicationCampaignCard(details)
+	}
+
+	var rows [][]models.InlineKeyboardButton
+	var b strings.Builder
+	b.WriteString("Открытые наборы UnderMine\n\nВыберите кампанию:")
+	for _, campaign := range campaigns.Campaigns {
+		fmt.Fprintf(&b, "\n\n• %s", escapeAdminText(campaign.Title, 100))
+		if campaign.MaxApproved != nil {
+			remaining := *campaign.MaxApproved - campaign.ApprovedCount
+			if remaining < 0 {
+				remaining = 0
+			}
+			fmt.Fprintf(&b, " · осталось мест: %d", remaining)
+		}
+		if status := applicationCurrentStatusLabel(campaign); status != "" {
+			fmt.Fprintf(&b, " · %s", status)
+		}
+		label := truncateRunes(strings.TrimSpace(campaign.Title), 60)
+		if label == "" {
+			label = fmt.Sprintf("Кампания #%d", campaign.ID)
+		}
+		rows = append(rows, []models.InlineKeyboardButton{
+			callbackButton(label, fmt.Sprintf("app:open:%d", campaign.ID)),
+		})
+	}
+	return CallbackResult{
+		Text:     safeHTMLTruncate(b.String(), 4096),
+		Keyboard: &models.InlineKeyboardMarkup{InlineKeyboard: rows},
+		Result:   "success",
+	}
+}
+
+func (h *Handler) applicationCampaignCard(
+	campaign *api.TelegramApplicationCampaignResponse,
+) CallbackResult {
+	if campaign == nil {
+		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
+	}
+	availability := campaign.Availability
+	var b strings.Builder
+	fmt.Fprintf(
+		&b,
+		"<b>%s</b>",
+		safeHTMLTruncate(escapeAdminText(campaign.Title, 300), 240),
+	)
+	if description := strings.TrimSpace(derefString(campaign.Description)); description != "" {
+		b.WriteString("\n\n")
+		b.WriteString(safeHTMLTruncate(escapeAdminText(description, 500), 900))
+	}
+	if welcome := strings.TrimSpace(derefString(campaign.WelcomeMessage)); welcome != "" {
+		b.WriteString("\n\n")
+		b.WriteString(safeHTMLTruncate(escapeAdminText(welcome, 500), 900))
+	}
+	fmt.Fprintf(&b, "\n\nВопросов: %d", len(campaign.Questions))
+	if availability.MaxApproved != nil {
+		remaining := *availability.MaxApproved - availability.ApprovedCount
+		if remaining < 0 {
+			remaining = 0
+		}
+		fmt.Fprintf(&b, "\nОсталось мест: %d из %d", remaining, *availability.MaxApproved)
+	}
+
+	if current := availability.CurrentApplication; current != nil {
+		fmt.Fprintf(
+			&b,
+			"\n\nЗаявка #%d: <b>%s</b>",
+			current.ID,
+			applicationStatusLabel(current.Status),
+		)
+		if comment := strings.TrimSpace(derefString(current.DecisionComment)); comment != "" {
+			fmt.Fprintf(
+				&b,
+				"\nКомментарий: %s",
+				safeHTMLTruncate(escapeAdminText(comment, 500), 600),
+			)
+		}
+	}
+	if message := applicationBlockedMessage(availability); message != "" &&
+		(availability.CurrentApplication == nil ||
+			(availability.CurrentApplication.Status != "approved" &&
+				availability.CurrentApplication.Status != "pending" &&
+				availability.CurrentApplication.Status != "in_review")) {
+		b.WriteString("\n\n")
+		b.WriteString(safeHTMLTruncate(escapeAdminText(message, 500), 500))
+	}
+	if availability.CooldownEndsAt != nil && availability.BlockedReason != nil &&
+		*availability.BlockedReason == "RESUBMIT_COOLDOWN" {
+		fmt.Fprintf(&b, "\nПовторная подача будет доступна: %s", formatDate(availability.CooldownEndsAt))
+	}
+
+	rows := make([][]models.InlineKeyboardButton, 0, 4)
+	activeID := applicationActiveID(availability)
+	if activeID > 0 {
+		rows = append(rows, []models.InlineKeyboardButton{
+			callbackButton("Отозвать заявку", fmt.Sprintf("app:wd_ask:%d", activeID)),
+		})
+	}
+	if availability.CanApply {
+		label := "Подать заявку"
+		if availability.CurrentApplication != nil &&
+			availability.CurrentApplication.Status == "rejected" {
+			label = "Подать заявку заново"
+		}
+		rows = append(rows, []models.InlineKeyboardButton{
+			callbackButton(label, fmt.Sprintf("app:start:%d", campaign.ID)),
+		})
+	}
+	if availability.CurrentApplication != nil &&
+		availability.CurrentApplication.Status == "approved" &&
+		availability.GrantsAccess {
+		rows = append(rows, []models.InlineKeyboardButton{
+			callbackButton(downloadButtonLabel, "dl:open"),
+		})
+	}
+	rows = append(rows, []models.InlineKeyboardButton{
+		callbackButton("К списку", "app:list"),
+	})
+
+	return CallbackResult{
+		Text:     safeTelegramText(b.String()),
+		Keyboard: &models.InlineKeyboardMarkup{InlineKeyboard: rows},
+		Result:   "success",
+	}
+}
+
+func applicationActiveID(availability api.TelegramOpenCampaign) int64 {
+	if availability.ActiveApplicationID != nil && *availability.ActiveApplicationID > 0 {
+		return *availability.ActiveApplicationID
+	}
+	if availability.CurrentApplication != nil &&
+		(availability.CurrentApplication.Status == "pending" ||
+			availability.CurrentApplication.Status == "in_review") {
+		return availability.CurrentApplication.ID
+	}
+	return 0
+}
+
+func applicationCurrentStatusLabel(campaign api.TelegramOpenCampaign) string {
+	if campaign.CurrentApplication == nil {
+		return ""
+	}
+	return applicationStatusLabel(campaign.CurrentApplication.Status)
+}
+
+func applicationStatusLabel(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "pending":
+		return "на рассмотрении"
+	case "in_review":
+		return "на проверке"
+	case "approved":
+		return "одобрена"
+	case "rejected":
+		return "отклонена"
+	case "withdrawn":
+		return "отозвана"
+	default:
+		return escapeAdminText(status, 40)
+	}
+}
+
+func applicationBlockedMessage(availability api.TelegramOpenCampaign) string {
+	reason := strings.TrimSpace(derefString(availability.BlockedReason))
+	switch reason {
+	case "ACCOUNT_BANNED":
+		return "Аккаунт заблокирован."
+	case "CAMPAIGN_NOT_OPEN":
+		return "Кампания сейчас не принимает заявки."
+	case "APPLICATION_ALREADY_APPROVED":
+		return "Заявка по этому набору уже одобрена."
+	case "APPLICATION_ALREADY_ACTIVE":
+		return "У вас уже есть активная заявка по этому набору."
+	case "APPLICATION_LIMIT_REACHED", "CAMPAIGN_FULL":
+		return "Свободные места в наборе закончились."
+	case "ACCOUNT_NOT_LINKED":
+		return "Для подачи заявки привяжите игровой аккаунт."
+	case "RESUBMIT_NOT_ALLOWED":
+		return "Повторная подача после отказа недоступна."
+	case "RESUBMIT_COOLDOWN", "COOLDOWN":
+		return "Повторная подача пока недоступна."
+	default:
+		return ""
+	}
+}
+
+func applicationBlockedResult(availability api.TelegramOpenCampaign) string {
+	reason := strings.TrimSpace(derefString(availability.BlockedReason))
+	switch reason {
+	case "APPLICATION_LIMIT_REACHED", "CAMPAIGN_FULL":
+		return "campaign_full"
+	case "CAMPAIGN_NOT_OPEN", "CAMPAIGN_CLOSED":
+		return "campaign_closed"
+	case "APPLICATION_ALREADY_APPROVED":
+		return "already_approved"
+	case "APPLICATION_ALREADY_ACTIVE":
+		return "already_active"
+	case "RESUBMIT_COOLDOWN", "COOLDOWN":
+		return "cooldown"
+	case "":
+		return "success"
+	default:
+		return "user_error"
+	}
+}
+
+func (h *Handler) applicationWithdrawAsk(
+	ctx context.Context,
+	userID, applicationID int64,
+) CallbackResult {
+	if h.applicationSubmitting(userID) {
+		return CallbackResult{SkipEdit: true, AnswerText: applicationSubmitting, Result: "user_error"}
+	}
+	h.clearAdminFSMForUser(userID)
+	if h.supportState != nil {
+		h.supportState.clearState(userID)
+	}
+	h.clearApplicationFSMForUser(userID)
+	cancelData := "app:list"
+	if campaigns, err := h.api.GetOpenCampaigns(ctx, userID); err == nil && campaigns != nil {
+		for _, campaign := range campaigns.Campaigns {
+			if (campaign.CurrentApplication != nil && campaign.CurrentApplication.ID == applicationID) ||
+				(campaign.ActiveApplicationID != nil && *campaign.ActiveApplicationID == applicationID) {
+				cancelData = fmt.Sprintf("app:open:%d", campaign.ID)
+				break
+			}
+		}
+	}
+	h.observeApplication("withdraw_ask", "success")
+	return CallbackResult{
+		Text: fmt.Sprintf(
+			"Отозвать заявку #%d?\n\nПосле отзыва её можно будет подать заново, если кампания открыта.",
+			applicationID,
+		),
+		Keyboard: &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
+			{callbackButton("Да, отозвать", fmt.Sprintf("app:wd_ok:%d", applicationID))},
+			{callbackButton("Отмена", cancelData)},
+		}},
+		Result: "success",
+	}
+}
+
+func (h *Handler) applicationWithdrawConfirm(
+	ctx context.Context,
+	userID, applicationID int64,
+) CallbackResult {
+	response, err := h.api.WithdrawApplication(ctx, applicationID, userID)
+	if err != nil {
+		h.logAPIError(ctx, commandApply, err)
+		result := "api_error"
+		text := temporaryMessage
+		switch {
+		case isAPIErrorCode(err, "APPLICATION_NOT_FOUND"):
+			result = "user_error"
+			text = "Заявка не найдена или уже недоступна."
+		case isAPIErrorCode(err, "APPLICATION_INVALID_STATUS"):
+			result = "user_error"
+			text = "Заявка уже обработана и не может быть отозвана."
+		case isAPIErrorCode(err, "ACCOUNT_BANNED"):
+			result = "user_error"
+			text = "Аккаунт заблокирован."
+		case isMaintenance(err):
+			text = maintenanceMessage
+		}
+		h.observeApplication("withdraw_confirm", result)
+		return CallbackResult{
+			Text:     text,
+			Keyboard: singleCallbackKeyboard("К анкетам", "app:list"),
+			Result:   result,
+		}
+	}
+	if response == nil {
+		h.observeApplication("withdraw_confirm", "api_error")
+		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
+	}
+	h.clearApplicationFSMForUser(userID)
+	h.observeApplication("withdraw_confirm", "success")
+	return CallbackResult{
+		Text:     fmt.Sprintf("Заявка #%d отозвана.", response.ApplicationID),
+		Keyboard: singleCallbackKeyboard("К анкетам", "app:list"),
+		Result:   "success",
+	}
+}
+
+func (h *Handler) applicationFetchError(ctx context.Context, err error) CallbackResult {
+	h.logAPIError(ctx, commandApply, err)
+	if isMaintenance(err) {
+		return CallbackResult{Text: maintenanceMessage, Result: "api_error"}
+	}
+	switch {
+	case isAPIErrorCode(err, "CAMPAIGN_NOT_FOUND"):
+		return CallbackResult{
+			Text:     "Кампания не найдена или уже закрыта.",
+			Keyboard: singleCallbackKeyboard("К списку", "app:list"),
+			Result:   "user_error",
+		}
+	case isAPIErrorCode(err, "ACCOUNT_BANNED"):
+		return CallbackResult{
+			Text:     "Аккаунт заблокирован.",
+			Keyboard: singleCallbackKeyboard("К списку", "app:list"),
+			Result:   "user_error",
+		}
+	default:
+		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
+	}
+}
+
+func (h *Handler) staleApplicationCallback(action, result string) CallbackResult {
+	h.observeApplication(action, result)
+	return CallbackResult{
+		SkipEdit:   true,
+		AnswerText: applicationStaleToast,
+		Result:     result,
+	}
+}
+
+func parseApplicationIndex(value string) (int, bool) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || len(trimmed) > 6 {
+		return 0, false
+	}
+	for i := range trimmed {
+		if trimmed[i] < '0' || trimmed[i] > '9' {
+			return 0, false
+		}
+	}
+	parsed, err := strconv.Atoi(trimmed)
+	if err != nil || parsed < 0 {
+		return 0, false
+	}
+	return parsed, true
+}
+
+func parseIndexPair(value string) (int, int, bool) {
+	left, right, ok := strings.Cut(value, ":")
+	if !ok {
+		return 0, 0, false
+	}
+	first, okFirst := parseApplicationIndex(left)
+	second, okSecond := parseApplicationIndex(right)
+	if !okFirst || !okSecond {
+		return 0, 0, false
+	}
+	return first, second, true
+}
+
+func safeTelegramText(text string) string {
+	if len([]rune(text)) <= 4096 {
+		return text
+	}
+	return string([]rune(text)[:4095]) + "…"
+}
+
+func safeHTMLTruncate(escaped string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(escaped)
+	if len(runes) <= maxRunes {
+		return escaped
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	truncated := string(runes[:maxRunes-1])
+	if index := strings.LastIndex(truncated, "&"); index >= 0 &&
+		!strings.Contains(truncated[index:], ";") {
+		truncated = truncated[:index]
+	}
+	return truncated + "…"
+}
