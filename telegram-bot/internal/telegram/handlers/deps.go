@@ -12,6 +12,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/tz"
 )
 
 // SupportMessageOptions carries optional Telegram send options for support messages.
@@ -112,6 +113,7 @@ type Handler struct {
 	serversRefreshCooldown time.Duration
 	uxState                *uxStateStore
 	now                    func() time.Time
+	timeZone               *tz.Provider
 
 	adminFSMTTL time.Duration
 	adminFSM    *adminFSMStore
@@ -146,6 +148,7 @@ func New(
 		serversRefreshCooldown: 5 * time.Second,
 		uxState:                newUXStateStore(),
 		now:                    time.Now,
+		timeZone:               tz.NewProvider(time.UTC),
 		adminFSMTTL:            10 * time.Minute,
 		applicationFSMTTL:      20 * time.Minute,
 	}
@@ -155,6 +158,21 @@ func New(
 		h.observeApplicationFSMActive,
 	)
 	return h
+}
+
+// SetTimeZoneProvider injects the shared runtime time zone provider.
+func (h *Handler) SetTimeZoneProvider(provider *tz.Provider) {
+	if provider == nil {
+		provider = tz.NewProvider(time.UTC)
+	}
+	h.timeZone = provider
+}
+
+func (h *Handler) location() *time.Location {
+	if h == nil || h.timeZone == nil {
+		return time.UTC
+	}
+	return h.timeZone.Location()
 }
 
 // ConfigureAdmin injects the admin FSM TTL and Telegram file downloader.

@@ -17,6 +17,7 @@ import (
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/captcha"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/telegram/handlers"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/tz"
 )
 
 // Service owns the long-polling Telegram bot.
@@ -26,6 +27,13 @@ type Service struct {
 	token          string
 	supportGroupID int64
 	handler        *handlers.Handler
+}
+
+// SetTimeZoneProvider injects the shared runtime time zone provider used to format dates.
+func (s *Service) SetTimeZoneProvider(provider *tz.Provider) {
+	if s != nil && s.handler != nil {
+		s.handler.SetTimeZoneProvider(provider)
+	}
 }
 
 type botMessenger struct {

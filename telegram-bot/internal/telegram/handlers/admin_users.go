@@ -6,6 +6,7 @@ import (
 	"html"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-telegram/bot"
@@ -97,7 +98,7 @@ func (h *Handler) adminSearchUsers(
 			h.send(ctx, chatID, temporaryMessage, command, "api_error")
 			return
 		}
-		screen := renderAdminUserCard(card)
+		screen := renderAdminUserCard(card, h.location())
 		h.sendWithKeyboard(ctx, chatID, screen.Text, screen.Keyboard, command, "success")
 		return
 	}
@@ -143,7 +144,7 @@ func (h *Handler) HandleAdminUserCallback(
 		if card == nil {
 			return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 		}
-		return renderAdminUserCard(card)
+		return renderAdminUserCard(card, h.location())
 
 	case "ban":
 		targetID, ok := parseAdminID(arg)
@@ -221,7 +222,7 @@ func (h *Handler) HandleAdminUserCallback(
 		if card == nil {
 			return CallbackResult{Text: "Игрок разбанен.", Result: "success"}
 		}
-		screen := renderAdminUserCard(card)
+		screen := renderAdminUserCard(card, h.location())
 		screen.AnswerText = fmt.Sprintf("Игрок %s разбанен.", response.Username)
 		return screen
 	}
@@ -229,7 +230,7 @@ func (h *Handler) HandleAdminUserCallback(
 	return CallbackResult{Text: "Кнопка устарела.", Result: "user_error"}
 }
 
-func renderAdminUserCard(card *api.AdminUserCard) CallbackResult {
+func renderAdminUserCard(card *api.AdminUserCard, location *time.Location) CallbackResult {
 	if card == nil {
 		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 	}
@@ -243,7 +244,7 @@ func renderAdminUserCard(card *api.AdminUserCard) CallbackResult {
 		}
 		expires := "навсегда"
 		if card.BanExpiresAt != nil {
-			expires = "до " + formatAdminUnix(*card.BanExpiresAt)
+			expires = "до " + formatAdminUnix(*card.BanExpiresAt, location)
 		}
 		bannedBy := "неизвестно"
 		if card.BannedBy != nil && strings.TrimSpace(*card.BannedBy) != "" {
@@ -255,7 +256,7 @@ func renderAdminUserCard(card *api.AdminUserCard) CallbackResult {
 
 	lastLogin := "ещё не заходил"
 	if card.LastLoginAt != nil && *card.LastLoginAt > 0 {
-		lastLogin = formatAdminUnix(*card.LastLoginAt)
+		lastLogin = formatAdminUnix(*card.LastLoginAt, location)
 	}
 
 	var b strings.Builder
@@ -264,7 +265,7 @@ func renderAdminUserCard(card *api.AdminUserCard) CallbackResult {
 	fmt.Fprintf(&b, "Статус: %s\n", status)
 	fmt.Fprintf(&b, "Банов за всё время: %d\n", card.TotalBansCount)
 	b.WriteString("\nАктивность:\n")
-	fmt.Fprintf(&b, "• Регистрация: %s\n", formatAdminUnix(card.RegisteredAt))
+	fmt.Fprintf(&b, "• Регистрация: %s\n", formatAdminUnix(card.RegisteredAt, location))
 	fmt.Fprintf(&b, "• Последний вход: %s\n", lastLogin)
 	fmt.Fprintf(&b, "• Время в игре: %s\n", formatPlayTime(card.PlayTime))
 	fmt.Fprintf(&b, "• Убийства: %d · Смерти: %d", card.Murders, card.Deaths)
@@ -326,11 +327,11 @@ func escapeAdminText(value string, maxRunes int) string {
 	return html.EscapeString(trimmed)
 }
 
-func formatAdminUnix(seconds int64) string {
+func formatAdminUnix(seconds int64, location *time.Location) string {
 	if seconds <= 0 {
 		return "неизвестно"
 	}
-	return formatUnixDate(&seconds, "неизвестно")
+	return formatUnixDate(&seconds, "неизвестно", location)
 }
 
 func adminFailureMetricResult(err error) string {

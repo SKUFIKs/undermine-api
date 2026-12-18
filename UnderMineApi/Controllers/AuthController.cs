@@ -39,6 +39,7 @@ public class AuthController : ControllerBase
     private readonly TelegramNotificationService? _notifications;
     private readonly ServerAuthOptions _serverAuthOptions;
     private readonly IAccessGateService? _accessGate;
+    private readonly ConfigCacheService? _cache;
 
     // Real BCrypt hash used to keep the "unknown user" path as slow as a real login attempt,
     // so user enumeration by response time is not practical.
@@ -57,7 +58,8 @@ public class AuthController : ControllerBase
         IOptions<TelegramBotOptions> telegramOptions,
         TelegramNotificationService? notifications = null,
         IOptions<ServerAuthOptions>? serverAuthOptions = null,
-        IAccessGateService? accessGate = null)
+        IAccessGateService? accessGate = null,
+        ConfigCacheService? cache = null)
     {
         _context = context;
         _logger = logger;
@@ -71,6 +73,7 @@ public class AuthController : ControllerBase
         _notifications = notifications;
         _serverAuthOptions = serverAuthOptions?.Value ?? new ServerAuthOptions();
         _accessGate = accessGate;
+        _cache = cache;
     }
 
     [HttpPost("register")]
@@ -399,9 +402,10 @@ public class AuthController : ControllerBase
                     var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                     if (activeBan.ExpiresAt == null || activeBan.ExpiresAt > currentTime)
                     {
+                        var zone = TimeZoneResolver.Resolve(_cache?.TimeZoneId);
                         string expirationInfo = activeBan.ExpiresAt == null
                             ? "permanent"
-                            : $"until {DateTimeOffset.FromUnixTimeSeconds(activeBan.ExpiresAt.Value).DateTime}";
+                            : $"until {TimeZoneResolver.FormatDateTime(activeBan.ExpiresAt.Value, zone)}";
 
                         _logger.LogWarning("Login blocked: user {Username} (ID: {UserId}) is banned. Reason: {Reason}, Expires: {Expiration}",
                             LogSanitizer.Clean(lowerName),
@@ -763,9 +767,10 @@ public class AuthController : ControllerBase
 
                 if (access.Ban.IsBanned)
                 {
+                    var zone = TimeZoneResolver.Resolve(_cache?.TimeZoneId);
                     var until = access.Ban.ExpiresAt is null
                         ? "permanently"
-                        : $"until {DateTimeOffset.FromUnixTimeSeconds(access.Ban.ExpiresAt.Value).UtcDateTime:u} UTC";
+                        : $"until {TimeZoneResolver.FormatDateTime(access.Ban.ExpiresAt.Value, zone)}";
 
                     _logger.LogWarning("Token validation blocked: user {UserId} is banned", LogSanitizer.Clean(userId));
 

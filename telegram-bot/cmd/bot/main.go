@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/notifications"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/telegram"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/tz"
 )
 
 func main() {
@@ -49,6 +51,8 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		cfg.APIUploadTimeout,
 		collector,
 	)
+	timeZone := tz.NewProvider(time.UTC)
+	syncTimeZone(ctx, apiClient, timeZone, logger)
 
 	captchaService, err := initializeCaptcha(ctx, cfg, logger)
 	if err != nil {
@@ -79,6 +83,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	botService.SetTimeZoneProvider(timeZone)
 
 	commandsCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	botService.SetMyCommands(commandsCtx)
@@ -99,7 +104,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		limiter := notifications.NewLimiter(cfg.NotificationsGlobalRPS)
 		notificationWorker = notifications.NewWorker(
 			apiClient,
-			notifications.HTMLRenderer{},
+			notifications.NewHTMLRenderer(timeZone),
 			limiter,
 			sender,
 			collector,
@@ -117,6 +122,19 @@ func run(cfg config.Config, logger *slog.Logger) error {
 	group.Go(func() error {
 		botService.Start(groupCtx)
 		return nil
+	})
+
+	group.Go(func() error {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-groupCtx.Done():
+				return nil
+			case <-ticker.C:
+				syncTimeZone(groupCtx, apiClient, timeZone, logger)
+			}
+		}
 	})
 
 	if captchaService != nil {
@@ -149,6 +167,37 @@ func run(cfg config.Config, logger *slog.Logger) error {
 
 	logger.Info("telegram bot stopped")
 	return nil
+}
+
+// syncTimeZone refreshes the display time zone from the internal UnderMineApi config endpoint.
+// Failures keep the last known zone (UTC at startup) so the bot stays available.
+func syncTimeZone(
+	ctx context.Context,
+	client *api.Client,
+	provider *tz.Provider,
+	logger *slog.Logger,
+) {
+	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	config, err := client.GetConfig(requestCtx)
+	if err != nil {
+		logger.Warn("failed to load bot config time zone", "error", err)
+		return
+	}
+	if config == nil || strings.TrimSpace(config.TimeZone) == "" {
+		return
+	}
+	previous := provider.Location().String()
+	if err := provider.SetName(config.TimeZone); err != nil {
+		logger.Warn("invalid time zone in bot config", "time_zone", config.TimeZone, "error", err)
+		return
+	}
+	if provider.Location().String() != previous {
+		logger.Info("bot display time zone updated", "time_zone", config.TimeZone)
+	} else {
+		logger.Debug("bot display time zone unchanged", "time_zone", config.TimeZone)
+	}
 }
 
 func initializeCaptcha(

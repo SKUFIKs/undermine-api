@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-telegram/bot/models"
+
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/tz"
 )
 
 // ErrUnknownEventType marks an event type the renderer does not know.
@@ -28,7 +30,21 @@ type Renderer interface {
 }
 
 // HTMLRenderer safely escapes every interpolated field and truncates long text.
-type HTMLRenderer struct{}
+type HTMLRenderer struct {
+	timeZone *tz.Provider
+}
+
+// NewHTMLRenderer builds a renderer that formats dates in the configured runtime time zone.
+func NewHTMLRenderer(provider *tz.Provider) HTMLRenderer {
+	return HTMLRenderer{timeZone: provider}
+}
+
+func (r HTMLRenderer) location() *time.Location {
+	if r.timeZone == nil {
+		return time.UTC
+	}
+	return r.timeZone.Location()
+}
 
 type notificationPayload struct {
 	Username        string   `json:"username"`
@@ -81,7 +97,7 @@ type notificationPayload struct {
 
 const maxTelegramMessageRunes = 4096
 
-func (HTMLRenderer) Render(eventType string, payload json.RawMessage) (RenderedMessage, error) {
+func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (RenderedMessage, error) {
 	switch eventType {
 	case "auth.login_new_ip", "auth.password_changed", "account.banned", "account.unbanned",
 		"server.down", "server.up", "server.low_tps",
@@ -102,7 +118,7 @@ func (HTMLRenderer) Render(eventType string, payload json.RawMessage) (RenderedM
 	render := func(text string) (RenderedMessage, error) {
 		return RenderedMessage{Text: safeMessage(text)}, nil
 	}
-	date := formatDate(data.OccurredAt)
+	date := r.formatDate(data.OccurredAt)
 	switch eventType {
 	case "auth.login_new_ip":
 		return render(fmt.Sprintf(
@@ -130,7 +146,7 @@ func (HTMLRenderer) Render(eventType string, payload json.RawMessage) (RenderedM
 	case "account.banned":
 		expires := "навсегда"
 		if data.ExpiresAt != nil && *data.ExpiresAt > 0 {
-			expires = "до " + formatDate(*data.ExpiresAt)
+			expires = "до " + r.formatDate(*data.ExpiresAt)
 		}
 		return render(fmt.Sprintf(
 			"Ваш аккаунт заблокирован\n\nАккаунт: <b>%s</b>\nПричина: %s\nСрок: %s",
@@ -149,7 +165,7 @@ func (HTMLRenderer) Render(eventType string, payload json.RawMessage) (RenderedM
 	case "server.down":
 		lastSuccess := "не было"
 		if data.LastSuccessAt != nil && *data.LastSuccessAt > 0 {
-			lastSuccess = formatDate(*data.LastSuccessAt)
+			lastSuccess = r.formatDate(*data.LastSuccessAt)
 		}
 		return render(fmt.Sprintf(
 			"[Алерт] Сервер <b>%s</b> недоступен\n\nСтатус: Оффлайн\nАдрес: %s\nПоследний ответ: %s\nВремя: %s",
@@ -394,11 +410,11 @@ func reportStatusLabel(status string) string {
 	}
 }
 
-func formatDate(unixSeconds int64) string {
+func (r HTMLRenderer) formatDate(unixSeconds int64) string {
 	if unixSeconds <= 0 {
 		return "неизвестно"
 	}
-	return time.Unix(unixSeconds, 0).UTC().Format("02.01.2006 15:04 UTC")
+	return tz.FormatDateTime(time.Unix(unixSeconds, 0), r.location())
 }
 
 func formatVersion(mcVersion, loaderType string, loaderVersion *string) string {

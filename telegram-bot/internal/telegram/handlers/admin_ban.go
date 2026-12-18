@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-telegram/bot"
@@ -116,11 +117,11 @@ func adminEvidenceScreen(state adminFSMState) CallbackResult {
 	}
 }
 
-func adminBanConfirmScreen(state adminFSMState) CallbackResult {
+func adminBanConfirmScreen(state adminFSMState, location *time.Location) CallbackResult {
 	name := escapeAdminText(state.TargetUsername, 64)
 	expiry := "навсегда"
 	if state.ExpiresAt != nil {
-		expiry = formatAdminUnix(*state.ExpiresAt)
+		expiry = formatAdminUnix(*state.ExpiresAt, location)
 	}
 	var names []string
 	var total int64
@@ -191,7 +192,7 @@ func (h *Handler) HandleAdminBanCallback(
 		if !mutated {
 			return CallbackResult{Text: "Сначала загрузите хотя бы один файл доказательств.", Result: "user_error"}
 		}
-		return adminBanConfirmScreen(state)
+		return adminBanConfirmScreen(state, h.location())
 
 	case "confirm":
 		return h.confirmAdminBan(ctx, userID)
@@ -298,7 +299,7 @@ func (h *Handler) confirmAdminBan(ctx context.Context, userID int64) CallbackRes
 			Result:     "success",
 		}
 	}
-	screen := renderAdminUserCard(card)
+	screen := renderAdminUserCard(card, h.location())
 	screen.AnswerText = fmt.Sprintf("Игрок %s забанен.", response.Username)
 	return screen
 }

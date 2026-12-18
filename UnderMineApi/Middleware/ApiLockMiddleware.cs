@@ -67,6 +67,14 @@ namespace UnderMineApi.Middleware
                 return;
             }
 
+            // The bot reads the configured display time zone from this endpoint on startup
+            // and periodically; it is read-only metadata and must remain reachable.
+            if (string.Equals(requestPath, "/api/internal/v1/telegram/config", StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context);
+                return;
+            }
+
             // Authenticated admins bypass the lock for the admin panel and public API routes.
             // Internal bot routes stay strictly behind the explicit allow-list above even when
             // the caller happens to carry an admin JWT.

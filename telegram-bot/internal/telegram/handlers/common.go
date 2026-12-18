@@ -11,6 +11,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/tz"
 )
 
 const (
@@ -214,10 +215,10 @@ func formatPlayTime(seconds int64) string {
 	}
 }
 
-func formatDate(value *time.Time) string {
+func formatDate(value *time.Time, location *time.Location) string {
 	if value == nil {
 		return "неизвестно"
 	}
 
-	return value.UTC().Format("02.01.2006 15:04 UTC")
+	return tz.FormatDateTime(*value, location)
 }

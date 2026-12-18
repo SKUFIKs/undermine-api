@@ -11,6 +11,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/tz"
 )
 
 const (
@@ -39,7 +40,7 @@ func (h *Handler) HandleProfileCallback(ctx context.Context, userID int64) Callb
 		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 	}
 	return CallbackResult{
-		Text:     renderProfileText(profile),
+		Text:     renderProfileText(profile, h.location()),
 		Keyboard: h.profileKeyboard(profile),
 		Result:   "success",
 	}
@@ -103,7 +104,7 @@ func (h *Handler) profileKeyboard(profile *api.UserProfile) *models.InlineKeyboa
 	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
-func renderProfileText(profile *api.UserProfile) string {
+func renderProfileText(profile *api.UserProfile, location *time.Location) string {
 	status := "Активен"
 	if profile.IsBanned {
 		reason := "не указана"
@@ -112,7 +113,7 @@ func renderProfileText(profile *api.UserProfile) string {
 		}
 		expires := "навсегда"
 		if profile.BanExpiresAt != nil {
-			expires = "до " + formatDate(profile.BanExpiresAt)
+			expires = "до " + formatDate(profile.BanExpiresAt, location)
 		}
 		status = fmt.Sprintf("Заблокирован\nПричина: %s\nБлокировка: %s", reason, expires)
 	}
@@ -126,9 +127,9 @@ func renderProfileText(profile *api.UserProfile) string {
 	}
 
 	b.WriteString("\nАктивность:\n")
-	fmt.Fprintf(&b, "• Регистрация: %s\n", formatUnixDate(profile.RegisteredAt, "неизвестно"))
-	fmt.Fprintf(&b, "• Последний вход: %s\n", formatUnixDate(profile.LastLoginAt, "ещё не заходил"))
-	fmt.Fprintf(&b, "• Telegram привязан: %s\n", formatDate(profile.TelegramLinkedAt))
+	fmt.Fprintf(&b, "• Регистрация: %s\n", formatUnixDate(profile.RegisteredAt, "неизвестно", location))
+	fmt.Fprintf(&b, "• Последний вход: %s\n", formatUnixDate(profile.LastLoginAt, "ещё не заходил", location))
+	fmt.Fprintf(&b, "• Telegram привязан: %s\n", formatDate(profile.TelegramLinkedAt, location))
 
 	b.WriteString("\nСтатистика:\n")
 	fmt.Fprintf(&b, "• Время в игре: %s\n", formatPlayTime(profile.Statistics.PlayTime))
@@ -136,11 +137,11 @@ func renderProfileText(profile *api.UserProfile) string {
 	return b.String()
 }
 
-func formatUnixDate(seconds *int64, missing string) string {
+func formatUnixDate(seconds *int64, missing string, location *time.Location) string {
 	if seconds == nil || *seconds <= 0 {
 		return missing
 	}
-	return time.Unix(*seconds, 0).UTC().Format("02.01.2006 15:04 UTC")
+	return tz.FormatDateTime(time.Unix(*seconds, 0), location)
 }
 
 // Unlink handles /unlink.

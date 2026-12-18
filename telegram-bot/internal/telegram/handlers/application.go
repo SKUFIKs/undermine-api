@@ -352,7 +352,7 @@ func (h *Handler) applicationCampaignCard(
 	}
 	if availability.CooldownEndsAt != nil && availability.BlockedReason != nil &&
 		*availability.BlockedReason == "RESUBMIT_COOLDOWN" {
-		fmt.Fprintf(&b, "\nПовторная подача будет доступна: %s", formatDate(availability.CooldownEndsAt))
+		fmt.Fprintf(&b, "\nПовторная подача будет доступна: %s", formatDate(availability.CooldownEndsAt, h.location()))
 	}
 
 	rows := make([][]models.InlineKeyboardButton, 0, 4)
