@@ -67,3 +67,14 @@ public static class AccessGateDefaults
     public const string DefaultMessage =
         "Доступ ограничен. Подайте заявку через Telegram-бота командой /apply.";
 }
+
+public static class ApplicationAnnouncementDefaults
+{
+    public const int MaxTextLength = 3500;
+
+    public static string DefaultText(string? campaignTitle)
+    {
+        var title = string.IsNullOrWhiteSpace(campaignTitle) ? "UnderMine" : campaignTitle.Trim();
+        return $"Открыт набор «{title}». Подавай заявку!";
+    }
+}

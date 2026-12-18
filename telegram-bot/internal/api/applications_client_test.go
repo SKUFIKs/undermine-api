@@ -139,3 +139,51 @@ func TestApplicationEndpointsAndMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncChatPostsMembershipAndRecordsMetric(t *testing.T) {
+	t.Parallel()
+
+	observer := &fakeObserver{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/internal/v1/telegram/chats/sync" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+		}
+		if r.Header.Get("X-Internal-Token") != testToken {
+			t.Errorf("missing internal token")
+		}
+		var request TelegramKnownChatSyncRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if request.ChatID != -100500 || request.ChatType != "supergroup" ||
+			request.BotStatus != "administrator" || request.Title != "News" {
+			t.Errorf("sync request = %+v", request)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"chatId":-100500,"chatType":"supergroup","title":"News",
+			"botStatus":"administrator","isAnnouncementEnabled":true,"updatedAt":1700000000
+		}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewClient(server.URL, testToken, time.Second, observer)
+	chat, err := client.SyncChat(context.Background(), TelegramKnownChatSyncRequest{
+		ChatID:    -100500,
+		ChatType:  "supergroup",
+		Title:     "News",
+		BotStatus: "administrator",
+	})
+	if err != nil || chat == nil || chat.ChatID != -100500 || !chat.IsAnnouncementEnabled {
+		t.Fatalf("SyncChat = %+v err=%v", chat, err)
+	}
+	seen := false
+	for _, observed := range observer.requests {
+		if observed.endpoint == "sync_chat" && observed.status == "200" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("sync_chat metric not recorded: %+v", observer.requests)
+	}
+}

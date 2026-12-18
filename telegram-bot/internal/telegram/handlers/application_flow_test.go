@@ -429,3 +429,47 @@ func TestApplicationFlow_DoesNotLogAnswerOrDecisionTexts(t *testing.T) {
 }
 
 func boolPtr(value bool) *bool { return &value }
+
+func TestApplicationQuestionHintsAndConciseTexts(t *testing.T) {
+	t.Parallel()
+
+	if got := applicationQuestionHint(api.TelegramApplicationQuestion{QuestionType: "text"}); got != "Напиши ответ." {
+		t.Fatalf("default text hint = %q", got)
+	}
+	textQuestion := api.TelegramApplicationQuestion{
+		QuestionType: "text",
+		Config:       api.TelegramApplicationQuestionConfig{MaxLength: appIntPtr(500)},
+	}
+	if got := applicationQuestionHint(textQuestion); got != "Напиши ответ (до 500 символов)." {
+		t.Fatalf("max-only text hint = %q", got)
+	}
+	textQuestion.Config.MinLength = appIntPtr(2)
+	if got := applicationQuestionHint(textQuestion); got != "Напиши ответ (от 2 до 500 символов)." {
+		t.Fatalf("range text hint = %q", got)
+	}
+
+	numberQuestion := api.TelegramApplicationQuestion{
+		QuestionType: "number",
+		Config:       api.TelegramApplicationQuestionConfig{IntegerOnly: boolPtr(true)},
+	}
+	if got := applicationQuestionHint(numberQuestion); got != "Напиши целое число." {
+		t.Fatalf("integer hint = %q", got)
+	}
+	numberQuestion.Config.Max = appFloatPtr(99)
+	if got := applicationQuestionHint(numberQuestion); got != "Напиши целое число не больше 99." {
+		t.Fatalf("integer max hint = %q", got)
+	}
+
+	if got := applicationStatusLabel("pending"); got != "На рассмотрении" {
+		t.Fatalf("pending label = %q", got)
+	}
+	if got := applicationStatusLabel("approved"); got != "Заявка одобрена" {
+		t.Fatalf("approved label = %q", got)
+	}
+	if got := applicationStatusLabel("rejected"); got != "Заявка отклонена" {
+		t.Fatalf("rejected label = %q", got)
+	}
+	if got := applicationBlockedMessage(api.TelegramOpenCampaign{BlockedReason: stringPtr("CAMPAIGN_NOT_OPEN")}); got != "Приём заявок сейчас закрыт." {
+		t.Fatalf("closed message = %q", got)
+	}
+}

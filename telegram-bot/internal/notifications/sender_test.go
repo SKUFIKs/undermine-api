@@ -63,7 +63,7 @@ func TestTelegramSender_MapsTelegramErrors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewTelegramSender: %v", err)
 			}
-			outcome := sender.Send(context.Background(), 42, "hello", nil)
+			outcome := sender.Send(context.Background(), 42, 0, "hello", nil)
 			if outcome.Outcome != test.wantOutcome ||
 				outcome.RetryAfterSeconds != test.wantRetryAfter ||
 				outcome.ErrorCode != test.wantError {

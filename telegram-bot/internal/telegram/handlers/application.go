@@ -57,6 +57,59 @@ func (h *Handler) shouldShowApplyEntry(ctx context.Context, userID int64) bool {
 	return campaigns != nil && len(campaigns.Campaigns) > 0
 }
 
+// startApplyDeepLinkResult opens the campaign card for /start apply_<slug>. Closed or unknown
+// slugs get a concise message and a button back to the campaign list.
+func (h *Handler) startApplyDeepLinkResult(ctx context.Context, userID int64, payload string) CallbackResult {
+	slug := strings.TrimSpace(strings.TrimPrefix(payload, "apply_"))
+	if slug == "" || len(slug) > 80 {
+		return CallbackResult{
+			Text:     "Ссылка на набор недействительна.",
+			Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
+			Result:   "user_error",
+		}
+	}
+	if !h.commandAllowed(ctx, userID, commandApply) {
+		return CallbackResult{
+			Text:     "Подача заявок недоступна для твоей роли.",
+			Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
+			Result:   "user_error",
+		}
+	}
+
+	campaigns, err := h.api.GetOpenCampaigns(ctx, userID)
+	if err != nil {
+		return h.applicationFetchError(ctx, err)
+	}
+	var target *api.TelegramOpenCampaign
+	if campaigns != nil {
+		for index := range campaigns.Campaigns {
+			if strings.EqualFold(strings.TrimSpace(campaigns.Campaigns[index].Slug), slug) {
+				target = &campaigns.Campaigns[index]
+				break
+			}
+		}
+	}
+	if target == nil {
+		return CallbackResult{
+			Text:     "Набор не найден или приём заявок сейчас закрыт.",
+			Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
+			Result:   "user_error",
+		}
+	}
+	if h.applicationSubmitting(userID) {
+		return CallbackResult{Text: applicationSubmitting, Result: "user_error"}
+	}
+	h.clearSupportAdminAndApplicationFSMs(userID)
+	details, err := h.api.GetCampaignDetails(ctx, target.ID, userID)
+	if err != nil {
+		return h.applicationFetchError(ctx, err)
+	}
+	if details == nil {
+		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
+	}
+	return h.applicationCampaignCard(details)
+}
+
 // Apply handles the private /apply command.
 func (h *Handler) Apply(ctx context.Context, _ *bot.Bot, update *models.Update) {
 	message, ok := userMessage(update)
@@ -218,7 +271,7 @@ func (h *Handler) startApplicationFlow(
 	if len(questions) == 0 {
 		h.observeApplication("start", "user_error")
 		return CallbackResult{
-			Text:     "В этой кампании пока нет вопросов для заполнения.",
+			Text:     "В этом наборе пока нет вопросов для заполнения.",
 			Keyboard: singleCallbackKeyboard("К списку", "app:list"),
 			Result:   "user_error",
 		}
@@ -269,7 +322,7 @@ func (h *Handler) applicationListScreen(ctx context.Context, userID int64) Callb
 
 	var rows [][]models.InlineKeyboardButton
 	var b strings.Builder
-	b.WriteString("Открытые наборы UnderMine\n\nВыберите кампанию:")
+	b.WriteString("Открытые наборы UnderMine\n\nВыбери набор:")
 	for _, campaign := range campaigns.Campaigns {
 		fmt.Fprintf(&b, "\n\n• %s", escapeAdminText(campaign.Title, 100))
 		if campaign.MaxApproved != nil {
@@ -284,7 +337,7 @@ func (h *Handler) applicationListScreen(ctx context.Context, userID int64) Callb
 		}
 		label := truncateRunes(strings.TrimSpace(campaign.Title), 60)
 		if label == "" {
-			label = fmt.Sprintf("Кампания #%d", campaign.ID)
+			label = fmt.Sprintf("Набор #%d", campaign.ID)
 		}
 		rows = append(rows, []models.InlineKeyboardButton{
 			callbackButton(label, fmt.Sprintf("app:open:%d", campaign.ID)),
@@ -412,15 +465,15 @@ func applicationCurrentStatusLabel(campaign api.TelegramOpenCampaign) string {
 func applicationStatusLabel(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "pending":
-		return "на рассмотрении"
+		return "На рассмотрении"
 	case "in_review":
-		return "на проверке"
+		return "На рассмотрении"
 	case "approved":
-		return "одобрена"
+		return "Заявка одобрена"
 	case "rejected":
-		return "отклонена"
+		return "Заявка отклонена"
 	case "withdrawn":
-		return "отозвана"
+		return "Заявка отозвана"
 	default:
 		return escapeAdminText(status, 40)
 	}
@@ -431,16 +484,16 @@ func applicationBlockedMessage(availability api.TelegramOpenCampaign) string {
 	switch reason {
 	case "ACCOUNT_BANNED":
 		return "Аккаунт заблокирован."
-	case "CAMPAIGN_NOT_OPEN":
-		return "Кампания сейчас не принимает заявки."
+	case "CAMPAIGN_NOT_OPEN", "CAMPAIGN_CLOSED":
+		return "Приём заявок сейчас закрыт."
 	case "APPLICATION_ALREADY_APPROVED":
 		return "Заявка по этому набору уже одобрена."
 	case "APPLICATION_ALREADY_ACTIVE":
-		return "У вас уже есть активная заявка по этому набору."
+		return "У тебя уже есть активная заявка на этот набор."
 	case "APPLICATION_LIMIT_REACHED", "CAMPAIGN_FULL":
 		return "Свободные места в наборе закончились."
 	case "ACCOUNT_NOT_LINKED":
-		return "Для подачи заявки привяжите игровой аккаунт."
+		return "Привяжи игровой аккаунт, чтобы подать заявку."
 	case "RESUBMIT_NOT_ALLOWED":
 		return "Повторная подача после отказа недоступна."
 	case "RESUBMIT_COOLDOWN", "COOLDOWN":
@@ -495,7 +548,7 @@ func (h *Handler) applicationWithdrawAsk(
 	h.observeApplication("withdraw_ask", "success")
 	return CallbackResult{
 		Text: fmt.Sprintf(
-			"Отозвать заявку #%d?\n\nПосле отзыва её можно будет подать заново, если кампания открыта.",
+			"Отозвать заявку #%d?\n\nПотом сможешь подать её снова, если приём ещё открыт.",
 			applicationID,
 		),
 		Keyboard: &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
@@ -531,7 +584,7 @@ func (h *Handler) applicationWithdrawConfirm(
 		h.observeApplication("withdraw_confirm", result)
 		return CallbackResult{
 			Text:     text,
-			Keyboard: singleCallbackKeyboard("К анкетам", "app:list"),
+			Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
 			Result:   result,
 		}
 	}
@@ -543,7 +596,7 @@ func (h *Handler) applicationWithdrawConfirm(
 	h.observeApplication("withdraw_confirm", "success")
 	return CallbackResult{
 		Text:     fmt.Sprintf("Заявка #%d отозвана.", response.ApplicationID),
-		Keyboard: singleCallbackKeyboard("К анкетам", "app:list"),
+		Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
 		Result:   "success",
 	}
 }
@@ -556,7 +609,7 @@ func (h *Handler) applicationFetchError(ctx context.Context, err error) Callback
 	switch {
 	case isAPIErrorCode(err, "CAMPAIGN_NOT_FOUND"):
 		return CallbackResult{
-			Text:     "Кампания не найдена или уже закрыта.",
+			Text:     "Набор не найден или приём заявок уже закрыт.",
 			Keyboard: singleCallbackKeyboard("К списку", "app:list"),
 			Result:   "user_error",
 		}

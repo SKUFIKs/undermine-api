@@ -152,7 +152,8 @@ func (w *Worker) processBatch(ctx context.Context, items []api.NotificationItem)
 			break
 		}
 
-		outcome := w.sender.Send(ctx, item.ChatID, rendered.Text, rendered.ReplyMarkup)
+		outcome := w.sender.Send(
+			ctx, item.ChatID, rendered.ThreadID, rendered.Text, rendered.ReplyMarkup)
 		if ctx.Err() != nil && outcome.Outcome != "sent" {
 			break
 		}

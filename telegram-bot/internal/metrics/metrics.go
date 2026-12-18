@@ -216,6 +216,7 @@ var (
 		"build.completed": {}, "build.failed": {}, "report.created": {},
 		"report.status_changed": {}, "report.reply": {},
 		"application.submitted": {}, "application.approved": {}, "application.rejected": {},
+		"application.campaign_announced": {},
 		"unknown": {},
 	}
 	allowedApplicationActions = map[string]struct{}{
@@ -239,7 +240,7 @@ var (
 		"success": {}, "denied": {}, "user_error": {}, "api_error": {}, "unknown": {},
 	}
 	allowedAPIEndpoints = map[string]struct{}{
-		"issue_code": {}, "get_user": {}, "get_bot_config": {}, "get_downloads": {}, "get_admin_downloads": {},
+		"issue_code": {}, "get_user": {}, "get_bot_config": {}, "sync_chat": {}, "get_downloads": {}, "get_admin_downloads": {},
 		"get_open_campaigns": {}, "get_campaign_details": {},
 		"submit_application": {}, "withdraw_application": {},
 		"toggle_downloads": {}, "support_status": {}, "support_create_ticket": {},

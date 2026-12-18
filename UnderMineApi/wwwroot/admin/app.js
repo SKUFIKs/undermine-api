@@ -45,6 +45,10 @@ let currentQuestionsCampaign = null;
 let currentQuestions = [];
 let editingQuestionId = null;
 let questionsModalNotice = null;
+let applicationAnnouncementChats = [];
+let questionOptionDraft = [];
+let campaignModalIsNew = false;
+let campaignSlugTouched = false;
 let accessGrantsPage = 1;
 let accessGrantsTotalPages = 0;
 const accessGrantsPageSize = 20;
@@ -164,22 +168,27 @@ const ACTIVITY_ACTION_LABELS = {
     build_clean_archive: 'Build clean archive',
     register_server_auth_key: 'Register server auth key',
     revoke_server_auth_key: 'Revoke server auth key',
-    create_application_campaign: 'Create campaign',
-    update_application_campaign: 'Update campaign',
-    delete_application_campaign: 'Delete campaign',
-    clone_application_campaign: 'Clone campaign',
-    set_application_campaign_status: 'Set campaign status',
-    create_application_question: 'Create campaign question',
-    update_application_question: 'Update campaign question',
-    delete_application_question: 'Delete campaign question',
-    deactivate_application_question: 'Deactivate campaign question',
-    reorder_application_questions: 'Reorder campaign questions',
-    submit_application: 'Submit application',
-    review_application: 'Review application',
-    withdraw_application: 'Withdraw application',
-    update_application_note: 'Update application note',
-    approve_application: 'Approve application',
-    reject_application: 'Reject application',
+    create_application_campaign: 'Создан набор',
+    update_application_campaign: 'Обновлён набор',
+    delete_application_campaign: 'Удалён набор',
+    clone_application_campaign: 'Клонирован набор',
+    set_application_campaign_status: 'Изменён статус набора',
+    create_application_question: 'Создан вопрос',
+    update_application_question: 'Обновлён вопрос',
+    delete_application_question: 'Удалён вопрос',
+    deactivate_application_question: 'Скрыт вопрос',
+    restore_application_question: 'Возвращён вопрос',
+    reorder_application_questions: 'Изменён порядок вопросов',
+    announce_application_campaign: 'Отправлен анонс набора',
+    announce_application_campaign_on_open: 'Анонс при открытии набора',
+    update_announcement_chat: 'Обновлён чат анонсов',
+    delete_announcement_chat: 'Удалён чат анонсов',
+    submit_application: 'Отправлена заявка',
+    review_application: 'Заявка взята на проверку',
+    withdraw_application: 'Заявка отозвана',
+    update_application_note: 'Обновлена заметка к заявке',
+    approve_application: 'Заявка одобрена',
+    reject_application: 'Заявка отклонена',
     update_access_gate_settings: 'Update Access Gate',
     create_access_grant: 'Create access grant',
     update_access_grant: 'Update access grant',
@@ -4258,14 +4267,115 @@ function optionalNumber(id) {
     return n;
 }
 
+const APPLICATION_STATUS_LABELS = {
+    draft: 'Черновик',
+    open: 'Открыт',
+    paused: 'На паузе',
+    closed: 'Закрыт',
+    archived: 'В архиве',
+    pending: 'На рассмотрении',
+    in_review: 'На проверке',
+    approved: 'Заявка одобрена',
+    rejected: 'Заявка отклонена',
+    withdrawn: 'Заявка отозвана',
+    active: 'Активен',
+    expired: 'Истёк',
+    revoked: 'Отозван'
+};
+const QUESTION_TYPE_LABELS = {
+    text: 'Текст',
+    number: 'Число',
+    single_choice: 'Один вариант',
+    multi_choice: 'Несколько вариантов',
+    confirm: 'Да / Нет'
+};
+const CAMPAIGN_STATUSES = ['draft', 'open', 'paused', 'closed', 'archived'];
+const QUESTION_TEMPLATES = {
+    nick: {
+        title: 'Ник', help: 'Как тебя называть в игре?', type: 'text', required: true,
+        config: { minLength: 2, maxLength: 32 }
+    },
+    age: {
+        title: 'Возраст', help: 'Укажи возраст числом', type: 'number', required: true,
+        config: { min: 10, max: 99, integerOnly: true }
+    },
+    single: {
+        title: 'Любимый режим', help: 'Выбери один вариант', type: 'single_choice', required: true,
+        config: { options: [{ value: '', label: '' }, { value: '', label: '' }] }
+    },
+    multi: {
+        title: 'Что тебе интересно?', help: 'Можно выбрать несколько вариантов', type: 'multi_choice', required: true,
+        config: { options: [{ value: '', label: '' }, { value: '', label: '' }], minSelected: 1, maxSelected: 2 }
+    },
+    confirm: {
+        title: 'Согласен с правилами', help: '', type: 'confirm', required: true, config: {}
+    }
+};
+
+function applicationStatusLabel(status) {
+    const key = String(status || '').toLowerCase();
+    return APPLICATION_STATUS_LABELS[key] || key || '—';
+}
+
 function applicationStatusBadge(status) {
     const key = String(status || '').toLowerCase();
-    return `<span class="app-status app-status-${esc(key)}">${esc(key || '—')}</span>`;
+    return `<span class="app-status app-status-${esc(key)}">${esc(applicationStatusLabel(key))}</span>`;
+}
+
+function questionTypeLabel(type) {
+    const key = String(type || '').toLowerCase();
+    return QUESTION_TYPE_LABELS[key] || key || '—';
+}
+
+function campaignStatusOptions(selected) {
+    return CAMPAIGN_STATUSES.map(status =>
+        `<option value="${status}" ${selected === status ? 'selected' : ''}>${esc(applicationStatusLabel(status))}</option>`
+    ).join('');
+}
+
+function chatTypeLabel(type) {
+    switch (String(type || '').toLowerCase()) {
+        case 'group': return 'Группа';
+        case 'supergroup': return 'Супергруппа';
+        case 'channel': return 'Канал';
+        default: return type || 'Чат';
+    }
+}
+
+function chatBotStatusLabel(status) {
+    switch (String(status || '').toLowerCase()) {
+        case 'member': return 'Бот в чате';
+        case 'administrator': return 'Бот — администратор';
+        case 'left': return 'Бот удалён';
+        case 'kicked': return 'Бот заблокирован';
+        default: return status || 'неизвестно';
+    }
+}
+
+const TRANSLIT_SLUG_MAP = {
+    'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'e',
+    'ж': 'zh', 'з': 'z', 'и': 'i', 'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm',
+    'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u',
+    'ф': 'f', 'х': 'h', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'sch',
+    'ъ': '', 'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya'
+};
+
+function transliterateSlug(text) {
+    return String(text || '')
+        .toLowerCase()
+        .split('')
+        .map(ch => (TRANSLIT_SLUG_MAP[ch] !== undefined ? TRANSLIT_SLUG_MAP[ch] : ch))
+        .join('')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 80)
+        .replace(/-$/g, '');
 }
 
 async function loadApplications() {
     if (!can('applications.view')) {
-        toast('error', 'Viewing applications requires the applications.view permission.');
+        toast('error', 'Для просмотра заявок нужно право applications.view.');
         return;
     }
 
@@ -4297,7 +4407,7 @@ async function switchApplicationsTab(tab) {
 
 async function loadApplicationCampaigns() {
     const tbody = document.querySelector('#application-campaigns-table tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="muted">Loading…</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="muted">Загрузка…</td></tr>';
 
     try {
         const campaigns = await api('/admin/applications/campaigns');
@@ -4314,9 +4424,9 @@ function renderApplicationsCampaignFilter() {
     const select = document.getElementById('applications-campaign-filter');
     if (!select) return;
     const current = applicationsCampaignId;
-    select.innerHTML = '<option value="">All campaigns</option>' +
+    select.innerHTML = '<option value="">Все наборы</option>' +
         applicationCampaigns.map(c =>
-            `<option value="${c.id}">${esc(c.title)} (${esc(c.slug)})</option>`).join('');
+            `<option value="${c.id}">${esc(c.title)}</option>`).join('');
     select.value = current;
 }
 
@@ -4324,32 +4434,139 @@ function renderApplicationCampaigns() {
     const tbody = document.querySelector('#application-campaigns-table tbody');
     if (!tbody) return;
     if (!applicationCampaigns.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="muted">No campaigns yet.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">Наборов пока нет.</td></tr>';
         return;
     }
 
     const manage = can('applications.manage');
     tbody.innerHTML = applicationCampaigns.map(c => {
         const actions = [
-            `<button class="btn btn-sm" data-action="edit-application-campaign" data-id="${c.id}">Details</button>`,
-            `<button class="btn btn-sm" data-action="manage-application-questions" data-id="${c.id}">Questions</button>`
+            `<button class="btn btn-sm" data-action="edit-application-campaign" data-id="${c.id}">Подробнее</button>`,
+            `<button class="btn btn-sm" data-action="manage-application-questions" data-id="${c.id}">Вопросы</button>`
         ];
         if (manage) {
-            actions.push(`<button class="btn btn-sm" data-action="campaign-status-modal" data-id="${c.id}">Status</button>`);
-            actions.push(`<button class="btn btn-sm" data-action="clone-application-campaign" data-id="${c.id}">Clone</button>`);
-            actions.push(`<button class="btn btn-sm btn-danger" data-action="delete-application-campaign" data-id="${c.id}">Delete</button>`);
+            actions.push(`<button class="btn btn-sm" data-action="campaign-status-modal" data-id="${c.id}">Статус</button>`);
+            actions.push(`<button class="btn btn-sm" data-action="clone-application-campaign" data-id="${c.id}">Клонировать</button>`);
+            actions.push(`<button class="btn btn-sm btn-danger" data-action="delete-application-campaign" data-id="${c.id}">Удалить</button>`);
         }
         return `<tr>
             <td>${c.id}</td>
-            <td><strong>${esc(c.title)}</strong><div class="muted">${esc(c.slug)}</div></td>
+            <td><strong>${esc(c.title)}</strong></td>
             <td>${applicationStatusBadge(c.status)}</td>
             <td>${c.questionCount || 0}</td>
             <td>${c.applicationCount || 0}${c.maxApproved ? ` / ${c.maxApproved}` : ''}</td>
-            <td>${c.grantsAccess ? 'Yes' : 'No'}</td>
+            <td>${c.grantsAccess ? 'Да' : 'Нет'}</td>
             <td>${fmtTimestamp(c.updatedAt)}</td>
             <td><div class="btn-group">${actions.join('')}</div></td>
         </tr>`;
     }).join('');
+}
+
+function selectedCampaignAnnouncementChatIds() {
+    return Array.from(document.querySelectorAll('.campaign-announcement-chat:checked'))
+        .map(input => Number(input.value))
+        .filter(id => Number.isFinite(id) && id !== 0);
+}
+
+function renderCampaignAnnouncementChats(selectedIds = []) {
+    const host = document.getElementById('campaign-announcement-chats');
+    if (!host) return;
+    const selected = new Set((selectedIds || []).map(id => Number(id)));
+    if (!applicationAnnouncementChats.length) {
+        host.innerHTML = '<p class="muted">Известных чатов пока нет. Добавьте бота в группу/канал или укажите ID чата ниже.</p>';
+        return;
+    }
+    host.innerHTML = applicationAnnouncementChats.map(chat => {
+        const available = !!chat.isAnnouncementEnabled &&
+            (chat.botStatus === 'member' || chat.botStatus === 'administrator');
+        return `<div class="announcement-chat-row${available ? '' : ' is-disabled'}">
+            <label class="announcement-chat-label">
+                <input type="checkbox" class="campaign-announcement-chat" value="${esc(chat.chatId)}" ${selected.has(Number(chat.chatId)) ? 'checked' : ''} ${available ? '' : 'disabled'}>
+                <span>
+                    <strong>${esc(chat.title || `Чат ${chat.chatId}`)}</strong>
+                    <small>${esc(chatTypeLabel(chat.chatType))} · ID ${esc(chat.chatId)}${chat.defaultThreadId ? ` · тема ${esc(chat.defaultThreadId)}` : ''} · ${esc(chatBotStatusLabel(chat.botStatus))}${chat.isAnnouncementEnabled ? '' : ' · анонсы отключены'}</small>
+                </span>
+            </label>
+            ${can('applications.manage') ? `<button type="button" class="btn btn-sm btn-danger" data-action="remove-announcement-chat" data-chat="${esc(chat.chatId)}" title="Убрать чат из списка">×</button>` : ''}
+        </div>`;
+    }).join('');
+}
+
+async function addCampaignAnnouncementChat() {
+    const chatIdRaw = val('campaign-announcement-chat-id');
+    const chatId = Number(chatIdRaw);
+    if (!chatIdRaw || !Number.isFinite(chatId) || chatId === 0) {
+        toast('error', 'Укажите корректный ID чата, например -1001234567890.');
+        return;
+    }
+    const threadIdRaw = val('campaign-announcement-thread-id');
+    const threadId = threadIdRaw ? Number(threadIdRaw) : null;
+    if (threadIdRaw && (!Number.isFinite(threadId) || threadId <= 0)) {
+        toast('error', 'ID темы должен быть положительным числом.');
+        return;
+    }
+    try {
+        const chat = await api('/admin/applications/announcement-chats', {
+            method: 'POST',
+            body: JSON.stringify({
+                chatId,
+                defaultThreadId: threadId || null,
+                chatType: threadId ? 'supergroup' : undefined
+            })
+        });
+        const existingIndex = applicationAnnouncementChats.findIndex(item => Number(item.chatId) === Number(chat.chatId));
+        if (existingIndex >= 0) applicationAnnouncementChats[existingIndex] = chat;
+        else applicationAnnouncementChats.push(chat);
+        const selected = new Set(selectedCampaignAnnouncementChatIds());
+        selected.add(Number(chat.chatId));
+        renderCampaignAnnouncementChats(Array.from(selected));
+        const chatInput = document.getElementById('campaign-announcement-chat-id');
+        const threadInput = document.getElementById('campaign-announcement-thread-id');
+        if (chatInput) chatInput.value = '';
+        if (threadInput) threadInput.value = '';
+        toast('success', 'Чат добавлен в список.');
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function removeCampaignAnnouncementChat(chatId) {
+    if (!confirm(`Убрать чат ${chatId} из списка известных чатов?`)) return;
+    try {
+        await api(`/admin/applications/announcement-chats/${encodeURIComponent(chatId)}`, { method: 'DELETE' });
+        applicationAnnouncementChats = applicationAnnouncementChats
+            .filter(chat => Number(chat.chatId) !== Number(chatId));
+        const selected = selectedCampaignAnnouncementChatIds()
+            .filter(id => Number(id) !== Number(chatId));
+        renderCampaignAnnouncementChats(selected);
+        toast('success', 'Чат убран.');
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function sendCampaignAnnouncement(campaignId) {
+    if (!campaignId) {
+        toast('error', 'Сначала сохраните набор, затем отправьте анонс.');
+        return;
+    }
+    const chatIds = selectedCampaignAnnouncementChatIds();
+    if (!chatIds.length) {
+        toast('error', 'Выберите хотя бы один чат для анонса.');
+        return;
+    }
+    try {
+        const result = await api(`/admin/applications/campaigns/${campaignId}/announce`, {
+            method: 'POST',
+            body: JSON.stringify({
+                chatIds,
+                messageText: val('campaign-announcement-text') || null
+            })
+        });
+        toast('success', result?.message || `Анонс поставлен в очередь: ${result?.queued ?? 0}`);
+    } catch (e) {
+        toast('error', e.message);
+    }
 }
 
 async function showApplicationCampaignModal(id) {
@@ -4362,56 +4579,88 @@ async function showApplicationCampaignModal(id) {
             return;
         }
     }
+    if (can('applications.manage')) {
+        try {
+            const chats = await api('/admin/applications/announcement-chats');
+            applicationAnnouncementChats = Array.isArray(chats) ? chats : [];
+        } catch (e) {
+            applicationAnnouncementChats = [];
+            console.warn('Failed to load announcement chats:', e);
+        }
+    } else {
+        applicationAnnouncementChats = [];
+    }
     c = c || {
         slug: '', title: '', description: '', status: 'draft', grantsAccess: false,
         requireLinkedAccount: false, maxApproved: null, allowResubmitAfterReject: false,
         resubmitCooldownHours: 0, welcomeMessage: '', approvedMessage: '', rejectedMessage: '',
+        announceOnOpen: false, announcementChatIds: [], announcementText: '',
         startsAt: null, endsAt: null
     };
+    campaignModalIsNew = !id;
+    campaignSlugTouched = !!id;
+    const manage = can('applications.manage');
+    const defaultAnnouncement = `Открыт набор «${c.title || '...'}». Подавай заявку!`;
 
     showModal(`
         <div class="wide-dialog">
-        <h3>${id ? `Campaign #${id}` : 'New campaign'}</h3>
+        <h3>${id ? `Набор #${id}` : 'Новый набор'}</h3>
         <div class="question-editor-grid">
-            <div class="form-group"><label for="campaign-slug">Slug</label><input id="campaign-slug" value="${esc(c.slug)}" maxlength="80" placeholder="beta-2026"></div>
-            <div class="form-group"><label for="campaign-title">Title</label><input id="campaign-title" value="${esc(c.title)}" maxlength="200"></div>
-            <div class="form-group"><label for="campaign-status">Status</label>
-                <select id="campaign-status">
-                    ${['draft', 'open', 'paused', 'closed', 'archived'].map(s =>
-                        `<option value="${s}" ${c.status === s ? 'selected' : ''}>${s}</option>`).join('')}
-                </select>
+            <div class="form-group full"><label for="campaign-title">Название</label><input id="campaign-title" value="${esc(c.title)}" maxlength="200" placeholder="Бета-набор"></div>
+            <div class="form-group full compact-field"><label for="campaign-slug">Технический идентификатор</label><input id="campaign-slug" value="${esc(c.slug)}" maxlength="80" placeholder="beta-2026"><small class="hint">Генерируется из названия при создании, можно поправить вручную.</small></div>
+            <div class="form-group"><label for="campaign-status">Статус</label>
+                <select id="campaign-status">${campaignStatusOptions(c.status)}</select>
             </div>
-            <div class="form-group"><label for="campaign-max-approved">Max approved (empty = unlimited)</label><input id="campaign-max-approved" type="number" min="1" value="${c.maxApproved ?? ''}"></div>
-            <div class="form-group"><label for="campaign-cooldown">Resubmit cooldown (hours)</label><input id="campaign-cooldown" type="number" min="0" value="${c.resubmitCooldownHours ?? 0}"></div>
-            <div class="form-group"><label for="campaign-starts">Starts at</label><input id="campaign-starts" type="datetime-local" value="${toDateTimeLocal(c.startsAt)}"></div>
-            <div class="form-group"><label for="campaign-ends">Ends at</label><input id="campaign-ends" type="datetime-local" value="${toDateTimeLocal(c.endsAt)}"></div>
-            <div class="form-group full"><label for="campaign-description">Description</label><textarea id="campaign-description" rows="3">${esc(c.description || '')}</textarea></div>
+            <div class="form-group"><label for="campaign-max-approved">Макс. одобренных (пусто = без ограничений)</label><input id="campaign-max-approved" type="number" min="1" value="${c.maxApproved ?? ''}"></div>
+            <div class="form-group"><label for="campaign-cooldown">Пауза повторной подачи (часы)</label><input id="campaign-cooldown" type="number" min="0" value="${c.resubmitCooldownHours ?? 0}"></div>
+            <div class="form-group"><label for="campaign-starts">Начало приёма</label><input id="campaign-starts" type="datetime-local" value="${toDateTimeLocal(c.startsAt)}"></div>
+            <div class="form-group"><label for="campaign-ends">Конец приёма</label><input id="campaign-ends" type="datetime-local" value="${toDateTimeLocal(c.endsAt)}"></div>
+            <div class="form-group full"><label for="campaign-description">Описание</label><textarea id="campaign-description" rows="3">${esc(c.description || '')}</textarea></div>
         </div>
         <div class="settings-checks">
-            <label class="check-inline"><input type="checkbox" id="campaign-grants" ${c.grantsAccess ? 'checked' : ''}> Grants access</label>
-            <label class="check-inline"><input type="checkbox" id="campaign-linked" ${c.requireLinkedAccount ? 'checked' : ''}> Require linked account</label>
-            <label class="check-inline"><input type="checkbox" id="campaign-resubmit" ${c.allowResubmitAfterReject ? 'checked' : ''}> Allow resubmit after reject</label>
+            <label class="check-inline"><input type="checkbox" id="campaign-grants" ${c.grantsAccess ? 'checked' : ''}> Даёт доступ</label>
+            <label class="check-inline"><input type="checkbox" id="campaign-linked" ${c.requireLinkedAccount ? 'checked' : ''}> Только с привязанным аккаунтом</label>
+            <label class="check-inline"><input type="checkbox" id="campaign-resubmit" ${c.allowResubmitAfterReject ? 'checked' : ''}> Разрешить подать заново после отказа</label>
         </div>
         <div class="question-editor">
             <div class="question-editor-grid">
-                <div class="form-group full"><label for="campaign-welcome">Welcome message</label><textarea id="campaign-welcome" rows="2">${esc(c.welcomeMessage || '')}</textarea></div>
-                <div class="form-group"><label for="campaign-approved-message">Approved message</label><textarea id="campaign-approved-message" rows="2">${esc(c.approvedMessage || '')}</textarea></div>
-                <div class="form-group"><label for="campaign-rejected-message">Rejected message</label><textarea id="campaign-rejected-message" rows="2">${esc(c.rejectedMessage || '')}</textarea></div>
+                <div class="form-group full"><label for="campaign-welcome">Приветственное сообщение</label><textarea id="campaign-welcome" rows="2">${esc(c.welcomeMessage || '')}</textarea></div>
+                <div class="form-group"><label for="campaign-approved-message">Сообщение при одобрении</label><textarea id="campaign-approved-message" rows="2">${esc(c.approvedMessage || '')}</textarea></div>
+                <div class="form-group"><label for="campaign-rejected-message">Сообщение при отказе</label><textarea id="campaign-rejected-message" rows="2">${esc(c.rejectedMessage || '')}</textarea></div>
             </div>
         </div>
+        ${manage ? `<div class="question-editor campaign-announcement-section">
+            <h4>Анонс в Telegram-чаты</h4>
+            <p class="hint">Выберите чаты для анонса. Если при открытии набора чаты не выбраны, анонс уйдёт во все доступные чаты бота.</p>
+            <div id="campaign-announcement-chats" class="announcement-chat-list"></div>
+            <div class="announcement-chat-add">
+                <div class="form-group"><label for="campaign-announcement-chat-id">ID чата</label><input id="campaign-announcement-chat-id" type="text" placeholder="-1001234567890"></div>
+                <div class="form-group"><label for="campaign-announcement-thread-id">Тема (thread ID, необязательно)</label><input id="campaign-announcement-thread-id" type="number" min="1" placeholder="42"></div>
+                <button type="button" class="btn" data-action="add-announcement-chat">Добавить чат</button>
+            </div>
+            <div class="form-group"><label for="campaign-announcement-text">Текст анонса (до 3500 символов)</label><textarea id="campaign-announcement-text" rows="3" maxlength="3500" placeholder="${esc(defaultAnnouncement)}">${esc(c.announcementText || '')}</textarea></div>
+            <div class="settings-checks">
+                <label class="check-inline"><input type="checkbox" id="campaign-announce-on-open" ${c.announceOnOpen ? 'checked' : ''}> Отправлять анонс при открытии набора</label>
+            </div>
+            <div class="downloads-settings-actions">
+                <button type="button" class="btn" data-action="send-campaign-announcement" data-id="${id || ''}" ${id ? '' : 'disabled title="Сначала сохраните набор"'}>Отправить анонс в выбранные чаты</button>
+            </div>
+        </div>` : ''}
         <div class="btn-group">
-            ${can('applications.manage') ? `<button class="btn btn-primary" data-action="save-application-campaign" data-id="${id || ''}">Save</button>` : ''}
-            <button class="btn" data-action="close-modal">Cancel</button>
+            ${manage ? `<button class="btn btn-primary" data-action="save-application-campaign" data-id="${id || ''}">Сохранить</button>` : ''}
+            <button class="btn" data-action="close-modal">Отмена</button>
         </div>
         </div>
     `);
+    renderCampaignAnnouncementChats(c.announcementChatIds || []);
 }
 
 async function saveApplicationCampaign(id) {
     try {
+        const title = val('campaign-title');
         const body = {
-            slug: val('campaign-slug'),
-            title: val('campaign-title'),
+            slug: val('campaign-slug') || transliterateSlug(title),
+            title,
             description: val('campaign-description') || null,
             status: val('campaign-status') || 'draft',
             grantsAccess: !!document.getElementById('campaign-grants')?.checked,
@@ -4422,6 +4671,9 @@ async function saveApplicationCampaign(id) {
             welcomeMessage: val('campaign-welcome') || null,
             approvedMessage: val('campaign-approved-message') || null,
             rejectedMessage: val('campaign-rejected-message') || null,
+            announceOnOpen: !!document.getElementById('campaign-announce-on-open')?.checked,
+            announcementChatIds: selectedCampaignAnnouncementChatIds(),
+            announcementText: val('campaign-announcement-text') || null,
             startsAt: parseDateTimeInput('campaign-starts'),
             endsAt: parseDateTimeInput('campaign-ends')
         };
@@ -4430,7 +4682,7 @@ async function saveApplicationCampaign(id) {
             body: JSON.stringify(body)
         });
         closeModal();
-        toast('success', id ? 'Campaign updated' : 'Campaign created');
+        toast('success', id ? 'Набор сохранён.' : 'Набор создан.');
         await loadApplicationCampaigns();
     } catch (e) {
         toast('error', e.message);
@@ -4438,10 +4690,10 @@ async function saveApplicationCampaign(id) {
 }
 
 async function deleteApplicationCampaign(id) {
-    if (!confirm(`Delete campaign #${id}? Only an empty draft can be deleted.`)) return;
+    if (!confirm(`Удалить набор #${id}? Удалить можно только пустой черновик.`)) return;
     try {
         await api(`/admin/applications/campaigns/${id}`, { method: 'DELETE' });
-        toast('success', 'Campaign deleted');
+        toast('success', 'Набор удалён.');
         await loadApplicationCampaigns();
     } catch (e) {
         toast('error', e.message);
@@ -4451,7 +4703,7 @@ async function deleteApplicationCampaign(id) {
 async function cloneApplicationCampaign(id) {
     try {
         await api(`/admin/applications/campaigns/${id}/clone`, { method: 'POST' });
-        toast('success', 'Campaign cloned as draft');
+        toast('success', 'Набор склонирован в черновик.');
         await loadApplicationCampaigns();
     } catch (e) {
         toast('error', e.message);
@@ -4462,17 +4714,14 @@ function showCampaignStatusModal(id) {
     const c = applicationCampaigns.find(item => item.id === Number(id));
     if (!c) return;
     showModal(`
-        <h3>Campaign status — ${esc(c.title)}</h3>
-        <div class="form-group"><label for="campaign-new-status">Status</label>
-            <select id="campaign-new-status">
-                ${['draft', 'open', 'paused', 'closed', 'archived'].map(s =>
-                    `<option value="${s}" ${c.status === s ? 'selected' : ''}>${s}</option>`).join('')}
-            </select>
+        <h3>Статус набора — ${esc(c.title)}</h3>
+        <div class="form-group"><label for="campaign-new-status">Статус</label>
+            <select id="campaign-new-status">${campaignStatusOptions(c.status)}</select>
         </div>
-        <p class="hint">Archived campaigns become read-only. Opening requires at least one active question.</p>
+        <p class="hint">В архиве набор доступен только для чтения. Для открытия нужен хотя бы один активный вопрос.</p>
         <div class="btn-group">
-            <button class="btn btn-primary" data-action="save-campaign-status" data-id="${c.id}">Save status</button>
-            <button class="btn" data-action="close-modal">Cancel</button>
+            <button class="btn btn-primary" data-action="save-campaign-status" data-id="${c.id}">Сохранить статус</button>
+            <button class="btn" data-action="close-modal">Отмена</button>
         </div>
     `);
 }
@@ -4484,7 +4733,7 @@ async function saveCampaignStatus(id) {
             body: JSON.stringify({ status: val('campaign-new-status') })
         });
         closeModal();
-        toast('success', 'Campaign status updated');
+        toast('success', 'Статус набора обновлён.');
         await loadApplicationCampaigns();
     } catch (e) {
         toast('error', e.message);
@@ -4540,7 +4789,10 @@ function renderQuestionsModal() {
         : null;
     const type = q?.questionType || 'text';
     const cfg = q?.config || {};
-    const optionsText = (cfg.options || []).map(o => `${o.value}|${o.label}`).join('\n');
+    questionOptionDraft = (cfg.options || []).map(option => ({
+        value: String(option.value ?? ''),
+        label: String(option.label ?? option.value ?? '')
+    }));
     const canManage = can('applications.manage');
     const list = currentQuestions.length
         ? currentQuestions.map((item, index) => {
@@ -4552,65 +4804,83 @@ function renderQuestionsModal() {
             <div class="question-card${item.isActive ? '' : ' is-hidden'}">
                 <div class="question-card-main">
                     <strong>${index + 1}. ${esc(item.title)} ${badge}</strong>
-                    <small>${esc(item.questionType)} · ${item.isRequired ? 'обязательный' : 'необязательный'} · sort ${item.sortOrder}${hasAnswers ? ` · ответов: ${Number(item.answerCount || 0) || 'есть'}` : ''}</small>
+                    <small>${esc(questionTypeLabel(item.questionType))} · ${item.isRequired ? 'обязательный' : 'необязательный'}${hasAnswers ? ` · ответов: ${Number(item.answerCount || 0) || 'есть'}` : ''}</small>
                 </div>
                 ${canManage ? `<div class="question-card-actions">
                     <button class="btn btn-sm" data-action="question-move-up" data-index="${index}" ${index === 0 ? 'disabled' : ''}>↑</button>
                     <button class="btn btn-sm" data-action="question-move-down" data-index="${index}" ${index === currentQuestions.length - 1 ? 'disabled' : ''}>↓</button>
-                    <button class="btn btn-sm" data-action="edit-application-question" data-id="${item.id}">Edit</button>
+                    <button class="btn btn-sm" data-action="edit-application-question" data-id="${item.id}">Редактировать</button>
                     ${item.isActive
                         ? `<button class="btn btn-sm btn-danger" data-action="delete-application-question" data-id="${item.id}" title="${hasAnswers ? 'Будет скрыт: на вопрос уже есть ответы' : ''}">Удалить</button>`
                         : `<button class="btn btn-sm" data-action="restore-application-question" data-id="${item.id}">Вернуть</button>`}
                 </div>` : ''}
             </div>`;
         }).join('')
-        : '<p class="muted">No questions yet.</p>';
+        : '<p class="muted">Вопросов пока нет.</p>';
 
     const editor = canManage ? `
         <div class="question-editor">
-            <h4>${q ? `Edit question #${q.id}` : 'Add question'}</h4>
+            <h4>${q ? `Редактировать вопрос #${q.id}` : 'Новый вопрос'}</h4>
+            <div class="question-templates">
+                <span class="muted">Быстрые шаблоны:</span>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="nick">Короткий текст / Ник</button>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="age">Число / Возраст</button>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="single">Выбор одного варианта</button>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="multi">Множественный выбор</button>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="confirm">Да / Нет</button>
+            </div>
             <div class="question-editor-grid">
-                <div class="form-group full"><label for="question-title">Title</label><input id="question-title" maxlength="300" value="${esc(q?.title || '')}"></div>
-                <div class="form-group full"><label for="question-help">Help text</label><input id="question-help" maxlength="2000" value="${esc(q?.helpText || '')}"></div>
-                <div class="form-group"><label for="question-type">Type</label>
+                <div class="form-group full"><label for="question-title">Текст вопроса</label><input id="question-title" maxlength="300" value="${esc(q?.title || '')}" placeholder="Например, Ник"></div>
+                <div class="form-group full"><label for="question-help">Подсказка (необязательно)</label><input id="question-help" maxlength="2000" value="${esc(q?.helpText || '')}" placeholder="Короткое пояснение для игрока"></div>
+                <div class="form-group"><label for="question-type">Тип вопроса</label>
                     <select id="question-type">
                         ${['text', 'number', 'single_choice', 'multi_choice', 'confirm'].map(t =>
-                            `<option value="${t}" ${type === t ? 'selected' : ''}>${t}</option>`).join('')}
+                            `<option value="${t}" ${type === t ? 'selected' : ''}>${esc(questionTypeLabel(t))}</option>`).join('')}
                     </select>
                 </div>
-                <div class="form-group"><label for="question-sort">Sort order (optional)</label><input id="question-sort" type="number" min="0" value="${q ? q.sortOrder : ''}"></div>
-                <div class="form-group check-row"><input type="checkbox" id="question-required" ${q?.isRequired ? 'checked' : ''}><label class="inline" for="question-required">Required</label></div>
-                <div class="form-group check-row"><input type="checkbox" id="question-active" ${q ? (q.isActive ? 'checked' : '') : 'checked'}><label class="inline" for="question-active">Active</label></div>
+                <div class="form-group check-row"><input type="checkbox" id="question-required" ${q ? (q.isRequired ? 'checked' : '') : 'checked'}><label class="inline" for="question-required">Обязательный вопрос</label></div>
+                <div class="form-group check-row"><input type="checkbox" id="question-active" ${q ? (q.isActive ? 'checked' : '') : 'checked'}><label class="inline" for="question-active">Активен</label></div>
 
-                <div class="form-group" data-question-config="text"><label for="question-min-length">Min length</label><input id="question-min-length" type="number" min="0" value="${cfg.minLength ?? 0}"></div>
-                <div class="form-group" data-question-config="text"><label for="question-max-length">Max length</label><input id="question-max-length" type="number" min="1" value="${cfg.maxLength ?? 4000}"></div>
+                <div class="form-group" data-question-config="text"><label for="question-min-length">Мин. длина</label><input id="question-min-length" type="number" min="0" value="${cfg.minLength ?? 0}"></div>
+                <div class="form-group" data-question-config="text"><label for="question-max-length">Макс. длина</label><input id="question-max-length" type="number" min="1" value="${cfg.maxLength ?? 500}"></div>
 
-                <div class="form-group" data-question-config="number"><label for="question-min">Min value</label><input id="question-min" type="number" step="any" value="${cfg.min ?? ''}"></div>
-                <div class="form-group" data-question-config="number"><label for="question-max">Max value</label><input id="question-max" type="number" step="any" value="${cfg.max ?? ''}"></div>
-                <div class="form-group check-row" data-question-config="number"><input type="checkbox" id="question-integer" ${cfg.integerOnly ? 'checked' : ''}><label class="inline" for="question-integer">Integer only</label></div>
+                <div class="form-group" data-question-config="number"><label for="question-min">Минимум</label><input id="question-min" type="number" step="any" value="${cfg.min ?? ''}"></div>
+                <div class="form-group" data-question-config="number"><label for="question-max">Максимум</label><input id="question-max" type="number" step="any" value="${cfg.max ?? ''}"></div>
+                <div class="form-group check-row" data-question-config="number"><input type="checkbox" id="question-integer" ${cfg.integerOnly ? 'checked' : ''}><label class="inline" for="question-integer">Только целое число</label></div>
 
-                <div class="form-group full" data-question-config="choice"><label for="question-options">Options (one per line: value|label)</label><textarea id="question-options" rows="4">${esc(optionsText)}</textarea></div>
-                <div class="form-group" data-question-config="multi"><label for="question-min-selected">Min selected</label><input id="question-min-selected" type="number" min="0" value="${cfg.minSelected ?? 0}"></div>
-                <div class="form-group" data-question-config="multi"><label for="question-max-selected">Max selected</label><input id="question-max-selected" type="number" min="1" value="${cfg.maxSelected ?? ''}"></div>
+                <div class="form-group full" data-question-config="choice">
+                    <div class="question-options-head">
+                        <label>Варианты ответа</label>
+                        <button type="button" class="btn btn-sm" data-action="add-question-option">+ Добавить вариант</button>
+                    </div>
+                    <div id="question-options-list" class="question-options-list"></div>
+                </div>
+                <div class="form-group" data-question-config="multi_choice"><label for="question-min-selected">Минимум выбрать</label><input id="question-min-selected" type="number" min="0" value="${cfg.minSelected ?? 0}"></div>
+                <div class="form-group" data-question-config="multi_choice"><label for="question-max-selected">Максимум выбрать</label><input id="question-max-selected" type="number" min="1" value="${cfg.maxSelected ?? ''}"></div>
+                <div class="form-group full">
+                    <label>Предпросмотр в Telegram</label>
+                    <div id="question-preview" class="tg-preview"></div>
+                </div>
             </div>
             <div class="btn-group">
-                <button class="btn btn-primary" data-action="save-application-question" data-id="${q?.id || ''}">${q ? 'Save question' : 'Add question'}</button>
-                ${q ? '<button class="btn" data-action="cancel-edit-question">Cancel edit</button>' : ''}
+                <button class="btn btn-primary" data-action="save-application-question" data-id="${q?.id || ''}">${q ? 'Сохранить вопрос' : 'Добавить вопрос'}</button>
+                ${q ? '<button class="btn" data-action="cancel-edit-question">Отменить редактирование</button>' : ''}
             </div>
         </div>` : '';
 
     showModal(`
         <div class="wide-dialog">
             ${questionsNoticeMarkup()}
-            <h3>Questions — ${esc(c.title)}</h3>
+            <h3>Вопросы — ${esc(c.title)}</h3>
             <div class="application-modal-actions">
-                <button class="btn" data-action="back-to-campaigns">← Back to campaigns</button>
-                <span class="muted">${currentQuestions.length} question(s)</span>
+                <button class="btn" data-action="back-to-campaigns">← К наборам</button>
+                <span class="muted">${currentQuestions.length} вопр.</span>
             </div>
             ${list}
             ${editor}
         </div>
     `);
+    renderQuestionOptionsList();
     updateQuestionConfigFields();
 }
 
@@ -4624,6 +4894,7 @@ function updateQuestionConfigFields() {
         el.hidden = !visible;
         el.style.display = visible ? '' : 'none';
     });
+    renderQuestionPreview();
 }
 
 function editApplicationQuestion(id) {
@@ -4632,28 +4903,208 @@ function editApplicationQuestion(id) {
     renderQuestionsModal();
 }
 
-function parseQuestionOptions(raw) {
-    const lines = String(raw || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-    return lines.map(line => {
-        const index = line.indexOf('|');
-        if (index < 0) return { value: line, label: line };
-        return { value: line.slice(0, index).trim(), label: line.slice(index + 1).trim() };
+function nullableNumberValue(id) {
+    const raw = val(id);
+    if (raw === '') return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+}
+
+function slugifyOptionValue(label, index, used) {
+    let base = transliterateSlug(label).replace(/-/g, '_');
+    if (!base) base = `option_${index + 1}`;
+    let value = base.slice(0, 80);
+    let suffix = 2;
+    while (used.has(value)) {
+        value = `${base.slice(0, 70)}_${suffix++}`;
+    }
+    used.add(value);
+    return value;
+}
+
+function syncQuestionOptionLabelsFromDom() {
+    document.querySelectorAll('.question-option-label').forEach(input => {
+        const index = Number(input.dataset.optionIndex);
+        if (Number.isInteger(index) && questionOptionDraft[index]) {
+            questionOptionDraft[index].label = input.value;
+        }
     });
+}
+
+function renderQuestionOptionsList() {
+    const host = document.getElementById('question-options-list');
+    if (!host) return;
+    if (!questionOptionDraft.length) {
+        host.innerHTML = '<p class="muted">Вариантов пока нет. Нажмите «+ Добавить вариант».</p>';
+        return;
+    }
+    host.innerHTML = questionOptionDraft.map((option, index) => `
+        <div class="option-row">
+            <input type="text" class="question-option-label" data-option-index="${index}" maxlength="200" value="${esc(option.label || '')}" placeholder="Текст варианта ${index + 1}">
+            <button type="button" class="btn btn-sm" data-action="question-option-up" data-index="${index}" ${index === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="btn btn-sm" data-action="question-option-down" data-index="${index}" ${index === questionOptionDraft.length - 1 ? 'disabled' : ''}>↓</button>
+            <button type="button" class="btn btn-sm btn-danger" data-action="question-option-remove" data-index="${index}" title="Удалить вариант">×</button>
+        </div>`).join('');
+}
+
+function addQuestionOption() {
+    syncQuestionOptionLabelsFromDom();
+    questionOptionDraft.push({ value: '', label: '' });
+    renderQuestionOptionsList();
+    renderQuestionPreview();
+}
+
+function moveQuestionOption(index, delta) {
+    syncQuestionOptionLabelsFromDom();
+    const target = index + delta;
+    if (target < 0 || target >= questionOptionDraft.length) return;
+    const [option] = questionOptionDraft.splice(index, 1);
+    questionOptionDraft.splice(target, 0, option);
+    renderQuestionOptionsList();
+    renderQuestionPreview();
+}
+
+function removeQuestionOption(index) {
+    syncQuestionOptionLabelsFromDom();
+    if (index < 0 || index >= questionOptionDraft.length) return;
+    questionOptionDraft.splice(index, 1);
+    renderQuestionOptionsList();
+    renderQuestionPreview();
+}
+
+function questionPreviewHint(type, cfg, required, optionCount) {
+    if (type === 'text') {
+        const min = Number(cfg.minLength || 0);
+        const max = cfg.maxLength === null || cfg.maxLength === undefined ? null : Number(cfg.maxLength);
+        if (min > 0 && max !== null) return `Напиши ответ (от ${min} до ${max} символов).`;
+        if (min > 0) return `Напиши ответ (от ${min} символов).`;
+        if (max !== null) return `Напиши ответ (до ${max} символов).`;
+        return 'Напиши ответ.';
+    }
+    if (type === 'number') {
+        const kind = cfg.integerOnly ? 'целое число' : 'число';
+        const min = cfg.min;
+        const max = cfg.max;
+        if (min !== null && min !== undefined && max !== null && max !== undefined) {
+            return `Напиши ${kind} от ${min} до ${max}.`;
+        }
+        if (min !== null && min !== undefined) return `Напиши ${kind} не меньше ${min}.`;
+        if (max !== null && max !== undefined) return `Напиши ${kind} не больше ${max}.`;
+        return `Напиши ${kind}.`;
+    }
+    if (type === 'single_choice') return 'Выбери один вариант.';
+    if (type === 'multi_choice') {
+        let min = Number(cfg.minSelected || 0);
+        if (required && min < 1) min = 1;
+        const max = cfg.maxSelected !== null && cfg.maxSelected !== undefined
+            ? Number(cfg.maxSelected)
+            : optionCount;
+        if (max > 0) return `Отметь от ${min} до ${max} вариантов и нажми «Готово».`;
+        return 'Отметь нужные варианты и нажми «Готово».';
+    }
+    if (type === 'confirm') {
+        return required ? 'Выбери «Да», чтобы подтвердить.' : 'Выбери «Да» или «Нет».';
+    }
+    return 'Напиши ответ.';
+}
+
+function renderQuestionPreview() {
+    const host = document.getElementById('question-preview');
+    if (!host) return;
+    const title = val('question-title') || 'Текст вопроса';
+    const help = val('question-help');
+    const type = val('question-type') || 'text';
+    const required = !!document.getElementById('question-required')?.checked;
+    const cfg = {
+        minLength: nullableNumberValue('question-min-length') ?? 0,
+        maxLength: nullableNumberValue('question-max-length'),
+        min: nullableNumberValue('question-min'),
+        max: nullableNumberValue('question-max'),
+        integerOnly: !!document.getElementById('question-integer')?.checked,
+        minSelected: nullableNumberValue('question-min-selected') ?? 0,
+        maxSelected: nullableNumberValue('question-max-selected')
+    };
+    const labels = (questionOptionDraft || []).map((option, index) =>
+        String(option.label || '').trim() || `Вариант ${index + 1}`);
+    const optionCount = (questionOptionDraft || [])
+        .filter(option => String(option.label || '').trim() || String(option.value || '').trim()).length;
+    const hint = questionPreviewHint(type, cfg, required, optionCount);
+    let buttons = '';
+    if (type === 'single_choice') {
+        buttons = labels.slice(0, 6).map(label =>
+            `<span class="tg-preview-btn">○ ${esc(label)}</span>`).join('');
+    } else if (type === 'multi_choice') {
+        buttons = labels.slice(0, 6).map(label =>
+            `<span class="tg-preview-btn">[ ] ${esc(label)}</span>`).join('') +
+            '<span class="tg-preview-btn">Готово</span>';
+    } else if (type === 'confirm') {
+        buttons = '<span class="tg-preview-btn">Да</span><span class="tg-preview-btn">Нет</span>';
+    }
+    if (!required) buttons += '<span class="tg-preview-btn">Пропустить</span>';
+    host.innerHTML = `<div class="tg-preview-bubble">
+        <strong>${esc(title)}</strong>
+        ${help ? `<p>${esc(help)}</p>` : ''}
+        <p class="tg-preview-hint">${esc(hint)}</p>
+        ${buttons ? `<div class="tg-preview-buttons">${buttons}</div>` : ''}
+    </div>`;
+}
+
+function applyQuestionTemplate(name) {
+    const template = QUESTION_TEMPLATES[name];
+    if (!template) return;
+    const setValue = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.value = value ?? '';
+    };
+    const setChecked = (id, checked) => {
+        const el = document.getElementById(id);
+        if (el) el.checked = !!checked;
+    };
+    const config = template.config || {};
+    setValue('question-title', template.title || '');
+    setValue('question-help', template.help || '');
+    setValue('question-type', template.type || 'text');
+    setChecked('question-required', template.required !== false);
+    setValue('question-min-length', config.minLength ?? 0);
+    setValue('question-max-length', config.maxLength ?? 500);
+    setValue('question-min', config.min ?? '');
+    setValue('question-max', config.max ?? '');
+    setChecked('question-integer', !!config.integerOnly);
+    setValue('question-min-selected', config.minSelected ?? 0);
+    setValue('question-max-selected', config.maxSelected ?? '');
+    questionOptionDraft = (config.options || []).map(option => ({
+        value: String(option.value ?? ''),
+        label: String(option.label ?? option.value ?? '')
+    }));
+    renderQuestionOptionsList();
+    updateQuestionConfigFields();
 }
 
 async function saveApplicationQuestion(campaignId, questionId) {
     try {
+        syncQuestionOptionLabelsFromDom();
         const type = val('question-type');
         const config = {};
         if (type === 'text') {
             config.minLength = optionalNumber('question-min-length') ?? 0;
-            config.maxLength = optionalNumber('question-max-length') ?? 4000;
+            config.maxLength = optionalNumber('question-max-length') ?? 500;
         } else if (type === 'number') {
             config.min = optionalNumber('question-min');
             config.max = optionalNumber('question-max');
             config.integerOnly = !!document.getElementById('question-integer')?.checked;
         } else if (type === 'single_choice' || type === 'multi_choice') {
-            config.options = parseQuestionOptions(document.getElementById('question-options')?.value || '');
+            const used = new Set();
+            const options = questionOptionDraft.map((option, index) => {
+                const label = String(option.label || '').trim();
+                const existingValue = String(option.value || '').trim();
+                if (!label && !existingValue) return null;
+                let value = existingValue;
+                if (value) used.add(value);
+                else value = slugifyOptionValue(label, index, used);
+                return { value, label: label || value };
+            }).filter(Boolean);
+            if (!options.length) throw new Error('Добавьте хотя бы один вариант ответа.');
+            config.options = options;
             if (type === 'multi_choice') {
                 config.minSelected = optionalNumber('question-min-selected') ?? 0;
                 config.maxSelected = optionalNumber('question-max-selected');
@@ -4664,7 +5115,6 @@ async function saveApplicationQuestion(campaignId, questionId) {
             title: val('question-title'),
             helpText: val('question-help') || null,
             questionType: type,
-            sortOrder: optionalNumber('question-sort'),
             isRequired: !!document.getElementById('question-required')?.checked,
             isActive: !!document.getElementById('question-active')?.checked,
             config
@@ -4683,7 +5133,7 @@ async function saveApplicationQuestion(campaignId, questionId) {
 }
 
 async function deleteApplicationQuestion(campaignId, questionId) {
-    if (!confirm(`Удалить вопрос #${questionId}? Если на него уже есть ответы, вопрос будет скрыт (is_active=false), а ответы сохранятся.`)) return;
+    if (!confirm(`Удалить вопрос #${questionId}? Если на него уже есть ответы, вопрос будет скрыт, а ответы сохранятся.`)) return;
     try {
         const result = await api(`/admin/applications/campaigns/${campaignId}/questions/${questionId}`, { method: 'DELETE' });
         const deactivated = !!(result && (result.deactivated || result.hasAnswers));
@@ -4699,7 +5149,7 @@ async function deleteApplicationQuestion(campaignId, questionId) {
             if (Number(editingQuestionId) === Number(questionId)) editingQuestionId = null;
         }
         const notice = deactivated
-            ? { type: 'info', text: 'На вопрос уже есть ответы в заявках — вопрос скрыт (is_active=false) и больше не показывается игрокам. Ответы сохранены.' }
+            ? { type: 'info', text: 'На вопрос уже есть ответы в заявках — вопрос скрыт и больше не показывается игрокам. Ответы сохранены.' }
             : { type: 'success', text: 'Вопрос удалён.' };
         questionsModalNotice = notice;
         renderQuestionsModal();
@@ -4741,7 +5191,7 @@ async function moveApplicationQuestion(campaignId, index, delta) {
 async function loadApplicationSubmissions(resetPage = false) {
     if (resetPage) applicationsPage = 1;
     const tbody = document.querySelector('#applications-table tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="muted">Loading…</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="muted">Загрузка…</td></tr>';
     const params = new URLSearchParams({
         page: String(applicationsPage),
         pageSize: String(applicationsPageSize)
@@ -4768,16 +5218,16 @@ function renderApplicationSubmissions(data) {
         tbody.innerHTML = items.length ? items.map(a => `<tr>
             <td>${a.id}</td>
             <td><strong>${esc(a.telegramUsername || a.username || `TG ${a.telegramId}`)}</strong>
-                <div class="muted">TG ${esc(a.telegramId)}${a.userId ? ` · user #${esc(a.userId)} ${esc(a.username || '')}` : ''}</div></td>
-            <td><strong>${esc(a.campaignTitle)}</strong><div class="muted">${esc(a.campaignSlug)}</div></td>
+                <div class="muted">TG ${esc(a.telegramId)}${a.userId ? ` · игрок #${esc(a.userId)} ${esc(a.username || '')}` : ''}</div></td>
+            <td><strong>${esc(a.campaignTitle)}</strong></td>
             <td>${applicationStatusBadge(a.status)}</td>
             <td>${fmtTimestamp(a.createdAt)}</td>
             <td>${a.reviewedAt ? `${fmtTimestamp(a.reviewedAt)}${a.reviewedBy ? ` · ${esc(a.reviewedBy)}` : ''}` : '—'}</td>
-            <td><button class="btn btn-sm" data-action="view-application" data-id="${a.id}">View</button></td>
-        </tr>`).join('') : '<tr><td colspan="7" class="muted">No applications found.</td></tr>';
+            <td><button class="btn btn-sm" data-action="view-application" data-id="${a.id}">Открыть</button></td>
+        </tr>`).join('') : '<tr><td colspan="7" class="muted">Заявок не найдено.</td></tr>';
     }
     const info = document.getElementById('applications-page-info');
-    if (info) info.textContent = `Page ${applicationsPage} of ${Math.max(applicationsTotalPages, 1)}`;
+    if (info) info.textContent = `Страница ${applicationsPage} из ${Math.max(applicationsTotalPages, 1)}`;
     const prev = document.getElementById('applications-prev');
     const next = document.getElementById('applications-next');
     if (prev) prev.disabled = applicationsPage <= 1;
@@ -4798,35 +5248,35 @@ async function viewApplication(id) {
             <div class="application-answer">
                 <strong>${esc(ans.questionTitle)}</strong>
                 <span>${esc(ans.answerText || '—')}</span>
-            </div>`).join('') || '<p class="muted">No answers.</p>';
+            </div>`).join('') || '<p class="muted">Ответов нет.</p>';
         const active = a.status === 'pending' || a.status === 'in_review';
         const manage = can('applications.manage');
 
         showModal(`
             <div class="wide-dialog">
-                <h3>Application #${a.id}</h3>
+                <h3>Заявка #${a.id}</h3>
                 <div class="detail-grid">
-                    <div><span class="detail-label">Campaign</span>${esc(a.campaignTitle)} (${esc(a.campaignSlug)})</div>
-                    <div><span class="detail-label">Status</span>${applicationStatusBadge(a.status)}</div>
+                    <div><span class="detail-label">Набор</span>${esc(a.campaignTitle)}</div>
+                    <div><span class="detail-label">Статус</span>${applicationStatusBadge(a.status)}</div>
                     <div><span class="detail-label">Telegram</span>${esc(a.telegramUsername || '—')} · ${esc(a.telegramId)}</div>
-                    <div><span class="detail-label">Linked account</span>${a.userId ? `#${esc(a.userId)} ${esc(a.username || '')}` : '—'}</div>
-                    <div><span class="detail-label">Created</span>${fmtTimestamp(a.createdAt)}</div>
-                    <div><span class="detail-label">Reviewed</span>${a.reviewedAt ? `${fmtTimestamp(a.reviewedAt)} by ${esc(a.reviewedBy || '—')}` : '—'}</div>
+                    <div><span class="detail-label">Привязанный аккаунт</span>${a.userId ? `#${esc(a.userId)} ${esc(a.username || '')}` : '—'}</div>
+                    <div><span class="detail-label">Создана</span>${fmtTimestamp(a.createdAt)}</div>
+                    <div><span class="detail-label">Проверена</span>${a.reviewedAt ? `${fmtTimestamp(a.reviewedAt)} · ${esc(a.reviewedBy || '—')}` : '—'}</div>
                 </div>
-                <h4>Answers</h4>
+                <h4>Ответы</h4>
                 <div class="application-answers">${answers}</div>
-                <div class="form-group"><label for="application-admin-note">Admin note (internal, max 4000)</label>
+                <div class="form-group"><label for="application-admin-note">Заметка админа (внутренняя, до 4000 символов)</label>
                     <textarea id="application-admin-note" rows="3" maxlength="4000">${esc(a.adminNote || '')}</textarea>
                 </div>
-                ${active ? `<div class="form-group"><label for="application-decision-comment">Decision comment (sent to player on decision)</label>
+                ${active ? `<div class="form-group"><label for="application-decision-comment">Комментарий к решению (придёт игроку)</label>
                     <textarea id="application-decision-comment" rows="3" maxlength="4000">${esc(a.decisionComment || '')}</textarea>
-                </div>` : `<p class="hint">Decision comment: ${esc(a.decisionComment || '—')}</p>`}
+                </div>` : `<p class="hint">Комментарий к решению: ${esc(a.decisionComment || '—')}</p>`}
                 <div class="application-modal-actions">
-                    ${manage ? `<button class="btn" data-action="save-application-note" data-id="${a.id}">Save note</button>` : ''}
-                    ${manage && active ? `<button class="btn" data-action="review-application" data-id="${a.id}">Move to review</button>` : ''}
-                    ${manage && active ? `<button class="btn btn-primary" data-action="decide-application" data-id="${a.id}" data-decision="approved">Approve</button>` : ''}
-                    ${manage && active ? `<button class="btn btn-danger" data-action="decide-application" data-id="${a.id}" data-decision="rejected">Reject</button>` : ''}
-                    <button class="btn" data-action="close-modal">Close</button>
+                    ${manage ? `<button class="btn" data-action="save-application-note" data-id="${a.id}">Сохранить заметку</button>` : ''}
+                    ${manage && active ? `<button class="btn" data-action="review-application" data-id="${a.id}">Взять на проверку</button>` : ''}
+                    ${manage && active ? `<button class="btn btn-primary" data-action="decide-application" data-id="${a.id}" data-decision="approved">Одобрить</button>` : ''}
+                    ${manage && active ? `<button class="btn btn-danger" data-action="decide-application" data-id="${a.id}" data-decision="rejected">Отклонить</button>` : ''}
+                    <button class="btn" data-action="close-modal">Закрыть</button>
                 </div>
             </div>
         `);
@@ -4841,7 +5291,7 @@ async function saveApplicationNote(id) {
             method: 'PATCH',
             body: JSON.stringify({ adminNote: document.getElementById('application-admin-note')?.value ?? null })
         });
-        toast('success', 'Note saved');
+        toast('success', 'Заметка сохранена.');
         await viewApplication(id);
     } catch (e) {
         toast('error', e.message);
@@ -4854,7 +5304,7 @@ async function reviewApplication(id) {
             method: 'POST',
             body: JSON.stringify({ adminNote: document.getElementById('application-admin-note')?.value ?? null })
         });
-        toast('success', 'Application moved to review');
+        toast('success', 'Заявка взята на проверку.');
         await viewApplication(id);
         await loadApplicationSubmissions();
     } catch (e) {
@@ -4863,8 +5313,8 @@ async function reviewApplication(id) {
 }
 
 async function decideApplication(id, decision) {
-    const label = decision === 'approved' ? 'approve' : 'reject';
-    if (!confirm(`${label[0].toUpperCase() + label.slice(1)} application #${id}?`)) return;
+    const label = decision === 'approved' ? 'Одобрить' : 'Отклонить';
+    if (!confirm(`${label} заявку #${id}?`)) return;
     try {
         const result = await api(`/admin/applications/applications/${id}/decision`, {
             method: 'POST',
@@ -4874,7 +5324,7 @@ async function decideApplication(id, decision) {
                 adminNote: document.getElementById('application-admin-note')?.value ?? null
             })
         });
-        toast('success', `Application ${result.status}${result.grantId ? ` · grant #${result.grantId}` : ''}`);
+        toast('success', `${decision === 'approved' ? 'Заявка одобрена' : 'Заявка отклонена'}${result.grantId ? ` · доступ #${result.grantId}` : ''}`);
         await viewApplication(id);
         await loadApplicationSubmissions();
         if (applicationsTab === 'access') await loadAccessGate();
@@ -4924,7 +5374,7 @@ async function loadAccessGate() {
 
 async function saveAccessGateSettings() {
     if (!isAdmin) {
-        toast('error', 'Only administrators can change Access Gate settings.');
+        toast('error', 'Менять настройки Access Gate могут только администраторы.');
         return;
     }
     try {
@@ -4937,7 +5387,7 @@ async function saveAccessGateSettings() {
                 message: document.getElementById('access-gate-message')?.value || ''
             })
         });
-        toast('success', 'Access Gate settings saved');
+        toast('success', 'Настройки Access Gate сохранены.');
         await loadAccessGate();
     } catch (e) {
         toast('error', e.message);
@@ -4954,7 +5404,7 @@ async function loadAccessGrants(resetPage = false) {
     if (accessGrantsSource) params.set('sourceType', accessGrantsSource);
     if (accessGrantsQuery) params.set('query', accessGrantsQuery);
     const tbody = document.querySelector('#access-grants-table tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="muted">Loading…</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="muted">Загрузка…</td></tr>';
     try {
         const data = await api(`/admin/access-gate/grants?${params}`);
         renderAccessGrants(data);
@@ -4974,30 +5424,30 @@ function renderAccessGrants(data) {
     if (tbody) {
         tbody.innerHTML = items.length ? items.map(g => {
             const identity = [
-                g.userId ? `User #${g.userId}${g.username ? ` (${g.username})` : ''}` : '',
+                g.userId ? `Игрок #${g.userId}${g.username ? ` (${g.username})` : ''}` : '',
                 g.telegramId ? `TG ${g.telegramId}` : ''
             ].filter(Boolean).join(' · ') || '—';
             const source = g.sourceType === 'campaign'
-                ? `campaign${g.campaignId ? ` #${g.campaignId}` : ''}${g.campaignTitle ? ` · ${g.campaignTitle}` : ''}`
-                : 'manual';
+                ? `за заявку${g.campaignId ? ` #${g.campaignId}` : ''}${g.campaignTitle ? ` · ${g.campaignTitle}` : ''}`
+                : 'вручную';
             const state = g.revokedAt ? 'revoked' : (g.isActive ? 'active' : 'expired');
             const actions = manage ? [
-                !g.revokedAt ? `<button class="btn btn-sm" data-action="edit-access-grant" data-id="${g.id}">Edit</button>` : '',
-                !g.revokedAt && g.isActive ? `<button class="btn btn-sm btn-danger" data-action="revoke-access-grant" data-id="${g.id}">Revoke</button>` : ''
+                !g.revokedAt ? `<button class="btn btn-sm" data-action="edit-access-grant" data-id="${g.id}">Изменить</button>` : '',
+                !g.revokedAt && g.isActive ? `<button class="btn btn-sm btn-danger" data-action="revoke-access-grant" data-id="${g.id}">Отозвать</button>` : ''
             ].filter(Boolean).join('') : '';
             return `<tr>
                 <td>${g.id}</td>
                 <td>${esc(identity)}</td>
                 <td>${esc(source)}</td>
                 <td>${esc(g.grantedBy)}</td>
-                <td>${g.expiresAt ? fmtTimestamp(g.expiresAt) : 'Never'}</td>
+                <td>${g.expiresAt ? fmtTimestamp(g.expiresAt) : 'Никогда'}</td>
                 <td>${applicationStatusBadge(state)}</td>
                 <td>${actions || '<span class="muted">—</span>'}</td>
             </tr>`;
-        }).join('') : '<tr><td colspan="7" class="muted">No access grants found.</td></tr>';
+        }).join('') : '<tr><td colspan="7" class="muted">Допуски не найдены.</td></tr>';
     }
     const info = document.getElementById('access-grants-page-info');
-    if (info) info.textContent = `Page ${accessGrantsPage} of ${Math.max(accessGrantsTotalPages, 1)}`;
+    if (info) info.textContent = `Страница ${accessGrantsPage} из ${Math.max(accessGrantsTotalPages, 1)}`;
     const prev = document.getElementById('access-grants-prev');
     const next = document.getElementById('access-grants-next');
     if (prev) prev.disabled = accessGrantsPage <= 1;
@@ -5007,20 +5457,20 @@ function renderAccessGrants(data) {
 function showAccessGrantModal(id) {
     const existing = id ? accessGrantsCache.get(Number(id)) : null;
     showModal(`
-        <h3>${existing ? `Access grant #${existing.id}` : 'New manual access grant'}</h3>
+        <h3>${existing ? `Допуск #${existing.id}` : 'Новый ручной допуск'}</h3>
         ${existing ? `
-            <p><strong>Identity:</strong> ${existing.userId ? `user #${esc(existing.userId)}` : ''}${existing.userId && existing.telegramId ? ' · ' : ''}${existing.telegramId ? `TG ${esc(existing.telegramId)}` : ''}</p>
-            <div class="form-group"><label for="grant-reason">Reason</label><textarea id="grant-reason" rows="3" maxlength="1000">${esc(existing.reason || '')}</textarea></div>
-            <div class="form-group"><label for="grant-expires">Expires at (empty = never)</label><input id="grant-expires" type="datetime-local" value="${toDateTimeLocal(existing.expiresAt)}"></div>
+            <p><strong>Игрок:</strong> ${existing.userId ? `игрок #${esc(existing.userId)}` : ''}${existing.userId && existing.telegramId ? ' · ' : ''}${existing.telegramId ? `TG ${esc(existing.telegramId)}` : ''}</p>
+            <div class="form-group"><label for="grant-reason">Причина</label><textarea id="grant-reason" rows="3" maxlength="1000">${esc(existing.reason || '')}</textarea></div>
+            <div class="form-group"><label for="grant-expires">Истекает (пусто = никогда)</label><input id="grant-expires" type="datetime-local" value="${toDateTimeLocal(existing.expiresAt)}"></div>
         ` : `
-            <div class="form-group"><label for="grant-telegram">Telegram ID (optional if user ID is set)</label><input id="grant-telegram" type="number" min="1"></div>
-            <div class="form-group"><label for="grant-user">User ID (optional)</label><input id="grant-user" type="number" min="1"></div>
-            <div class="form-group"><label for="grant-reason">Reason</label><textarea id="grant-reason" rows="3" maxlength="1000"></textarea></div>
-            <div class="form-group"><label for="grant-expires">Expires at (empty = never)</label><input id="grant-expires" type="datetime-local"></div>
+            <div class="form-group"><label for="grant-telegram">Telegram ID (необязательно, если указан ID игрока)</label><input id="grant-telegram" type="number" min="1"></div>
+            <div class="form-group"><label for="grant-user">ID игрока (необязательно)</label><input id="grant-user" type="number" min="1"></div>
+            <div class="form-group"><label for="grant-reason">Причина</label><textarea id="grant-reason" rows="3" maxlength="1000"></textarea></div>
+            <div class="form-group"><label for="grant-expires">Истекает (пусто = никогда)</label><input id="grant-expires" type="datetime-local"></div>
         `}
         <div class="btn-group">
-            <button class="btn btn-primary" data-action="save-access-grant" data-id="${existing?.id || ''}">Save</button>
-            <button class="btn" data-action="close-modal">Cancel</button>
+            <button class="btn btn-primary" data-action="save-access-grant" data-id="${existing?.id || ''}">Сохранить</button>
+            <button class="btn" data-action="close-modal">Отмена</button>
         </div>
     `);
 }
@@ -5045,7 +5495,7 @@ async function saveAccessGrant(id) {
             });
         }
         closeModal();
-        toast('success', id ? 'Access grant updated' : 'Access grant created');
+        toast('success', id ? 'Допуск обновлён.' : 'Допуск выдан.');
         await loadAccessGrants();
     } catch (e) {
         toast('error', e.message);
@@ -5053,13 +5503,13 @@ async function saveAccessGrant(id) {
 }
 
 async function revokeAccessGrant(id) {
-    if (!confirm(`Revoke access grant #${id}? The user will lose access immediately.`)) return;
+    if (!confirm(`Отозвать доступ #${id}? Игрок потеряет доступ сразу.`)) return;
     try {
         await api(`/admin/access-gate/grants/${id}/revoke`, {
             method: 'POST',
             body: JSON.stringify({})
         });
-        toast('success', 'Access grant revoked');
+        toast('success', 'Доступ отозван.');
         await loadAccessGrants();
     } catch (e) {
         toast('error', e.message);
@@ -5776,6 +6226,14 @@ document.addEventListener('click', (event) => {
             Number(button.dataset.id)); break;
         case 'question-move-up': moveApplicationQuestion(currentQuestionsCampaign.id, Number(button.dataset.index), -1); break;
         case 'question-move-down': moveApplicationQuestion(currentQuestionsCampaign.id, Number(button.dataset.index), 1); break;
+        case 'question-template': applyQuestionTemplate(button.dataset.template); break;
+        case 'add-question-option': addQuestionOption(); break;
+        case 'question-option-up': moveQuestionOption(Number(button.dataset.index), -1); break;
+        case 'question-option-down': moveQuestionOption(Number(button.dataset.index), 1); break;
+        case 'question-option-remove': removeQuestionOption(Number(button.dataset.index)); break;
+        case 'add-announcement-chat': addCampaignAnnouncementChat(); break;
+        case 'remove-announcement-chat': removeCampaignAnnouncementChat(button.dataset.chat); break;
+        case 'send-campaign-announcement': sendCampaignAnnouncement(button.dataset.id ? Number(button.dataset.id) : null); break;
         case 'back-to-campaigns': closeModal(); loadApplicationCampaigns(); break;
         case 'view-application': viewApplication(Number(button.dataset.id)); break;
         case 'save-application-note': saveApplicationNote(Number(button.dataset.id)); break;
@@ -6041,6 +6499,26 @@ document.addEventListener('input', (e) => {
         const dirty = document.getElementById('editor-dirty');
         if (dirty) dirty.textContent = 'Unsaved changes';
     }
+
+    if (e.target.classList?.contains('question-option-label')) {
+        const index = Number(e.target.dataset.optionIndex);
+        if (Number.isInteger(index) && questionOptionDraft[index]) {
+            questionOptionDraft[index].label = e.target.value;
+        }
+        renderQuestionPreview();
+    }
+    if (['question-title', 'question-help', 'question-min-length', 'question-max-length',
+        'question-min', 'question-max', 'question-min-selected', 'question-max-selected',
+        'question-required', 'question-integer'].includes(e.target.id)) {
+        renderQuestionPreview();
+    }
+    if (e.target.id === 'campaign-title' && campaignModalIsNew && !campaignSlugTouched) {
+        const slugInput = document.getElementById('campaign-slug');
+        if (slugInput) slugInput.value = transliterateSlug(e.target.value);
+    }
+    if (e.target.id === 'campaign-slug') {
+        campaignSlugTouched = true;
+    }
 });
 
 document.addEventListener('change', (e) => {
@@ -6054,6 +6532,9 @@ document.addEventListener('change', (e) => {
 
     if (e.target.id === 'question-type') {
         updateQuestionConfigFields();
+    }
+    if (['question-required', 'question-integer'].includes(e.target.id)) {
+        renderQuestionPreview();
     }
 });
 

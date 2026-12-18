@@ -14,7 +14,7 @@ func testApplicationCampaign() *api.TelegramApplicationCampaignResponse {
 		ID:                   7,
 		Slug:                 "beta",
 		Title:                "Beta <wave>",
-		Description:          stringPtr("Описание кампании"),
+		Description:          stringPtr("Описание набора"),
 		WelcomeMessage:       stringPtr("Добро пожаловать"),
 		Status:               "open",
 		RequireLinkedAccount: false,
@@ -109,7 +109,7 @@ func TestApply_ZeroSingleAndMultipleCampaigns(t *testing.T) {
 
 		message := lastSent(t, messenger)
 		for _, want := range []string{
-			"Beta &lt;wave&gt;", "Описание кампании", "Добро пожаловать",
+			"Beta &lt;wave&gt;", "Описание набора", "Добро пожаловать",
 			"Вопросов: 5", "Осталось мест: 3 из 5",
 		} {
 			if !strings.Contains(message.text, want) {
@@ -161,7 +161,7 @@ func TestCampaignCardStatusesAndRemainingSlots(t *testing.T) {
 		}
 
 		card := handler.applicationCampaignCard(campaign)
-		if !strings.Contains(card.Text, "на проверке") ||
+		if !strings.Contains(card.Text, "На рассмотрении") ||
 			!hasCallbackButton(card.Keyboard, "Отозвать заявку", "app:wd_ask:44") {
 			t.Fatalf("unexpected pending card: %+v", card)
 		}
@@ -374,5 +374,40 @@ func TestWithdrawAskAndConfirm(t *testing.T) {
 	}
 	if len(observer.applicationEvents) == 0 {
 		t.Fatal("application event metric was not recorded")
+	}
+}
+
+func TestStartApplyDeepLinkOpensCampaignCard(t *testing.T) {
+	t.Parallel()
+
+	handler, apiClient, messenger, _ := newTestHandler()
+	campaign := testApplicationCampaign()
+	apiClient.openCampaigns = &api.TelegramOpenCampaignsResponse{
+		Campaigns: []api.TelegramOpenCampaign{{
+			ID: 7, Slug: "beta", Title: "Beta", CanApply: true,
+		}},
+	}
+	apiClient.campaignDetails = map[int64]*api.TelegramApplicationCampaignResponse{
+		7: campaign,
+	}
+
+	handler.Start(context.Background(), nil, updateWithText("/start apply_beta"))
+	message := lastSent(t, messenger)
+	if !strings.Contains(message.text, "Beta") ||
+		!hasCallbackButton(message.keyboard, "Подать заявку", "app:start:7") {
+		t.Fatalf("unexpected deep-link card: %+v", message)
+	}
+	if apiClient.lastCampaignDetailID != 7 || apiClient.lastCampaignDetailUser != 123 {
+		t.Fatalf("campaign details call = id:%d user:%d",
+			apiClient.lastCampaignDetailID, apiClient.lastCampaignDetailUser)
+	}
+
+	messenger.messages = nil
+	apiClient.openCampaigns = &api.TelegramOpenCampaignsResponse{}
+	handler.Start(context.Background(), nil, updateWithText("/start apply_closed"))
+	closed := lastSent(t, messenger)
+	if !strings.Contains(closed.text, "приём заявок сейчас закрыт") ||
+		!hasCallbackButton(closed.keyboard, "К наборам", "app:list") {
+		t.Fatalf("unexpected closed deep-link message: %+v", closed)
 	}
 }

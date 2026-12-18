@@ -26,7 +26,7 @@ func (h *Handler) renderApplicationState(state applicationFSMState) CallbackResu
 
 func applicationQuestionScreen(state applicationFSMState) CallbackResult {
 	if state.CurrentIndex < 0 || state.CurrentIndex >= len(state.Questions) {
-		return CallbackResult{Text: "Сессия анкеты устарела.", Result: "user_error"}
+		return CallbackResult{Text: "Сессия заявки устарела.", Result: "user_error"}
 	}
 	index := state.CurrentIndex
 	question := state.Questions[index]
@@ -128,32 +128,42 @@ func applicationQuestionHint(question api.TelegramApplicationQuestion) string {
 		if config.MinLength != nil {
 			minLength = *config.MinLength
 		}
-		maxLength := 4000
-		if config.MaxLength != nil {
-			maxLength = *config.MaxLength
+		switch {
+		case minLength > 0 && config.MaxLength != nil:
+			return fmt.Sprintf(
+				"Напиши ответ (от %d до %d символов).",
+				minLength,
+				*config.MaxLength,
+			)
+		case minLength > 0:
+			return fmt.Sprintf("Напиши ответ (от %d символов).", minLength)
+		case config.MaxLength != nil:
+			return fmt.Sprintf("Напиши ответ (до %d символов).", *config.MaxLength)
+		default:
+			return "Напиши ответ."
 		}
-		return fmt.Sprintf(
-			"Отправьте текстовый ответ (от %d до %d символов).",
-			minLength,
-			maxLength,
-		)
 	case "number":
-		parts := []string{"Отправьте число"}
+		kind := "число"
 		if config.IntegerOnly != nil && *config.IntegerOnly {
-			parts[0] = "Отправьте целое число"
+			kind = "целое число"
 		}
 		if config.Min != nil && config.Max != nil {
-			parts = append(parts, fmt.Sprintf("от %s до %s.", formatApplicationNumber(*config.Min), formatApplicationNumber(*config.Max)))
-		} else if config.Min != nil {
-			parts = append(parts, fmt.Sprintf("не меньше %s.", formatApplicationNumber(*config.Min)))
-		} else if config.Max != nil {
-			parts = append(parts, fmt.Sprintf("не больше %s.", formatApplicationNumber(*config.Max)))
-		} else {
-			parts = append(parts, ".")
+			return fmt.Sprintf(
+				"Напиши %s от %s до %s.",
+				kind,
+				formatApplicationNumber(*config.Min),
+				formatApplicationNumber(*config.Max),
+			)
 		}
-		return strings.Join(parts, " ")
+		if config.Min != nil {
+			return fmt.Sprintf("Напиши %s не меньше %s.", kind, formatApplicationNumber(*config.Min))
+		}
+		if config.Max != nil {
+			return fmt.Sprintf("Напиши %s не больше %s.", kind, formatApplicationNumber(*config.Max))
+		}
+		return fmt.Sprintf("Напиши %s.", kind)
 	case "single_choice":
-		return "Выберите один вариант."
+		return "Выбери один вариант."
 	case "multi_choice":
 		minSelected := 0
 		if config.MinSelected != nil {
@@ -177,11 +187,11 @@ func applicationQuestionHint(question api.TelegramApplicationQuestion) string {
 		return hint
 	case "confirm":
 		if question.IsRequired {
-			return "Выберите «Да», чтобы подтвердить."
+			return "Выбери «Да», чтобы подтвердить."
 		}
-		return "Выберите «Да» или «Нет»."
+		return "Выбери «Да» или «Нет»."
 	default:
-		return "Отправьте ответ."
+		return "Напиши ответ."
 	}
 }
 
@@ -189,7 +199,7 @@ func applicationPreviewScreen(state applicationFSMState) CallbackResult {
 	var b strings.Builder
 	fmt.Fprintf(
 		&b,
-		"<b>Предпросмотр заявки</b>\n\nКампания: <b>%s</b>",
+		"<b>Предпросмотр заявки</b>\n\nНабор: <b>%s</b>",
 		escapeAdminText(state.CampaignTitle, 200),
 	)
 	for index, question := range state.Questions {
@@ -269,7 +279,7 @@ func (h *Handler) handleApplicationMessage(
 		h.sendWithKeyboard(
 			ctx,
 			message.Chat.ID,
-			"На этом шаге выберите ответ кнопками ниже.",
+			"На этом шаге выбери ответ кнопкой ниже.",
 			screen.Keyboard,
 			commandApply,
 			"user_error",
@@ -282,7 +292,7 @@ func (h *Handler) handleApplicationMessage(
 		h.sendWithKeyboard(
 			ctx,
 			message.Chat.ID,
-			"На этом шаге отправьте текстовый ответ без вложений.",
+			"Отправь текстовый ответ без вложений.",
 			screen.Keyboard,
 			commandApply,
 			"user_error",
@@ -342,7 +352,7 @@ func (h *Handler) handleApplicationMessage(
 func validateApplicationText(question api.TelegramApplicationQuestion, raw string) (any, string, string) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
-		return nil, "", "Введите текстовый ответ или нажмите «Пропустить»."
+		return nil, "", "Напиши текстовый ответ или нажми «Пропустить»."
 	}
 	minLength := 0
 	if question.Config.MinLength != nil {
@@ -366,14 +376,14 @@ func validateApplicationText(question api.TelegramApplicationQuestion, raw strin
 func validateApplicationNumber(question api.TelegramApplicationQuestion, raw string) (any, string, string) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
-		return nil, "", "Введите число или нажмите «Пропустить»."
+		return nil, "", "Напиши число или нажми «Пропустить»."
 	}
 	config := question.Config
 	integerOnly := config.IntegerOnly != nil && *config.IntegerOnly
 	if integerOnly {
 		integer, err := strconv.ParseInt(text, 10, 64)
 		if err != nil {
-			return nil, "", "Введите целое число без пробелов и лишних символов."
+			return nil, "", "Напиши целое число без пробелов и лишних символов."
 		}
 		value := float64(integer)
 		if config.Min != nil && value < *config.Min {
@@ -388,11 +398,11 @@ func validateApplicationNumber(question api.TelegramApplicationQuestion, raw str
 
 	normalized := strings.ReplaceAll(text, ",", ".")
 	if strings.Contains(normalized, " ") {
-		return nil, "", "Введите число без пробелов."
+		return nil, "", "Напиши число без пробелов."
 	}
 	number, err := strconv.ParseFloat(normalized, 64)
 	if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
-		return nil, "", "Введите корректное число, например 12.5."
+		return nil, "", "Напиши корректное число, например 12.5."
 	}
 	if config.Min != nil && number < *config.Min {
 		return nil, "", fmt.Sprintf("Число должно быть не меньше %s.", formatApplicationNumber(*config.Min))
@@ -613,7 +623,7 @@ func (h *Handler) applicationDoneCallback(
 		}
 		if len(selected) < minSelected || len(selected) > maxSelected {
 			if minSelected == maxSelected {
-				validationMessage = fmt.Sprintf("Выберите ровно %d вариант(а).", minSelected)
+				validationMessage = fmt.Sprintf("Выбери ровно %d вариант(а).", minSelected)
 			} else {
 				validationMessage = fmt.Sprintf(
 					"Нужно выбрать от %d до %d вариантов.",
@@ -770,7 +780,7 @@ func (h *Handler) applicationCancelCallback(ctx context.Context, userID int64) C
 	h.observeApplication("cancel", "success")
 	return CallbackResult{
 		Text:     applicationCancelText,
-		Keyboard: singleCallbackKeyboard("К анкетам", "app:list"),
+		Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
 		Result:   "success",
 	}
 }
@@ -828,7 +838,7 @@ func (h *Handler) applicationSubmitCallback(ctx context.Context, userID int64) C
 		h.observeApplication("submit", result)
 		keyboard := applicationRetryKeyboard()
 		if terminal {
-			keyboard = singleCallbackKeyboard("К анкетам", "app:list")
+			keyboard = singleCallbackKeyboard("К наборам", "app:list")
 		}
 		return CallbackResult{
 			Text:     htmlEscape(text),
@@ -850,11 +860,11 @@ func (h *Handler) applicationSubmitCallback(ctx context.Context, userID int64) C
 	h.observeApplication("submit", "success")
 	return CallbackResult{
 		Text: fmt.Sprintf(
-			"Заявка #%d отправлена.\n\nКампания: <b>%s</b>\nСтатус: <b>на рассмотрении</b>\n\nМы сообщим о решении в этом чате.",
+			"Заявка #%d отправлена.\n\nНабор: <b>%s</b>\nСтатус: <b>На рассмотрении</b>\n\nОтвет придёт в этот чат.",
 			response.ApplicationID,
 			escapeAdminText(state.CampaignTitle, 200),
 		),
-		Keyboard: singleCallbackKeyboard("К анкетам", "app:list"),
+		Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
 		Result:   "success",
 	}
 }
@@ -914,9 +924,9 @@ func classifyApplicationAPIError(err error) (text, result string, terminal bool)
 	case isAPIErrorCode(err, "APPLICATION_LIMIT_REACHED"), isAPIErrorCode(err, "CAMPAIGN_FULL"):
 		return "Свободные места в наборе закончились.", "campaign_full", true
 	case isAPIErrorCode(err, "CAMPAIGN_NOT_OPEN"), isAPIErrorCode(err, "CAMPAIGN_CLOSED"):
-		return "Набор сейчас не принимает заявки.", "campaign_closed", true
+		return "Приём заявок сейчас закрыт.", "campaign_closed", true
 	case isAPIErrorCode(err, "RESUBMIT_COOLDOWN"), isAPIErrorCode(err, "COOLDOWN"):
-		return "Повторно подать заявку пока нельзя: идёт cooldown.", "cooldown", true
+		return "Повторно подать заявку пока нельзя: попробуй позже.", "cooldown", true
 	case isAPIErrorCode(err, "RESUBMIT_NOT_ALLOWED"):
 		return "Повторная подача после отказа недоступна.", "user_error", true
 	case isAPIErrorCode(err, "ACCOUNT_NOT_LINKED"):
@@ -924,7 +934,7 @@ func classifyApplicationAPIError(err error) (text, result string, terminal bool)
 	case isAPIErrorCode(err, "ACCOUNT_BANNED"):
 		return "Аккаунт заблокирован.", "user_error", true
 	case isAPIErrorCode(err, "CAMPAIGN_NOT_FOUND"), isAPIErrorCode(err, "APPLICATION_NOT_FOUND"):
-		return "Кампания или заявка больше недоступна.", "user_error", true
+		return "Набор или заявка больше недоступны.", "user_error", true
 	case isAPIErrorCode(err, "APPLICATION_INVALID_STATUS"):
 		return "Заявка уже обработана.", "user_error", true
 	case isAPIErrorCode(err, "APPLICATION_VALIDATION_FAILED"), isAPIErrorCode(err, "INVALID_REQUEST"):

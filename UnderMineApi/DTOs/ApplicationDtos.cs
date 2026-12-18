@@ -79,6 +79,9 @@ public sealed class ApplicationCampaignDto
     public string? WelcomeMessage { get; set; }
     public string? ApprovedMessage { get; set; }
     public string? RejectedMessage { get; set; }
+    public bool AnnounceOnOpen { get; set; }
+    public List<long> AnnouncementChatIds { get; set; } = new();
+    public string? AnnouncementText { get; set; }
     public DateTimeOffset? StartsAt { get; set; }
     public DateTimeOffset? EndsAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -104,6 +107,9 @@ public sealed class ApplicationCampaignWriteDto
     public string? WelcomeMessage { get; set; }
     public string? ApprovedMessage { get; set; }
     public string? RejectedMessage { get; set; }
+    public bool AnnounceOnOpen { get; set; }
+    public List<long>? AnnouncementChatIds { get; set; }
+    public string? AnnouncementText { get; set; }
     public DateTimeOffset? StartsAt { get; set; }
     public DateTimeOffset? EndsAt { get; set; }
 }

@@ -190,6 +190,7 @@ try
     builder.Services.AddScoped<IAccessGateService, AccessGateService>();
     builder.Services.AddScoped<ApplicationCampaignService>();
     builder.Services.AddScoped<ApplicationService>();
+    builder.Services.AddScoped<ApplicationAnnouncementService>();
     builder.Services.AddScoped<MaintenanceService>();
     builder.Services.AddScoped<TimeZoneSettingsService>();
     builder.Services.AddSingleton<ServerAlertState>();

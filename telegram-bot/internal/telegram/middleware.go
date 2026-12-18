@@ -155,6 +155,10 @@ func ChatScopeGuard(logger *slog.Logger, supportGroupID int64, selfBotID int64) 
 			if update == nil {
 				return
 			}
+			if update.MyChatMember != nil {
+				next(ctx, b, update)
+				return
+			}
 			if update.ChatJoinRequest != nil {
 				next(ctx, b, update)
 				return

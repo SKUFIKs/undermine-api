@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ var ErrUnknownEventType = errors.New("unknown notification event type")
 type RenderedMessage struct {
 	Text        string
 	ReplyMarkup *models.InlineKeyboardMarkup
+	ThreadID    int
 }
 
 // Renderer turns an outbox event and JSON payload into an HTML Telegram message.
@@ -31,12 +33,17 @@ type Renderer interface {
 
 // HTMLRenderer safely escapes every interpolated field and truncates long text.
 type HTMLRenderer struct {
-	timeZone *tz.Provider
+	timeZone    *tz.Provider
+	botUsername string
 }
 
 // NewHTMLRenderer builds a renderer that formats dates in the configured runtime time zone.
-func NewHTMLRenderer(provider *tz.Provider) HTMLRenderer {
-	return HTMLRenderer{timeZone: provider}
+func NewHTMLRenderer(provider *tz.Provider, botUsername ...string) HTMLRenderer {
+	renderer := HTMLRenderer{timeZone: provider}
+	if len(botUsername) > 0 {
+		renderer.botUsername = strings.TrimPrefix(strings.TrimSpace(botUsername[0]), "@")
+	}
+	return renderer
 }
 
 func (r HTMLRenderer) location() *time.Location {
@@ -85,6 +92,9 @@ type notificationPayload struct {
 	ApplicationID   int64    `json:"applicationId"`
 	CampaignID      int64    `json:"campaignId"`
 	CampaignTitle   string   `json:"campaignTitle"`
+	CampaignSlug    string   `json:"campaignSlug"`
+	MessageText     string   `json:"messageText"`
+	ThreadID        *int     `json:"threadId"`
 	TelegramID      int64    `json:"telegramId"`
 	TelegramUser    string   `json:"telegramUsername"`
 	GrantsAccess    bool     `json:"grantsAccess"`
@@ -103,7 +113,8 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 		"server.down", "server.up", "server.low_tps",
 		"build.completed", "build.failed", "report.created",
 		"report.status_changed", "report.reply",
-		"application.submitted", "application.approved", "application.rejected":
+		"application.submitted", "application.approved", "application.rejected",
+		"application.campaign_announced":
 	default:
 		return RenderedMessage{}, ErrUnknownEventType
 	}
@@ -283,7 +294,7 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 			player = "@" + escapeValue(data.TelegramUser, 64)
 		}
 		return render(fmt.Sprintf(
-			"Новая заявка #%d\n\nКампания: <b>%s</b> (#%d)\nИгрок: %s\nTelegram ID: %d",
+			"Новая заявка #%d\n\nНабор: <b>%s</b> (#%d)\nИгрок: %s\nTelegram ID: %d",
 			data.ApplicationID,
 			escapeValue(optionalText(data.CampaignTitle, "без названия"), 120),
 			data.CampaignID,
@@ -292,7 +303,7 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 		))
 
 	case "application.approved":
-		body := "Ваша заявка одобрена."
+		body := "Заявка одобрена — добро пожаловать!"
 		if strings.TrimSpace(data.ApprovedMessage) != "" {
 			body = escapeValue(data.ApprovedMessage, 800)
 		}
@@ -301,7 +312,7 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 			accessLine = "\n\nДоступ к проекту открыт."
 		}
 		text := safeMessage(fmt.Sprintf(
-			"Заявка #%d одобрена\n\nКампания: <b>%s</b>\n\n%s%s",
+			"Заявка #%d одобрена\n\nНабор: <b>%s</b>\n\n%s%s",
 			data.ApplicationID,
 			escapeValue(optionalText(data.CampaignTitle, "без названия"), 120),
 			body,
@@ -318,7 +329,7 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 		return message, nil
 
 	case "application.rejected":
-		body := "Ваша заявка отклонена."
+		body := "Заявка отклонена."
 		if strings.TrimSpace(data.RejectedMessage) != "" {
 			body = escapeValue(data.RejectedMessage, 500)
 		}
@@ -335,13 +346,36 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 			}
 		}
 		return render(fmt.Sprintf(
-			"Заявка #%d отклонена\n\nКампания: <b>%s</b>\n\n%s%s\n\n%s",
+			"Заявка #%d отклонена\n\nНабор: <b>%s</b>\n\n%s%s\n\n%s",
 			data.ApplicationID,
 			escapeValue(optionalText(data.CampaignTitle, "без названия"), 120),
 			body,
 			comment,
 			resubmit,
 		))
+	case "application.campaign_announced":
+		title := escapeValue(optionalText(data.CampaignTitle, "Набор"), 200)
+		bodyText := strings.TrimSpace(data.MessageText)
+		if bodyText == "" {
+			bodyText = fmt.Sprintf("Открыт набор «%s». Подавай заявку!", optionalText(data.CampaignTitle, "UnderMine"))
+		}
+		text := fmt.Sprintf("<b>%s</b>\n\n%s", title, escapeValue(bodyText, 3800))
+		message := RenderedMessage{Text: safeMessage(text)}
+		if data.ThreadID != nil && *data.ThreadID > 0 {
+			message.ThreadID = *data.ThreadID
+		}
+		if slug := strings.TrimSpace(data.CampaignSlug); slug != "" && r.botUsername != "" {
+			startPayload := url.QueryEscape("apply_" + slug)
+			message.ReplyMarkup = &models.InlineKeyboardMarkup{
+				InlineKeyboard: [][]models.InlineKeyboardButton{{
+					{
+						Text: "Подать заявку",
+						URL:  fmt.Sprintf("https://t.me/%s?start=%s", r.botUsername, startPayload),
+					},
+				}},
+			}
+		}
+		return message, nil
 	}
 
 	return RenderedMessage{}, ErrUnknownEventType

@@ -105,6 +105,19 @@ func (c *Client) GetConfig(ctx context.Context) (*BotConfig, error) {
 	return &response, nil
 }
 
+// SyncChat stores a group/channel membership update for announcement targeting.
+func (c *Client) SyncChat(
+	ctx context.Context,
+	request TelegramKnownChatSyncRequest,
+) (*TelegramKnownChat, error) {
+	var response TelegramKnownChat
+	if err := c.do(ctx, http.MethodPost, "sync_chat",
+		"/api/internal/v1/telegram/chats/sync", request, &response); err != nil {
+		return nil, fmt.Errorf("sync telegram chat: %w", err)
+	}
+	return &response, nil
+}
+
 // GetDownloads returns the public client download catalog for one Telegram account.
 func (c *Client) GetDownloads(ctx context.Context, telegramID int64) (*DownloadsResponse, error) {
 	var response DownloadsResponse

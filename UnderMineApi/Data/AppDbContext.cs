@@ -38,6 +38,7 @@ namespace UnderMineApi.Data
         public DbSet<TelegramVerification> TelegramVerifications => Set<TelegramVerification>();
         public DbSet<TelegramNotification> TelegramNotifications => Set<TelegramNotification>();
         public DbSet<TelegramNotificationPrefs> TelegramNotificationPrefs => Set<TelegramNotificationPrefs>();
+        public DbSet<TelegramKnownChat> TelegramKnownChats => Set<TelegramKnownChat>();
         public DbSet<ApplicationCampaign> ApplicationCampaigns => Set<ApplicationCampaign>();
         public DbSet<ApplicationQuestion> ApplicationQuestions => Set<ApplicationQuestion>();
         public DbSet<RecruitmentApplication> RecruitmentApplications => Set<RecruitmentApplication>();
@@ -481,6 +482,28 @@ namespace UnderMineApi.Data
                     .OnDelete(DeleteBehavior.Cascade);
             });
 
+            modelBuilder.Entity<TelegramKnownChat>(entity =>
+            {
+                entity.ToTable("telegram_known_chats", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_telegram_known_chats_type",
+                        "chat_type IN ('group', 'supergroup', 'channel')");
+                    table.HasCheckConstraint(
+                        "CK_telegram_known_chats_bot_status",
+                        "bot_status IN ('member', 'administrator', 'left', 'kicked')");
+                });
+                entity.HasKey(c => c.ChatId);
+                entity.Property(c => c.ChatId).ValueGeneratedNever();
+                entity.Property(c => c.ChatType).HasMaxLength(16).IsRequired();
+                entity.Property(c => c.Title).HasMaxLength(255).IsRequired();
+                entity.Property(c => c.Username).HasMaxLength(64);
+                entity.Property(c => c.BotStatus).HasMaxLength(16).IsRequired();
+                entity.Property(c => c.IsAnnouncementEnabled).HasDefaultValue(true);
+                entity.Property(c => c.UpdatedAt).IsRequired();
+                entity.HasIndex(c => new { c.IsAnnouncementEnabled, c.BotStatus });
+            });
+
             modelBuilder.Entity<TelegramVerification>(entity =>
             {
                 entity.ToTable("telegram_verifications");
@@ -523,6 +546,9 @@ namespace UnderMineApi.Data
                 entity.Property(e => e.WelcomeMessage).HasColumnType("text");
                 entity.Property(e => e.ApprovedMessage).HasColumnType("text");
                 entity.Property(e => e.RejectedMessage).HasColumnType("text");
+                entity.Property(e => e.AnnounceOnOpen).HasDefaultValue(false);
+                entity.Property(e => e.AnnouncementChatIdsJson).HasColumnType("text");
+                entity.Property(e => e.AnnouncementText).HasColumnType("text");
                 entity.Property(e => e.CreatedBy).HasMaxLength(100).IsRequired();
                 entity.Property(e => e.CreatedAt).IsRequired();
                 entity.Property(e => e.UpdatedAt).IsRequired();
