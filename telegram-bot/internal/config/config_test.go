@@ -95,6 +95,9 @@ func TestParseDefaultsAndNormalization(t *testing.T) {
 	if cfg.AdminFSMTTL != 10*time.Minute {
 		t.Fatalf("AdminFSMTTL = %v, want 10m", cfg.AdminFSMTTL)
 	}
+	if cfg.ApplicationFSMTTL != 20*time.Minute {
+		t.Fatalf("ApplicationFSMTTL = %v, want 20m", cfg.ApplicationFSMTTL)
+	}
 	if cfg.CaptchaEnabled {
 		t.Fatal("CaptchaEnabled = true, want false by default")
 	}
@@ -145,6 +148,7 @@ func TestParseCustomValues(t *testing.T) {
 	environment["NOTIFICATIONS_GLOBAL_RPS"] = "10"
 	environment["API_UPLOAD_TIMEOUT"] = "45s"
 	environment["FSM_TTL"] = "15m"
+	environment["APPLICATION_FSM_TTL"] = "25m"
 	environment["CAPTCHA_ENABLED"] = "true"
 	environment["CAPTCHA_PROTECTED_CHAT_IDS"] = "-1001234567890, -1009876543210"
 	environment["CAPTCHA_DATASET_DIR"] = "/var/lib/undermine/captcha"
@@ -198,6 +202,9 @@ func TestParseCustomValues(t *testing.T) {
 	}
 	if cfg.AdminFSMTTL != 15*time.Minute {
 		t.Fatalf("AdminFSMTTL=%v, want 15m", cfg.AdminFSMTTL)
+	}
+	if cfg.ApplicationFSMTTL != 25*time.Minute {
+		t.Fatalf("ApplicationFSMTTL=%v, want 25m", cfg.ApplicationFSMTTL)
 	}
 	if !cfg.CaptchaEnabled {
 		t.Fatal("CaptchaEnabled = false, want true")
@@ -301,6 +308,7 @@ func TestParseRejectsInvalidNumericValues(t *testing.T) {
 		"NOTIFICATIONS_GLOBAL_RPS":    "0",
 		"API_UPLOAD_TIMEOUT":          "0s",
 		"FSM_TTL":                     "0s",
+		"APPLICATION_FSM_TTL":         "0s",
 		"CAPTCHA_DATASET_DIR":         " ",
 		"CAPTCHA_DATASET_URL":         "ftp://example.com/imagenette.tgz",
 		"CAPTCHA_SAMPLES_PER_CLASS":   "0",

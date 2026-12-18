@@ -141,6 +141,13 @@ func TestIssueCodeMapsHTTPErrorsToAPIError(t *testing.T) {
 			message: "Disabled.",
 		},
 		{
+			name:    "access gate",
+			status:  http.StatusForbidden,
+			body:    `{"status":403,"error":"ACCESS_GATE_REQUIRED","message":"Apply first."}`,
+			code:    "ACCESS_GATE_REQUIRED",
+			message: "Apply first.",
+		},
+		{
 			name:    "non-json",
 			status:  http.StatusBadGateway,
 			body:    "upstream is unavailable",
@@ -347,6 +354,9 @@ func TestGetDownloadsSendsHeadersAndDecodesCatalog(t *testing.T) {
 		if r.URL.Path != "/api/internal/v1/telegram/downloads" {
 			t.Errorf("path = %q", r.URL.Path)
 		}
+		if r.URL.Query().Get("telegramId") != "123" {
+			t.Errorf("telegramId = %q", r.URL.Query().Get("telegramId"))
+		}
 		if r.Header.Get("X-Internal-Token") != testToken {
 			t.Errorf("missing internal token header")
 		}
@@ -355,6 +365,7 @@ func TestGetDownloadsSendsHeadersAndDecodesCatalog(t *testing.T) {
 		_, _ = w.Write([]byte(`{
 			"enabled": true,
 			"disabledMessage": "closed",
+			"accessGateBlocked": true,
 			"platforms": [
 				{
 					"platform": "windows",
@@ -378,11 +389,12 @@ func TestGetDownloadsSendsHeadersAndDecodesCatalog(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	client := NewClient(server.URL, testToken, time.Second, observer)
-	catalog, err := client.GetDownloads(context.Background())
+	catalog, err := client.GetDownloads(context.Background(), 123)
 	if err != nil {
 		t.Fatalf("GetDownloads: %v", err)
 	}
-	if !catalog.Enabled || catalog.DisabledMessage != "closed" || len(catalog.Platforms) != 1 {
+	if !catalog.Enabled || !catalog.AccessGateBlocked ||
+		catalog.DisabledMessage != "closed" || len(catalog.Platforms) != 1 {
 		t.Fatalf("unexpected catalog: %+v", catalog)
 	}
 	platform := catalog.Platforms[0]

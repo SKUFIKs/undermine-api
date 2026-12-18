@@ -59,9 +59,10 @@ type errorEnvelope struct {
 
 // DownloadsResponse is the public client download catalog returned by the internal API.
 type DownloadsResponse struct {
-	Enabled         bool               `json:"enabled"`
-	DisabledMessage string             `json:"disabledMessage"`
-	Platforms       []DownloadPlatform `json:"platforms"`
+	Enabled           bool               `json:"enabled"`
+	DisabledMessage   string             `json:"disabledMessage"`
+	AccessGateBlocked bool               `json:"accessGateBlocked"`
+	Platforms         []DownloadPlatform `json:"platforms"`
 }
 
 // DownloadPlatform groups enabled artifacts for one operating system or the manual build.
@@ -81,6 +82,109 @@ type DownloadArtifact struct {
 	FileName    *string `json:"fileName"`
 	SizeBytes   *int64  `json:"sizeBytes"`
 	Sha256      *string `json:"sha256"`
+}
+
+// TelegramOpenCampaignsResponse is the bot-facing list of open application campaigns.
+type TelegramOpenCampaignsResponse struct {
+	Campaigns []TelegramOpenCampaign `json:"campaigns"`
+}
+
+// TelegramCurrentApplication describes the player's latest application in a campaign.
+type TelegramCurrentApplication struct {
+	ID              int64      `json:"id"`
+	Status          string     `json:"status"`
+	DecisionComment *string    `json:"decisionComment"`
+	ReviewedAt      *time.Time `json:"reviewedAt"`
+}
+
+// TelegramOpenCampaign is the availability snapshot for one open campaign.
+type TelegramOpenCampaign struct {
+	ID                      int64                       `json:"id"`
+	Slug                    string                      `json:"slug"`
+	Title                   string                      `json:"title"`
+	Description             *string                     `json:"description"`
+	WelcomeMessage          *string                     `json:"welcomeMessage"`
+	RequireLinkedAccount    bool                        `json:"requireLinkedAccount"`
+	CanApply                bool                        `json:"canApply"`
+	BlockedReason           *string                     `json:"blockedReason"`
+	ActiveApplicationID     *int64                      `json:"activeApplicationId"`
+	ActiveApplicationStatus *string                     `json:"activeApplicationStatus"`
+	CooldownEndsAt          *time.Time                  `json:"cooldownEndsAt"`
+	GrantsAccess            bool                        `json:"grantsAccess"`
+	MaxApproved             *int                        `json:"maxApproved"`
+	ApprovedCount           int                         `json:"approvedCount"`
+	CurrentApplication      *TelegramCurrentApplication `json:"currentApplication"`
+}
+
+// TelegramApplicationQuestionOption is one selectable answer option.
+type TelegramApplicationQuestionOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+// TelegramApplicationQuestionConfig contains validation limits and choice options.
+type TelegramApplicationQuestionConfig struct {
+	MinLength   *int                                `json:"minLength"`
+	MaxLength   *int                                `json:"maxLength"`
+	Min         *float64                            `json:"min"`
+	Max         *float64                            `json:"max"`
+	IntegerOnly *bool                               `json:"integerOnly"`
+	MinSelected *int                                `json:"minSelected"`
+	MaxSelected *int                                `json:"maxSelected"`
+	Options     []TelegramApplicationQuestionOption `json:"options"`
+}
+
+// TelegramApplicationQuestion is one question in a campaign.
+type TelegramApplicationQuestion struct {
+	ID           int64                             `json:"id"`
+	CampaignID   int64                             `json:"campaignId"`
+	SortOrder    int                               `json:"sortOrder"`
+	Title        string                            `json:"title"`
+	HelpText     *string                           `json:"helpText"`
+	QuestionType string                            `json:"questionType"`
+	IsRequired   bool                              `json:"isRequired"`
+	IsActive     bool                              `json:"isActive"`
+	Config       TelegramApplicationQuestionConfig `json:"config"`
+}
+
+// TelegramApplicationCampaignResponse is the full campaign card with active questions.
+type TelegramApplicationCampaignResponse struct {
+	ID                   int64                         `json:"id"`
+	Slug                 string                        `json:"slug"`
+	Title                string                        `json:"title"`
+	Description          *string                       `json:"description"`
+	WelcomeMessage       *string                       `json:"welcomeMessage"`
+	Status               string                        `json:"status"`
+	RequireLinkedAccount bool                          `json:"requireLinkedAccount"`
+	StartsAt             *time.Time                    `json:"startsAt"`
+	EndsAt               *time.Time                    `json:"endsAt"`
+	Questions            []TelegramApplicationQuestion `json:"questions"`
+	Availability         TelegramOpenCampaign          `json:"availability"`
+}
+
+// TelegramApplicationAnswer is one submitted question answer.
+type TelegramApplicationAnswer struct {
+	QuestionID int64 `json:"questionId"`
+	Value      any   `json:"value"`
+}
+
+// TelegramApplicationSubmitRequest creates a recruitment application.
+type TelegramApplicationSubmitRequest struct {
+	TelegramID       int64                       `json:"telegramId"`
+	TelegramUsername string                      `json:"telegramUsername,omitempty"`
+	CampaignID       int64                       `json:"campaignId"`
+	Answers          []TelegramApplicationAnswer `json:"answers"`
+}
+
+// TelegramApplicationWithdrawRequest withdraws an active application.
+type TelegramApplicationWithdrawRequest struct {
+	TelegramID int64 `json:"telegramId"`
+}
+
+// TelegramApplicationSubmitResponse confirms submission or withdrawal.
+type TelegramApplicationSubmitResponse struct {
+	ApplicationID int64  `json:"applicationId"`
+	Status        string `json:"status"`
 }
 
 // AdminDownloadsStatus is the compact status shown by the /admin screen.

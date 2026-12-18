@@ -35,6 +35,8 @@ public static class Permissions
     public const string ActivityView = "activity.view";
     public const string ReportsView = "reports.view";
     public const string ReportsManage = "reports.manage";
+    public const string ApplicationsView = "applications.view";
+    public const string ApplicationsManage = "applications.manage";
 
     /// <summary>
     /// Pseudo-policy for "can open the Users page". A role needs at least one of the user
@@ -61,7 +63,9 @@ public static class Permissions
         new PermissionDescriptor(UsersChangeRole, "Change user roles", "Change roles between user and moderator."),
         new PermissionDescriptor(ActivityView, "View activity", "Read the administrative action log and its statistics."),
         new PermissionDescriptor(ReportsView, "View crash reports", "Read player crash reports and download their logs."),
-        new PermissionDescriptor(ReportsManage, "Manage crash reports", "Change report status, leave admin notes and delete reports.")
+        new PermissionDescriptor(ReportsManage, "Manage crash reports", "Change report status, leave admin notes and delete reports."),
+        new PermissionDescriptor(ApplicationsView, "View applications", "Read recruitment campaigns, applications and access grants."),
+        new PermissionDescriptor(ApplicationsManage, "Manage applications", "Manage campaigns, questions, application decisions and manual access grants.")
     };
 
     public static readonly IReadOnlySet<string> AllKeys =
@@ -82,6 +86,8 @@ public static class Permissions
         PresetsCreate,
         UsersBan,
         ReportsView,
-        ReportsManage
+        ReportsManage,
+        ApplicationsView,
+        ApplicationsManage
     };
 }

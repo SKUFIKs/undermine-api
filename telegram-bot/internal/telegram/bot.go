@@ -338,6 +338,7 @@ func New(
 	supportFSMTTL time.Duration,
 	serversRefreshCooldown time.Duration,
 	adminFSMTTL time.Duration,
+	applicationFSMTTL time.Duration,
 	captchaService *captcha.Service,
 ) (*Service, error) {
 	if logger == nil {
@@ -353,6 +354,7 @@ func New(
 	handler.ConfigureSupport(supportGroupID, supportThreadID, supportFSMTTL, selfBotID)
 	handler.ConfigureServers(serversRefreshCooldown)
 	handler.ConfigureAdmin(adminFSMTTL, messenger)
+	handler.ConfigureApplications(applicationFSMTTL)
 	limiter := NewRateLimiter(rateLimitPerMinute, time.Minute)
 	callbackRouter := newCallbackRouter(handler, messenger, metric, logger, captchaService)
 
@@ -404,6 +406,7 @@ func New(
 
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/start", bot.MatchTypePrefix, handler.Start)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/download", bot.MatchTypePrefix, handler.Download)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/apply", bot.MatchTypePrefix, handler.Apply)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/servers", bot.MatchTypePrefix, handler.Servers)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/support", bot.MatchTypePrefix, handler.Support)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/profile", bot.MatchTypePrefix, handler.Profile)
@@ -463,6 +466,7 @@ func (s *Service) SetMyCommands(ctx context.Context) {
 func botCommands(supportGroupID int64) []models.BotCommand {
 	commands := []models.BotCommand{
 		{Command: "download", Description: "Скачать клиент"},
+		{Command: "apply", Description: "Подать заявку на участие"},
 		{Command: "servers", Description: "Статус серверов"},
 		{Command: "profile", Description: "Профиль игрока"},
 		{Command: "settings", Description: "Настройка уведомлений"},

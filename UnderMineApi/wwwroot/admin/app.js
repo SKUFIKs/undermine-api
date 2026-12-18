@@ -31,6 +31,28 @@ let reportsKind = '';
 let reportsQuery = '';
 let reportsSearchTimer = null;
 
+// Applications / Access Gate state
+let applicationsTab = 'campaigns';
+let applicationCampaigns = [];
+let applicationsPage = 1;
+let applicationsTotalPages = 0;
+const applicationsPageSize = 20;
+let applicationsQuery = '';
+let applicationsCampaignId = '';
+let applicationsStatus = '';
+let applicationsSearchTimer = null;
+let currentQuestionsCampaign = null;
+let currentQuestions = [];
+let editingQuestionId = null;
+let accessGrantsPage = 1;
+let accessGrantsTotalPages = 0;
+const accessGrantsPageSize = 20;
+let accessGrantsQuery = '';
+let accessGrantsStatus = '';
+let accessGrantsSource = '';
+let accessGrantsSearchTimer = null;
+let accessGrantsCache = new Map();
+
 // In-game chat filtering/live refresh state.
 let chatPage = 1;
 let chatTotalPages = 0;
@@ -136,7 +158,27 @@ const ACTIVITY_ACTION_LABELS = {
     update_download_artifact: 'Update download artifact',
     build_clean_archive: 'Build clean archive',
     register_server_auth_key: 'Register server auth key',
-    revoke_server_auth_key: 'Revoke server auth key'
+    revoke_server_auth_key: 'Revoke server auth key',
+    create_application_campaign: 'Create campaign',
+    update_application_campaign: 'Update campaign',
+    delete_application_campaign: 'Delete campaign',
+    clone_application_campaign: 'Clone campaign',
+    set_application_campaign_status: 'Set campaign status',
+    create_application_question: 'Create campaign question',
+    update_application_question: 'Update campaign question',
+    delete_application_question: 'Delete campaign question',
+    deactivate_application_question: 'Deactivate campaign question',
+    reorder_application_questions: 'Reorder campaign questions',
+    submit_application: 'Submit application',
+    review_application: 'Review application',
+    withdraw_application: 'Withdraw application',
+    update_application_note: 'Update application note',
+    approve_application: 'Approve application',
+    reject_application: 'Reject application',
+    update_access_gate_settings: 'Update Access Gate',
+    create_access_grant: 'Create access grant',
+    update_access_grant: 'Update access grant',
+    revoke_access_grant: 'Revoke access grant'
 };
 
 function activityActionLabel(action) {
@@ -445,6 +487,7 @@ function pageAllowed(page) {
         case 'presets': return can('presets.create');
         case 'users': return can('users.view');
         case 'reports': return can('reports.view');
+        case 'applications': return can('applications.view');
         case 'activity': return can('activity.view');
         case 'settings': return isAdmin;
         default: return false;
@@ -478,6 +521,9 @@ function applyAccess() {
     toggle('downloads-add-btn', can('builds.upload'));
     toggle('downloads-settings-group', isAdmin);
     toggle('add-preset-btn', can('presets.create'));
+    toggle('add-application-campaign-btn', can('applications.manage'));
+    toggle('add-access-grant-btn', can('applications.manage'));
+    toggle('access-gate-save-btn', isAdmin);
 
     if (!pageAllowed(currentPage)) {
         selectPage('dashboard');
@@ -510,6 +556,7 @@ async function loadPage(page) {
         case 'presets': await loadPresets(); break;
         case 'users': await loadUsers(); break;
         case 'reports': await loadReports(); break;
+        case 'applications': await loadApplications(); break;
         case 'activity': await loadActivity(); break;
         case 'settings': await loadSettings(); break;
     }
@@ -4019,12 +4066,776 @@ async function viewReportFile(el) {
     }
 }
 
+// ---------- applications / access gate ----------
+
+function toDateTimeLocal(value) {
+    if (!value) return '';
+    const d = new Date(String(value).replace(/(\.\d{3})\d+/, '$1'));
+    if (isNaN(d.getTime())) return '';
+    const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 16);
+}
+
+function parseDateTimeInput(id) {
+    const raw = val(id);
+    if (!raw) return null;
+    const d = new Date(raw);
+    if (isNaN(d.getTime())) throw new Error('Invalid date/time value.');
+    return d.toISOString();
+}
+
+function optionalNumber(id) {
+    const raw = val(id);
+    if (!raw) return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) throw new Error('Expected a numeric value.');
+    return n;
+}
+
+function applicationStatusBadge(status) {
+    const key = String(status || '').toLowerCase();
+    return `<span class="app-status app-status-${esc(key)}">${esc(key || '—')}</span>`;
+}
+
+async function loadApplications() {
+    if (!can('applications.view')) {
+        toast('error', 'Viewing applications requires the applications.view permission.');
+        return;
+    }
+
+    switch (applicationsTab) {
+        case 'campaigns':
+            await loadApplicationCampaigns();
+            break;
+        case 'submissions':
+            await loadApplicationSubmissions();
+            break;
+        case 'access':
+            await loadAccessGate();
+            break;
+    }
+}
+
+async function switchApplicationsTab(tab) {
+    if (!['campaigns', 'submissions', 'access'].includes(tab)) return;
+    applicationsTab = tab;
+    document.querySelectorAll('.applications-tabs [data-action="applications-tab"]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+    ['campaigns', 'submissions', 'access'].forEach(name => {
+        const panel = document.getElementById(`applications-panel-${name}`);
+        if (panel) panel.hidden = name !== tab;
+    });
+    await loadApplications();
+}
+
+async function loadApplicationCampaigns() {
+    const tbody = document.querySelector('#application-campaigns-table tbody');
+    if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="muted">Loading…</td></tr>';
+
+    try {
+        const campaigns = await api('/admin/applications/campaigns');
+        applicationCampaigns = Array.isArray(campaigns) ? campaigns : [];
+        renderApplicationCampaigns();
+        renderApplicationsCampaignFilter();
+    } catch (e) {
+        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="muted">${esc(e.message)}</td></tr>`;
+        toast('error', e.message);
+    }
+}
+
+function renderApplicationsCampaignFilter() {
+    const select = document.getElementById('applications-campaign-filter');
+    if (!select) return;
+    const current = applicationsCampaignId;
+    select.innerHTML = '<option value="">All campaigns</option>' +
+        applicationCampaigns.map(c =>
+            `<option value="${c.id}">${esc(c.title)} (${esc(c.slug)})</option>`).join('');
+    select.value = current;
+}
+
+function renderApplicationCampaigns() {
+    const tbody = document.querySelector('#application-campaigns-table tbody');
+    if (!tbody) return;
+    if (!applicationCampaigns.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">No campaigns yet.</td></tr>';
+        return;
+    }
+
+    const manage = can('applications.manage');
+    tbody.innerHTML = applicationCampaigns.map(c => {
+        const actions = [
+            `<button class="btn btn-sm" data-action="edit-application-campaign" data-id="${c.id}">Details</button>`,
+            `<button class="btn btn-sm" data-action="manage-application-questions" data-id="${c.id}">Questions</button>`
+        ];
+        if (manage) {
+            actions.push(`<button class="btn btn-sm" data-action="campaign-status-modal" data-id="${c.id}">Status</button>`);
+            actions.push(`<button class="btn btn-sm" data-action="clone-application-campaign" data-id="${c.id}">Clone</button>`);
+            actions.push(`<button class="btn btn-sm btn-danger" data-action="delete-application-campaign" data-id="${c.id}">Delete</button>`);
+        }
+        return `<tr>
+            <td>${c.id}</td>
+            <td><strong>${esc(c.title)}</strong><div class="muted">${esc(c.slug)}</div></td>
+            <td>${applicationStatusBadge(c.status)}</td>
+            <td>${c.questionCount || 0}</td>
+            <td>${c.applicationCount || 0}${c.maxApproved ? ` / ${c.maxApproved}` : ''}</td>
+            <td>${c.grantsAccess ? 'Yes' : 'No'}</td>
+            <td>${fmtTimestamp(c.updatedAt)}</td>
+            <td><div class="btn-group">${actions.join('')}</div></td>
+        </tr>`;
+    }).join('');
+}
+
+async function showApplicationCampaignModal(id) {
+    let c = null;
+    if (id) {
+        try {
+            c = await api(`/admin/applications/campaigns/${id}`);
+        } catch (e) {
+            toast('error', e.message);
+            return;
+        }
+    }
+    c = c || {
+        slug: '', title: '', description: '', status: 'draft', grantsAccess: false,
+        requireLinkedAccount: false, maxApproved: null, allowResubmitAfterReject: false,
+        resubmitCooldownHours: 0, welcomeMessage: '', approvedMessage: '', rejectedMessage: '',
+        startsAt: null, endsAt: null
+    };
+
+    showModal(`
+        <div class="wide-dialog">
+        <h3>${id ? `Campaign #${id}` : 'New campaign'}</h3>
+        <div class="question-editor-grid">
+            <div class="form-group"><label for="campaign-slug">Slug</label><input id="campaign-slug" value="${esc(c.slug)}" maxlength="80" placeholder="beta-2026"></div>
+            <div class="form-group"><label for="campaign-title">Title</label><input id="campaign-title" value="${esc(c.title)}" maxlength="200"></div>
+            <div class="form-group"><label for="campaign-status">Status</label>
+                <select id="campaign-status">
+                    ${['draft', 'open', 'paused', 'closed', 'archived'].map(s =>
+                        `<option value="${s}" ${c.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+                </select>
+            </div>
+            <div class="form-group"><label for="campaign-max-approved">Max approved (empty = unlimited)</label><input id="campaign-max-approved" type="number" min="1" value="${c.maxApproved ?? ''}"></div>
+            <div class="form-group"><label for="campaign-cooldown">Resubmit cooldown (hours)</label><input id="campaign-cooldown" type="number" min="0" value="${c.resubmitCooldownHours ?? 0}"></div>
+            <div class="form-group"><label for="campaign-starts">Starts at</label><input id="campaign-starts" type="datetime-local" value="${toDateTimeLocal(c.startsAt)}"></div>
+            <div class="form-group"><label for="campaign-ends">Ends at</label><input id="campaign-ends" type="datetime-local" value="${toDateTimeLocal(c.endsAt)}"></div>
+            <div class="form-group full"><label for="campaign-description">Description</label><textarea id="campaign-description" rows="3">${esc(c.description || '')}</textarea></div>
+        </div>
+        <div class="settings-checks">
+            <label class="check-inline"><input type="checkbox" id="campaign-grants" ${c.grantsAccess ? 'checked' : ''}> Grants access</label>
+            <label class="check-inline"><input type="checkbox" id="campaign-linked" ${c.requireLinkedAccount ? 'checked' : ''}> Require linked account</label>
+            <label class="check-inline"><input type="checkbox" id="campaign-resubmit" ${c.allowResubmitAfterReject ? 'checked' : ''}> Allow resubmit after reject</label>
+        </div>
+        <div class="question-editor">
+            <div class="question-editor-grid">
+                <div class="form-group full"><label for="campaign-welcome">Welcome message</label><textarea id="campaign-welcome" rows="2">${esc(c.welcomeMessage || '')}</textarea></div>
+                <div class="form-group"><label for="campaign-approved-message">Approved message</label><textarea id="campaign-approved-message" rows="2">${esc(c.approvedMessage || '')}</textarea></div>
+                <div class="form-group"><label for="campaign-rejected-message">Rejected message</label><textarea id="campaign-rejected-message" rows="2">${esc(c.rejectedMessage || '')}</textarea></div>
+            </div>
+        </div>
+        <div class="btn-group">
+            ${can('applications.manage') ? `<button class="btn btn-primary" data-action="save-application-campaign" data-id="${id || ''}">Save</button>` : ''}
+            <button class="btn" data-action="close-modal">Cancel</button>
+        </div>
+        </div>
+    `);
+}
+
+async function saveApplicationCampaign(id) {
+    try {
+        const body = {
+            slug: val('campaign-slug'),
+            title: val('campaign-title'),
+            description: val('campaign-description') || null,
+            status: val('campaign-status') || 'draft',
+            grantsAccess: !!document.getElementById('campaign-grants')?.checked,
+            requireLinkedAccount: !!document.getElementById('campaign-linked')?.checked,
+            maxApproved: optionalNumber('campaign-max-approved'),
+            allowResubmitAfterReject: !!document.getElementById('campaign-resubmit')?.checked,
+            resubmitCooldownHours: optionalNumber('campaign-cooldown') ?? 0,
+            welcomeMessage: val('campaign-welcome') || null,
+            approvedMessage: val('campaign-approved-message') || null,
+            rejectedMessage: val('campaign-rejected-message') || null,
+            startsAt: parseDateTimeInput('campaign-starts'),
+            endsAt: parseDateTimeInput('campaign-ends')
+        };
+        await api(`/admin/applications/campaigns${id ? `/${id}` : ''}`, {
+            method: id ? 'PUT' : 'POST',
+            body: JSON.stringify(body)
+        });
+        closeModal();
+        toast('success', id ? 'Campaign updated' : 'Campaign created');
+        await loadApplicationCampaigns();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function deleteApplicationCampaign(id) {
+    if (!confirm(`Delete campaign #${id}? Only an empty draft can be deleted.`)) return;
+    try {
+        await api(`/admin/applications/campaigns/${id}`, { method: 'DELETE' });
+        toast('success', 'Campaign deleted');
+        await loadApplicationCampaigns();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function cloneApplicationCampaign(id) {
+    try {
+        await api(`/admin/applications/campaigns/${id}/clone`, { method: 'POST' });
+        toast('success', 'Campaign cloned as draft');
+        await loadApplicationCampaigns();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+function showCampaignStatusModal(id) {
+    const c = applicationCampaigns.find(item => item.id === Number(id));
+    if (!c) return;
+    showModal(`
+        <h3>Campaign status — ${esc(c.title)}</h3>
+        <div class="form-group"><label for="campaign-new-status">Status</label>
+            <select id="campaign-new-status">
+                ${['draft', 'open', 'paused', 'closed', 'archived'].map(s =>
+                    `<option value="${s}" ${c.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+        </div>
+        <p class="hint">Archived campaigns become read-only. Opening requires at least one active question.</p>
+        <div class="btn-group">
+            <button class="btn btn-primary" data-action="save-campaign-status" data-id="${c.id}">Save status</button>
+            <button class="btn" data-action="close-modal">Cancel</button>
+        </div>
+    `);
+}
+
+async function saveCampaignStatus(id) {
+    try {
+        await api(`/admin/applications/campaigns/${id}/status`, {
+            method: 'POST',
+            body: JSON.stringify({ status: val('campaign-new-status') })
+        });
+        closeModal();
+        toast('success', 'Campaign status updated');
+        await loadApplicationCampaigns();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function manageApplicationQuestions(campaignId) {
+    try {
+        currentQuestionsCampaign = await api(`/admin/applications/campaigns/${campaignId}`);
+        currentQuestions = currentQuestionsCampaign.questions || [];
+        editingQuestionId = null;
+        renderQuestionsModal();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+function renderQuestionsModal() {
+    if (!currentQuestionsCampaign) return;
+    const c = currentQuestionsCampaign;
+    const q = editingQuestionId
+        ? currentQuestions.find(item => item.id === Number(editingQuestionId))
+        : null;
+    const type = q?.questionType || 'text';
+    const cfg = q?.config || {};
+    const optionsText = (cfg.options || []).map(o => `${o.value}|${o.label}`).join('\n');
+    const canManage = can('applications.manage');
+    const list = currentQuestions.length
+        ? currentQuestions.map((item, index) => `
+            <div class="question-card">
+                <div class="question-card-main">
+                    <strong>${index + 1}. ${esc(item.title)}</strong>
+                    <small>${esc(item.questionType)} · ${item.isRequired ? 'required' : 'optional'} · ${item.isActive ? 'active' : 'inactive'} · sort ${item.sortOrder}</small>
+                </div>
+                ${canManage ? `<div class="question-card-actions">
+                    <button class="btn btn-sm" data-action="question-move-up" data-index="${index}" ${index === 0 ? 'disabled' : ''}>↑</button>
+                    <button class="btn btn-sm" data-action="question-move-down" data-index="${index}" ${index === currentQuestions.length - 1 ? 'disabled' : ''}>↓</button>
+                    <button class="btn btn-sm" data-action="edit-application-question" data-id="${item.id}">Edit</button>
+                    <button class="btn btn-sm btn-danger" data-action="delete-application-question" data-id="${item.id}">Delete</button>
+                </div>` : ''}
+            </div>`).join('')
+        : '<p class="muted">No questions yet.</p>';
+
+    const editor = canManage ? `
+        <div class="question-editor">
+            <h4>${q ? `Edit question #${q.id}` : 'Add question'}</h4>
+            <div class="question-editor-grid">
+                <div class="form-group full"><label for="question-title">Title</label><input id="question-title" maxlength="300" value="${esc(q?.title || '')}"></div>
+                <div class="form-group full"><label for="question-help">Help text</label><input id="question-help" maxlength="2000" value="${esc(q?.helpText || '')}"></div>
+                <div class="form-group"><label for="question-type">Type</label>
+                    <select id="question-type">
+                        ${['text', 'number', 'single_choice', 'multi_choice', 'confirm'].map(t =>
+                            `<option value="${t}" ${type === t ? 'selected' : ''}>${t}</option>`).join('')}
+                    </select>
+                </div>
+                <div class="form-group"><label for="question-sort">Sort order (optional)</label><input id="question-sort" type="number" min="0" value="${q ? q.sortOrder : ''}"></div>
+                <div class="form-group check-row"><input type="checkbox" id="question-required" ${q?.isRequired ? 'checked' : ''}><label class="inline" for="question-required">Required</label></div>
+                <div class="form-group check-row"><input type="checkbox" id="question-active" ${q ? (q.isActive ? 'checked' : '') : 'checked'}><label class="inline" for="question-active">Active</label></div>
+
+                <div class="form-group" data-question-config="text"><label for="question-min-length">Min length</label><input id="question-min-length" type="number" min="0" value="${cfg.minLength ?? 0}"></div>
+                <div class="form-group" data-question-config="text"><label for="question-max-length">Max length</label><input id="question-max-length" type="number" min="1" value="${cfg.maxLength ?? 4000}"></div>
+
+                <div class="form-group" data-question-config="number"><label for="question-min">Min value</label><input id="question-min" type="number" step="any" value="${cfg.min ?? ''}"></div>
+                <div class="form-group" data-question-config="number"><label for="question-max">Max value</label><input id="question-max" type="number" step="any" value="${cfg.max ?? ''}"></div>
+                <div class="form-group check-row" data-question-config="number"><input type="checkbox" id="question-integer" ${cfg.integerOnly ? 'checked' : ''}><label class="inline" for="question-integer">Integer only</label></div>
+
+                <div class="form-group full" data-question-config="choice"><label for="question-options">Options (one per line: value|label)</label><textarea id="question-options" rows="4">${esc(optionsText)}</textarea></div>
+                <div class="form-group" data-question-config="multi"><label for="question-min-selected">Min selected</label><input id="question-min-selected" type="number" min="0" value="${cfg.minSelected ?? 0}"></div>
+                <div class="form-group" data-question-config="multi"><label for="question-max-selected">Max selected</label><input id="question-max-selected" type="number" min="1" value="${cfg.maxSelected ?? ''}"></div>
+            </div>
+            <div class="btn-group">
+                <button class="btn btn-primary" data-action="save-application-question" data-id="${q?.id || ''}">${q ? 'Save question' : 'Add question'}</button>
+                ${q ? '<button class="btn" data-action="cancel-edit-question">Cancel edit</button>' : ''}
+            </div>
+        </div>` : '';
+
+    showModal(`
+        <div class="wide-dialog">
+            <h3>Questions — ${esc(c.title)}</h3>
+            <div class="application-modal-actions">
+                <button class="btn" data-action="back-to-campaigns">← Back to campaigns</button>
+                <span class="muted">${currentQuestions.length} question(s)</span>
+            </div>
+            ${list}
+            ${editor}
+        </div>
+    `);
+    updateQuestionConfigFields();
+}
+
+function updateQuestionConfigFields() {
+    const type = document.getElementById('question-type')?.value || 'text';
+    document.querySelectorAll('[data-question-config]').forEach(el => {
+        const kinds = el.dataset.questionConfig.split(' ');
+        const visible =
+            (types => types.includes(type))(kinds) ||
+            (type === 'single_choice' || type === 'multi_choice') && kinds.includes('choice');
+        el.hidden = !visible;
+        el.style.display = visible ? '' : 'none';
+    });
+}
+
+function editApplicationQuestion(id) {
+    editingQuestionId = Number(id);
+    renderQuestionsModal();
+}
+
+function parseQuestionOptions(raw) {
+    const lines = String(raw || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    return lines.map(line => {
+        const index = line.indexOf('|');
+        if (index < 0) return { value: line, label: line };
+        return { value: line.slice(0, index).trim(), label: line.slice(index + 1).trim() };
+    });
+}
+
+async function saveApplicationQuestion(campaignId, questionId) {
+    try {
+        const type = val('question-type');
+        const config = {};
+        if (type === 'text') {
+            config.minLength = optionalNumber('question-min-length') ?? 0;
+            config.maxLength = optionalNumber('question-max-length') ?? 4000;
+        } else if (type === 'number') {
+            config.min = optionalNumber('question-min');
+            config.max = optionalNumber('question-max');
+            config.integerOnly = !!document.getElementById('question-integer')?.checked;
+        } else if (type === 'single_choice' || type === 'multi_choice') {
+            config.options = parseQuestionOptions(document.getElementById('question-options')?.value || '');
+            if (type === 'multi_choice') {
+                config.minSelected = optionalNumber('question-min-selected') ?? 0;
+                config.maxSelected = optionalNumber('question-max-selected');
+            }
+        }
+
+        const body = {
+            title: val('question-title'),
+            helpText: val('question-help') || null,
+            questionType: type,
+            sortOrder: optionalNumber('question-sort'),
+            isRequired: !!document.getElementById('question-required')?.checked,
+            isActive: !!document.getElementById('question-active')?.checked,
+            config
+        };
+        const url = questionId
+            ? `/admin/applications/campaigns/${campaignId}/questions/${questionId}`
+            : `/admin/applications/campaigns/${campaignId}/questions`;
+        await api(url, { method: questionId ? 'PUT' : 'POST', body: JSON.stringify(body) });
+        toast('success', questionId ? 'Question updated' : 'Question added');
+        await manageApplicationQuestions(campaignId);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function deleteApplicationQuestion(campaignId, questionId) {
+    if (!confirm(`Delete question #${questionId}? Questions with existing answers are deactivated instead.`)) return;
+    try {
+        await api(`/admin/applications/campaigns/${campaignId}/questions/${questionId}`, { method: 'DELETE' });
+        toast('success', 'Question removed');
+        await manageApplicationQuestions(campaignId);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function moveApplicationQuestion(campaignId, index, delta) {
+    const target = index + delta;
+    if (target < 0 || target >= currentQuestions.length) return;
+    const reordered = currentQuestions.slice();
+    const [item] = reordered.splice(index, 1);
+    reordered.splice(target, 0, item);
+    try {
+        await api(`/admin/applications/campaigns/${campaignId}/questions/reorder`, {
+            method: 'POST',
+            body: JSON.stringify({ questionIds: reordered.map(q => q.id) })
+        });
+        await manageApplicationQuestions(campaignId);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function loadApplicationSubmissions(resetPage = false) {
+    if (resetPage) applicationsPage = 1;
+    const tbody = document.querySelector('#applications-table tbody');
+    if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="muted">Loading…</td></tr>';
+    const params = new URLSearchParams({
+        page: String(applicationsPage),
+        pageSize: String(applicationsPageSize)
+    });
+    if (applicationsCampaignId) params.set('campaignId', applicationsCampaignId);
+    if (applicationsStatus) params.set('status', applicationsStatus);
+    if (applicationsQuery) params.set('query', applicationsQuery);
+
+    try {
+        const data = await api(`/admin/applications/applications?${params}`);
+        renderApplicationSubmissions(data);
+    } catch (e) {
+        if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="muted">${esc(e.message)}</td></tr>`;
+        toast('error', e.message);
+    }
+}
+
+function renderApplicationSubmissions(data) {
+    const items = data?.items || [];
+    applicationsPage = data?.page || 1;
+    applicationsTotalPages = data?.totalPages || 0;
+    const tbody = document.querySelector('#applications-table tbody');
+    if (tbody) {
+        tbody.innerHTML = items.length ? items.map(a => `<tr>
+            <td>${a.id}</td>
+            <td><strong>${esc(a.telegramUsername || a.username || `TG ${a.telegramId}`)}</strong>
+                <div class="muted">TG ${esc(a.telegramId)}${a.userId ? ` · user #${esc(a.userId)} ${esc(a.username || '')}` : ''}</div></td>
+            <td><strong>${esc(a.campaignTitle)}</strong><div class="muted">${esc(a.campaignSlug)}</div></td>
+            <td>${applicationStatusBadge(a.status)}</td>
+            <td>${fmtTimestamp(a.createdAt)}</td>
+            <td>${a.reviewedAt ? `${fmtTimestamp(a.reviewedAt)}${a.reviewedBy ? ` · ${esc(a.reviewedBy)}` : ''}` : '—'}</td>
+            <td><button class="btn btn-sm" data-action="view-application" data-id="${a.id}">View</button></td>
+        </tr>`).join('') : '<tr><td colspan="7" class="muted">No applications found.</td></tr>';
+    }
+    const info = document.getElementById('applications-page-info');
+    if (info) info.textContent = `Page ${applicationsPage} of ${Math.max(applicationsTotalPages, 1)}`;
+    const prev = document.getElementById('applications-prev');
+    const next = document.getElementById('applications-next');
+    if (prev) prev.disabled = applicationsPage <= 1;
+    if (next) next.disabled = applicationsTotalPages === 0 || applicationsPage >= applicationsTotalPages;
+
+    if (applicationsTab === 'submissions') {
+        // Campaign filter is populated after loading campaigns lazily.
+        if (!applicationCampaigns.length) {
+            loadApplicationCampaigns().catch(() => {});
+        }
+    }
+}
+
+async function viewApplication(id) {
+    try {
+        const a = await api(`/admin/applications/applications/${id}`);
+        const answers = (a.answers || []).map(ans => `
+            <div class="application-answer">
+                <strong>${esc(ans.questionTitle)}</strong>
+                <span>${esc(ans.answerText || '—')}</span>
+            </div>`).join('') || '<p class="muted">No answers.</p>';
+        const active = a.status === 'pending' || a.status === 'in_review';
+        const manage = can('applications.manage');
+
+        showModal(`
+            <div class="wide-dialog">
+                <h3>Application #${a.id}</h3>
+                <div class="detail-grid">
+                    <div><span class="detail-label">Campaign</span>${esc(a.campaignTitle)} (${esc(a.campaignSlug)})</div>
+                    <div><span class="detail-label">Status</span>${applicationStatusBadge(a.status)}</div>
+                    <div><span class="detail-label">Telegram</span>${esc(a.telegramUsername || '—')} · ${esc(a.telegramId)}</div>
+                    <div><span class="detail-label">Linked account</span>${a.userId ? `#${esc(a.userId)} ${esc(a.username || '')}` : '—'}</div>
+                    <div><span class="detail-label">Created</span>${fmtTimestamp(a.createdAt)}</div>
+                    <div><span class="detail-label">Reviewed</span>${a.reviewedAt ? `${fmtTimestamp(a.reviewedAt)} by ${esc(a.reviewedBy || '—')}` : '—'}</div>
+                </div>
+                <h4>Answers</h4>
+                <div class="application-answers">${answers}</div>
+                <div class="form-group"><label for="application-admin-note">Admin note (internal, max 4000)</label>
+                    <textarea id="application-admin-note" rows="3" maxlength="4000">${esc(a.adminNote || '')}</textarea>
+                </div>
+                ${active ? `<div class="form-group"><label for="application-decision-comment">Decision comment (sent to player on decision)</label>
+                    <textarea id="application-decision-comment" rows="3" maxlength="4000">${esc(a.decisionComment || '')}</textarea>
+                </div>` : `<p class="hint">Decision comment: ${esc(a.decisionComment || '—')}</p>`}
+                <div class="application-modal-actions">
+                    ${manage ? `<button class="btn" data-action="save-application-note" data-id="${a.id}">Save note</button>` : ''}
+                    ${manage && active ? `<button class="btn" data-action="review-application" data-id="${a.id}">Move to review</button>` : ''}
+                    ${manage && active ? `<button class="btn btn-primary" data-action="decide-application" data-id="${a.id}" data-decision="approved">Approve</button>` : ''}
+                    ${manage && active ? `<button class="btn btn-danger" data-action="decide-application" data-id="${a.id}" data-decision="rejected">Reject</button>` : ''}
+                    <button class="btn" data-action="close-modal">Close</button>
+                </div>
+            </div>
+        `);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function saveApplicationNote(id) {
+    try {
+        await api(`/admin/applications/applications/${id}/note`, {
+            method: 'PATCH',
+            body: JSON.stringify({ adminNote: document.getElementById('application-admin-note')?.value ?? null })
+        });
+        toast('success', 'Note saved');
+        await viewApplication(id);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function reviewApplication(id) {
+    try {
+        await api(`/admin/applications/applications/${id}/review`, {
+            method: 'POST',
+            body: JSON.stringify({ adminNote: document.getElementById('application-admin-note')?.value ?? null })
+        });
+        toast('success', 'Application moved to review');
+        await viewApplication(id);
+        await loadApplicationSubmissions();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function decideApplication(id, decision) {
+    const label = decision === 'approved' ? 'approve' : 'reject';
+    if (!confirm(`${label[0].toUpperCase() + label.slice(1)} application #${id}?`)) return;
+    try {
+        const result = await api(`/admin/applications/applications/${id}/decision`, {
+            method: 'POST',
+            body: JSON.stringify({
+                decision,
+                comment: document.getElementById('application-decision-comment')?.value || null,
+                adminNote: document.getElementById('application-admin-note')?.value ?? null
+            })
+        });
+        toast('success', `Application ${result.status}${result.grantId ? ` · grant #${result.grantId}` : ''}`);
+        await viewApplication(id);
+        await loadApplicationSubmissions();
+        if (applicationsTab === 'access') await loadAccessGate();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function exportApplications() {
+    const params = new URLSearchParams();
+    if (applicationsCampaignId) params.set('campaignId', applicationsCampaignId);
+    if (applicationsStatus) params.set('status', applicationsStatus);
+    if (applicationsQuery) params.set('query', applicationsQuery);
+    try {
+        const blob = await apiBlob(`/admin/applications/applications/export?${params}`);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `applications-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function loadAccessGate() {
+    try {
+        const [settings] = await Promise.all([
+            api('/admin/access-gate/settings'),
+            loadAccessGrants()
+        ]);
+        const enabled = document.getElementById('access-gate-enabled');
+        const protectDownloads = document.getElementById('access-gate-protect-downloads');
+        const protectArchives = document.getElementById('access-gate-protect-clean-archives');
+        const message = document.getElementById('access-gate-message');
+        if (enabled) { enabled.checked = !!settings.enabled; enabled.disabled = !isAdmin; }
+        if (protectDownloads) { protectDownloads.checked = !!settings.protectDownloads; protectDownloads.disabled = !isAdmin; }
+        if (protectArchives) { protectArchives.checked = !!settings.protectCleanArchives; protectArchives.disabled = !isAdmin; }
+        if (message) { message.value = settings.message || ''; message.disabled = !isAdmin; }
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function saveAccessGateSettings() {
+    if (!isAdmin) {
+        toast('error', 'Only administrators can change Access Gate settings.');
+        return;
+    }
+    try {
+        await api('/admin/access-gate/settings', {
+            method: 'PUT',
+            body: JSON.stringify({
+                enabled: !!document.getElementById('access-gate-enabled')?.checked,
+                protectDownloads: !!document.getElementById('access-gate-protect-downloads')?.checked,
+                protectCleanArchives: !!document.getElementById('access-gate-protect-clean-archives')?.checked,
+                message: document.getElementById('access-gate-message')?.value || ''
+            })
+        });
+        toast('success', 'Access Gate settings saved');
+        await loadAccessGate();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function loadAccessGrants(resetPage = false) {
+    if (resetPage) accessGrantsPage = 1;
+    const params = new URLSearchParams({
+        page: String(accessGrantsPage),
+        pageSize: String(accessGrantsPageSize)
+    });
+    if (accessGrantsStatus) params.set('status', accessGrantsStatus);
+    if (accessGrantsSource) params.set('sourceType', accessGrantsSource);
+    if (accessGrantsQuery) params.set('query', accessGrantsQuery);
+    const tbody = document.querySelector('#access-grants-table tbody');
+    if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="muted">Loading…</td></tr>';
+    try {
+        const data = await api(`/admin/access-gate/grants?${params}`);
+        renderAccessGrants(data);
+    } catch (e) {
+        if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="muted">${esc(e.message)}</td></tr>`;
+        toast('error', e.message);
+    }
+}
+
+function renderAccessGrants(data) {
+    const items = data?.items || [];
+    accessGrantsPage = data?.page || 1;
+    accessGrantsTotalPages = data?.totalPages || 0;
+    accessGrantsCache = new Map(items.map(g => [g.id, g]));
+    const manage = can('applications.manage');
+    const tbody = document.querySelector('#access-grants-table tbody');
+    if (tbody) {
+        tbody.innerHTML = items.length ? items.map(g => {
+            const identity = [
+                g.userId ? `User #${g.userId}${g.username ? ` (${g.username})` : ''}` : '',
+                g.telegramId ? `TG ${g.telegramId}` : ''
+            ].filter(Boolean).join(' · ') || '—';
+            const source = g.sourceType === 'campaign'
+                ? `campaign${g.campaignId ? ` #${g.campaignId}` : ''}${g.campaignTitle ? ` · ${g.campaignTitle}` : ''}`
+                : 'manual';
+            const state = g.revokedAt ? 'revoked' : (g.isActive ? 'active' : 'expired');
+            const actions = manage ? [
+                !g.revokedAt ? `<button class="btn btn-sm" data-action="edit-access-grant" data-id="${g.id}">Edit</button>` : '',
+                !g.revokedAt && g.isActive ? `<button class="btn btn-sm btn-danger" data-action="revoke-access-grant" data-id="${g.id}">Revoke</button>` : ''
+            ].filter(Boolean).join('') : '';
+            return `<tr>
+                <td>${g.id}</td>
+                <td>${esc(identity)}</td>
+                <td>${esc(source)}</td>
+                <td>${esc(g.grantedBy)}</td>
+                <td>${g.expiresAt ? fmtTimestamp(g.expiresAt) : 'Never'}</td>
+                <td>${applicationStatusBadge(state)}</td>
+                <td>${actions || '<span class="muted">—</span>'}</td>
+            </tr>`;
+        }).join('') : '<tr><td colspan="7" class="muted">No access grants found.</td></tr>';
+    }
+    const info = document.getElementById('access-grants-page-info');
+    if (info) info.textContent = `Page ${accessGrantsPage} of ${Math.max(accessGrantsTotalPages, 1)}`;
+    const prev = document.getElementById('access-grants-prev');
+    const next = document.getElementById('access-grants-next');
+    if (prev) prev.disabled = accessGrantsPage <= 1;
+    if (next) next.disabled = accessGrantsTotalPages === 0 || accessGrantsPage >= accessGrantsTotalPages;
+}
+
+function showAccessGrantModal(id) {
+    const existing = id ? accessGrantsCache.get(Number(id)) : null;
+    showModal(`
+        <h3>${existing ? `Access grant #${existing.id}` : 'New manual access grant'}</h3>
+        ${existing ? `
+            <p><strong>Identity:</strong> ${existing.userId ? `user #${esc(existing.userId)}` : ''}${existing.userId && existing.telegramId ? ' · ' : ''}${existing.telegramId ? `TG ${esc(existing.telegramId)}` : ''}</p>
+            <div class="form-group"><label for="grant-reason">Reason</label><textarea id="grant-reason" rows="3" maxlength="1000">${esc(existing.reason || '')}</textarea></div>
+            <div class="form-group"><label for="grant-expires">Expires at (empty = never)</label><input id="grant-expires" type="datetime-local" value="${toDateTimeLocal(existing.expiresAt)}"></div>
+        ` : `
+            <div class="form-group"><label for="grant-telegram">Telegram ID (optional if user ID is set)</label><input id="grant-telegram" type="number" min="1"></div>
+            <div class="form-group"><label for="grant-user">User ID (optional)</label><input id="grant-user" type="number" min="1"></div>
+            <div class="form-group"><label for="grant-reason">Reason</label><textarea id="grant-reason" rows="3" maxlength="1000"></textarea></div>
+            <div class="form-group"><label for="grant-expires">Expires at (empty = never)</label><input id="grant-expires" type="datetime-local"></div>
+        `}
+        <div class="btn-group">
+            <button class="btn btn-primary" data-action="save-access-grant" data-id="${existing?.id || ''}">Save</button>
+            <button class="btn" data-action="close-modal">Cancel</button>
+        </div>
+    `);
+}
+
+async function saveAccessGrant(id) {
+    try {
+        const body = {
+            reason: val('grant-reason') || null,
+            expiresAt: parseDateTimeInput('grant-expires')
+        };
+        if (id) {
+            await api(`/admin/access-gate/grants/${id}`, {
+                method: 'PATCH',
+                body: JSON.stringify(body)
+            });
+        } else {
+            body.telegramId = optionalNumber('grant-telegram');
+            body.userId = optionalNumber('grant-user');
+            await api('/admin/access-gate/grants', {
+                method: 'POST',
+                body: JSON.stringify(body)
+            });
+        }
+        closeModal();
+        toast('success', id ? 'Access grant updated' : 'Access grant created');
+        await loadAccessGrants();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function revokeAccessGrant(id) {
+    if (!confirm(`Revoke access grant #${id}? The user will lose access immediately.`)) return;
+    try {
+        await api(`/admin/access-gate/grants/${id}/revoke`, {
+            method: 'POST',
+            body: JSON.stringify({})
+        });
+        toast('success', 'Access grant revoked');
+        await loadAccessGrants();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
 // ---------- modal ----------
 
 function showModal(html) {
     document.getElementById('modal-body').innerHTML = html;
     // Dialogs with tables or raw JSON (manifest, preset mods, Modrinth search) need room.
-    const wide = /<(table|pre)\b|class="[^"]*\blog-view\b/.test(html);
+    const wide = /<(table|pre)\b|class="[^"]*\b(wide-dialog|log-view)\b/.test(html);
     const logs = /class="[^"]*\blog-view\b/.test(html);
     const modal = document.getElementById('modal');
     closeEditorRowMenu();
@@ -4701,6 +5512,32 @@ document.addEventListener('click', (event) => {
         case 'view-report': viewReport(Number(button.dataset.id)); break;
         case 'delete-report': deleteReport(Number(button.dataset.id)); break;
         case 'save-report': saveReport(Number(button.dataset.id)); break;
+        case 'applications-tab': switchApplicationsTab(button.dataset.tab); break;
+        case 'edit-application-campaign': showApplicationCampaignModal(Number(button.dataset.id)); break;
+        case 'save-application-campaign': saveApplicationCampaign(button.dataset.id ? Number(button.dataset.id) : null); break;
+        case 'delete-application-campaign': deleteApplicationCampaign(Number(button.dataset.id)); break;
+        case 'clone-application-campaign': cloneApplicationCampaign(Number(button.dataset.id)); break;
+        case 'campaign-status-modal': showCampaignStatusModal(Number(button.dataset.id)); break;
+        case 'save-campaign-status': saveCampaignStatus(Number(button.dataset.id)); break;
+        case 'manage-application-questions': manageApplicationQuestions(Number(button.dataset.id)); break;
+        case 'save-application-question': saveApplicationQuestion(
+            currentQuestionsCampaign.id,
+            button.dataset.id ? Number(button.dataset.id) : null); break;
+        case 'edit-application-question': editApplicationQuestion(Number(button.dataset.id)); break;
+        case 'cancel-edit-question': editingQuestionId = null; renderQuestionsModal(); break;
+        case 'delete-application-question': deleteApplicationQuestion(
+            currentQuestionsCampaign.id,
+            Number(button.dataset.id)); break;
+        case 'question-move-up': moveApplicationQuestion(currentQuestionsCampaign.id, Number(button.dataset.index), -1); break;
+        case 'question-move-down': moveApplicationQuestion(currentQuestionsCampaign.id, Number(button.dataset.index), 1); break;
+        case 'back-to-campaigns': closeModal(); loadApplicationCampaigns(); break;
+        case 'view-application': viewApplication(Number(button.dataset.id)); break;
+        case 'save-application-note': saveApplicationNote(Number(button.dataset.id)); break;
+        case 'review-application': reviewApplication(Number(button.dataset.id)); break;
+        case 'decide-application': decideApplication(Number(button.dataset.id), button.dataset.decision); break;
+        case 'edit-access-grant': showAccessGrantModal(Number(button.dataset.id)); break;
+        case 'save-access-grant': saveAccessGrant(button.dataset.id ? Number(button.dataset.id) : null); break;
+        case 'revoke-access-grant': revokeAccessGrant(Number(button.dataset.id)); break;
         case 'download-report-file': downloadReportFile(button); break;
         case 'view-report-file': viewReportFile(button); break;
         case 'ban-user': banUser(button); break;
@@ -4872,6 +5709,79 @@ document.getElementById('reports-next')?.addEventListener('click', () => {
     }
 });
 
+// Applications / Access Gate controls.
+document.getElementById('applications-refresh-btn')?.addEventListener('click', () => loadApplications());
+document.getElementById('add-application-campaign-btn')?.addEventListener('click', () => showApplicationCampaignModal(null));
+document.getElementById('add-access-grant-btn')?.addEventListener('click', () => showAccessGrantModal(null));
+document.getElementById('access-gate-save-btn')?.addEventListener('click', saveAccessGateSettings);
+document.getElementById('applications-export-btn')?.addEventListener('click', exportApplications);
+
+document.getElementById('applications-search')?.addEventListener('input', (e) => {
+    clearTimeout(applicationsSearchTimer);
+    const value = e.target.value.trim();
+    applicationsSearchTimer = setTimeout(() => {
+        applicationsQuery = value;
+        loadApplicationSubmissions(true);
+    }, 350);
+});
+
+document.getElementById('applications-campaign-filter')?.addEventListener('change', (e) => {
+    applicationsCampaignId = e.target.value || '';
+    loadApplicationSubmissions(true);
+});
+
+document.getElementById('applications-status-filter')?.addEventListener('change', (e) => {
+    applicationsStatus = e.target.value || '';
+    loadApplicationSubmissions(true);
+});
+
+document.getElementById('applications-prev')?.addEventListener('click', () => {
+    if (applicationsPage > 1) {
+        applicationsPage--;
+        loadApplicationSubmissions();
+    }
+});
+
+document.getElementById('applications-next')?.addEventListener('click', () => {
+    if (applicationsTotalPages > 0 && applicationsPage < applicationsTotalPages) {
+        applicationsPage++;
+        loadApplicationSubmissions();
+    }
+});
+
+document.getElementById('access-grants-search')?.addEventListener('input', (e) => {
+    clearTimeout(accessGrantsSearchTimer);
+    const value = e.target.value.trim();
+    accessGrantsSearchTimer = setTimeout(() => {
+        accessGrantsQuery = value;
+        loadAccessGrants(true);
+    }, 350);
+});
+
+document.getElementById('access-grants-status-filter')?.addEventListener('change', (e) => {
+    accessGrantsStatus = e.target.value || '';
+    loadAccessGrants(true);
+});
+
+document.getElementById('access-grants-source-filter')?.addEventListener('change', (e) => {
+    accessGrantsSource = e.target.value || '';
+    loadAccessGrants(true);
+});
+
+document.getElementById('access-grants-prev')?.addEventListener('click', () => {
+    if (accessGrantsPage > 1) {
+        accessGrantsPage--;
+        loadAccessGrants();
+    }
+});
+
+document.getElementById('access-grants-next')?.addEventListener('click', () => {
+    if (accessGrantsTotalPages > 0 && accessGrantsPage < accessGrantsTotalPages) {
+        accessGrantsPage++;
+        loadAccessGrants();
+    }
+});
+
 // Build editor: live search and dirty tracking. The file list is re-rendered on every
 // keystroke, but only the first 500 matches are inserted to keep huge builds responsive.
 document.addEventListener('input', (e) => {
@@ -4894,6 +5804,10 @@ document.addEventListener('change', (e) => {
     }
     if (e.target instanceof HTMLSelectElement && e.target.classList.contains('file-policy-select')) {
         updateEditorFilePolicy(e.target.dataset.policyPath || '', e.target.value, e.target);
+    }
+
+    if (e.target.id === 'question-type') {
+        updateQuestionConfigFields();
     }
 });
 

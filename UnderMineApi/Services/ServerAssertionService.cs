@@ -7,6 +7,7 @@ using UnderMineApi.Domain.Entities;
 using UnderMineApi.DTOs;
 using UnderMineApi.Models;
 using UnderMineApi.Options;
+using UnderMineApi.Services.Interfaces;
 using UnderMineApi.Services.Security;
 
 namespace UnderMineApi.Services;
@@ -23,19 +24,22 @@ public sealed class ServerAssertionService
     private readonly ServerAuthOptions _options;
     private readonly IConfiguration _config;
     private readonly ILogger<ServerAssertionService> _logger;
+    private readonly IAccessGateService? _accessGate;
 
     public ServerAssertionService(
         AppDbContext context,
         ServerProofTokenService proofTokens,
         IOptions<ServerAuthOptions> options,
         IConfiguration config,
-        ILogger<ServerAssertionService> logger)
+        ILogger<ServerAssertionService> logger,
+        IAccessGateService? accessGate = null)
     {
         _context = context;
         _proofTokens = proofTokens;
         _options = options.Value;
         _config = config;
         _logger = logger;
+        _accessGate = accessGate;
     }
 
     public async Task<ServerAssertionResponseDto> IssueAsync(
@@ -132,6 +136,18 @@ public sealed class ServerAssertionService
                 "This account is banned.",
                 activeBan.Reason,
                 activeBan.ExpiresAt);
+        }
+
+        if (_accessGate != null)
+        {
+            var gate = await _accessGate.CheckAsync(user.Id, null, cancellationToken);
+            if (!gate.Allowed)
+            {
+                throw new ServerAuthException(
+                    StatusCodes.Status403Forbidden,
+                    gate.ErrorCode ?? "ACCESS_GATE_REQUIRED",
+                    gate.Message ?? _accessGate.Message);
+            }
         }
 
         var nonceExists = await _context.ServerProofs
@@ -316,6 +332,18 @@ public sealed class ServerAssertionService
         if (user.TokenVersion != record.TokenVersion)
             throw new ServerAuthException(
                 StatusCodes.Status401Unauthorized, "TOKEN_REVOKED", "The session was revoked. Re-authenticate.");
+
+        if (_accessGate != null)
+        {
+            var gate = await _accessGate.CheckAsync(user.Id, null, cancellationToken);
+            if (!gate.Allowed)
+            {
+                throw new ServerAuthException(
+                    StatusCodes.Status403Forbidden,
+                    gate.ErrorCode ?? "ACCESS_GATE_REQUIRED",
+                    gate.Message ?? _accessGate.Message);
+            }
+        }
 
         var consumed = await _context.ServerProofs
             .Where(p => p.Id == record.Id && p.ConsumedAt == null && p.ExpiresAt > now)

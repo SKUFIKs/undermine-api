@@ -36,6 +36,7 @@ type Config struct {
 	NotificationsGlobalRPS  int           `env:"NOTIFICATIONS_GLOBAL_RPS" envDefault:"20"`
 	APIUploadTimeout        time.Duration `env:"API_UPLOAD_TIMEOUT" envDefault:"60s"`
 	AdminFSMTTL             time.Duration `env:"FSM_TTL" envDefault:"10m"`
+	ApplicationFSMTTL       time.Duration `env:"APPLICATION_FSM_TTL" envDefault:"20m"`
 	CaptchaEnabled          bool          `env:"CAPTCHA_ENABLED" envDefault:"false"`
 	CaptchaProtectedChatIDs []int64       `env:"CAPTCHA_PROTECTED_CHAT_IDS" envDefault:""`
 	CaptchaDatasetDir       string        `env:"CAPTCHA_DATASET_DIR" envDefault:"./data/captcha"`
@@ -170,6 +171,10 @@ func (c *Config) Validate() error {
 
 	if c.AdminFSMTTL <= 0 {
 		return errors.New("FSM_TTL must be greater than zero")
+	}
+
+	if c.ApplicationFSMTTL <= 0 {
+		return errors.New("APPLICATION_FSM_TTL must be greater than zero")
 	}
 
 	c.CaptchaDatasetDir = strings.TrimSpace(c.CaptchaDatasetDir)

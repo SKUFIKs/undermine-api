@@ -159,6 +159,10 @@ public static class AppMetrics
         "undermine_telegram_support_tickets_open",
         "Number of open Telegram support tickets awaiting an admin reply.");
 
+    private static readonly Gauge ApplicationsPendingGauge = PromMetrics.CreateGauge(
+        "undermine_applications_pending",
+        "Number of recruitment applications awaiting review.");
+
     private static readonly Counter TelegramNotificationsEnqueuedCounter = PromMetrics.CreateCounter(
         "undermine_telegram_notifications_enqueued_total",
         "Telegram notification rows enqueued in the transactional outbox by event type.",
@@ -279,6 +283,8 @@ public static class AppMetrics
     public static void SetMaintenance(bool enabled) => MaintenanceGauge.Set(enabled ? 1 : 0);
 
     public static void SetSupportTicketsOpen(int count) => SupportTicketsOpenGauge.Set(count);
+
+    public static void SetApplicationsPending(int count) => ApplicationsPendingGauge.Set(count);
 
     public static void SetStorageUp(bool up) => StorageUpGauge.Set(up ? 1 : 0);
 

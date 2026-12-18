@@ -144,6 +144,12 @@ public sealed class MetricsSnapshotService : BackgroundService
             AppMetrics.SetSupportTicketsOpen(await db.SupportTickets
                 .AsNoTracking()
                 .CountAsync(t => t.Status == UnderMineApi.Models.SupportTicketStatuses.Open, ct));
+            AppMetrics.SetApplicationsPending(await db.RecruitmentApplications
+                .AsNoTracking()
+                .CountAsync(
+                    a => a.Status == UnderMineApi.Models.ApplicationStatuses.Pending ||
+                         a.Status == UnderMineApi.Models.ApplicationStatuses.InReview,
+                    ct));
 
             AppMetrics.SetTelegramNotificationsPending(await db.TelegramNotifications
                 .AsNoTracking()

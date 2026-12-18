@@ -16,6 +16,7 @@ type Metrics struct {
 	callbacks                    *prometheus.CounterVec
 	downloadsViews               *prometheus.CounterVec
 	supportEvents                *prometheus.CounterVec
+	applicationEvents            *prometheus.CounterVec
 	notifications                *prometheus.CounterVec
 	notificationLag              prometheus.Histogram
 	adminActions                 *prometheus.CounterVec
@@ -61,6 +62,13 @@ func New() *Metrics {
 			},
 			[]string{"action", "result"},
 		),
+		applicationEvents: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "undermine_tg_bot_applications_events_total",
+				Help: "Recruitment application flow events grouped by action and result.",
+			},
+			[]string{"action", "result"},
+		),
 		notifications: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "undermine_tg_bot_notifications_total",
@@ -85,7 +93,7 @@ func New() *Metrics {
 		fsmActive: prometheus.NewGauge(
 			prometheus.GaugeOpts{
 				Name: "undermine_tg_bot_fsm_active",
-				Help: "Number of active in-memory admin FSM sessions.",
+				Help: "Number of active in-memory admin and application FSM sessions.",
 			},
 		),
 		notificationsWorkerEnabled: prometheus.NewGauge(
@@ -128,6 +136,7 @@ func New() *Metrics {
 		m.callbacks,
 		m.downloadsViews,
 		m.supportEvents,
+		m.applicationEvents,
 		m.notifications,
 		m.notificationLag,
 		m.adminActions,
@@ -166,7 +175,8 @@ var (
 	allowedCommandLabels = map[string]struct{}{
 		"start": {}, "download": {}, "servers": {}, "support": {}, "profile": {},
 		"settings": {}, "unlink": {}, "admin": {}, "user": {}, "reports": {},
-		"chat": {}, "maintenance": {}, "cancel": {}, "help": {}, "unknown": {},
+		"chat": {}, "maintenance": {}, "cancel": {}, "help": {}, "apply": {},
+		"unknown": {},
 	}
 	allowedCommandResults = map[string]struct{}{
 		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {},
@@ -174,7 +184,7 @@ var (
 	}
 	allowedCallbackModules = map[string]struct{}{
 		"dl": {}, "adm": {}, "sup": {}, "profile": {}, "servers": {},
-		"notify": {}, "unlink": {}, "unknown": {},
+		"notify": {}, "unlink": {}, "app": {}, "unknown": {},
 	}
 	allowedCallbackActions = map[string]struct{}{
 		"open": {}, "windows": {}, "macos": {}, "macos_arm64": {}, "macos_x64": {},
@@ -182,7 +192,9 @@ var (
 		"set_on": {}, "set_off": {}, "start": {}, "append": {}, "cancel": {},
 		"reply": {}, "close": {}, "refresh": {}, "stub": {}, "ask": {},
 		"confirm": {}, "toggle": {}, "menu": {}, "rep": {}, "usr": {}, "ban": {},
-		"fsm": {}, "chat": {}, "mnt": {}, "unknown": {},
+		"fsm": {}, "chat": {}, "mnt": {}, "list": {}, "ans": {}, "tog": {},
+		"done": {}, "back": {}, "skip": {}, "submit": {}, "restart": {},
+		"wd_ask": {}, "wd_ok": {}, "unknown": {},
 	}
 	allowedCallbackResults = map[string]struct{}{
 		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {},
@@ -202,7 +214,19 @@ var (
 		"auth.login_new_ip": {}, "auth.password_changed": {}, "account.banned": {},
 		"account.unbanned": {}, "server.down": {}, "server.up": {}, "server.low_tps": {},
 		"build.completed": {}, "build.failed": {}, "report.created": {},
-		"report.status_changed": {}, "report.reply": {}, "unknown": {},
+		"report.status_changed": {}, "report.reply": {},
+		"application.submitted": {}, "application.approved": {}, "application.rejected": {},
+		"unknown": {},
+	}
+	allowedApplicationActions = map[string]struct{}{
+		"list": {}, "open": {}, "start": {}, "answer": {}, "toggle": {}, "skip": {},
+		"back": {}, "restart": {}, "submit": {}, "withdraw_ask": {},
+		"withdraw_confirm": {}, "cancel": {}, "unknown": {},
+	}
+	allowedApplicationResults = map[string]struct{}{
+		"success": {}, "user_error": {}, "api_error": {}, "validation_error": {},
+		"cooldown": {}, "already_active": {}, "already_approved": {},
+		"campaign_full": {}, "campaign_closed": {}, "unknown": {},
 	}
 	allowedNotificationResults = map[string]struct{}{
 		"sent": {}, "retry": {}, "blocked": {}, "failed": {}, "unknown": {},
@@ -216,6 +240,8 @@ var (
 	}
 	allowedAPIEndpoints = map[string]struct{}{
 		"issue_code": {}, "get_user": {}, "get_downloads": {}, "get_admin_downloads": {},
+		"get_open_campaigns": {}, "get_campaign_details": {},
+		"submit_application": {}, "withdraw_application": {},
 		"toggle_downloads": {}, "support_status": {}, "support_create_ticket": {},
 		"support_set_group_message": {}, "support_append_user_message": {},
 		"support_get_ticket": {}, "support_admin_reply": {}, "support_close_ticket": {},
@@ -273,6 +299,20 @@ func (m *Metrics) SupportEvent(action, result string) {
 		result = "unknown"
 	}
 	m.supportEvents.WithLabelValues(action, result).Inc()
+}
+
+// ApplicationEvent records one application flow event with bounded action/result labels.
+func (m *Metrics) ApplicationEvent(action, result string) {
+	if m == nil {
+		return
+	}
+	if _, ok := allowedApplicationActions[action]; !ok {
+		action = "unknown"
+	}
+	if _, ok := allowedApplicationResults[result]; !ok {
+		result = "unknown"
+	}
+	m.applicationEvents.WithLabelValues(action, result).Inc()
 }
 
 // Notification records one notification delivery attempt with bounded labels.

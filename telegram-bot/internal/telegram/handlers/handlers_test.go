@@ -20,13 +20,14 @@ type fakeAPI struct {
 	profile       *api.UserProfile
 	profileErr    error
 
-	downloads      *api.DownloadsResponse
-	downloadsErr   error
-	adminStatus    *api.AdminDownloadsStatus
-	adminStatusErr error
-	toggleResponse *api.ToggleDownloadsResponse
-	toggleErr      error
-	refreshStatus  *api.AdminDownloadsStatus
+	downloads       *api.DownloadsResponse
+	downloadsErr    error
+	lastDownloadsID int64
+	adminStatus     *api.AdminDownloadsStatus
+	adminStatusErr  error
+	toggleResponse  *api.ToggleDownloadsResponse
+	toggleErr       error
+	refreshStatus   *api.AdminDownloadsStatus
 
 	issueCalls     int
 	profileCalls   int
@@ -132,6 +133,25 @@ type fakeAPI struct {
 	setMaintenanceCalls     int
 	lastMaintenanceActor    int64
 	lastMaintenanceEnabled  bool
+
+	openCampaigns            *api.TelegramOpenCampaignsResponse
+	openCampaignsErr         error
+	openCampaignCalls        int
+	lastOpenCampaignTelegram int64
+	campaignDetails          map[int64]*api.TelegramApplicationCampaignResponse
+	campaignDetailsErr       error
+	campaignDetailCalls      int
+	lastCampaignDetailID     int64
+	lastCampaignDetailUser   int64
+	submitApplication        *api.TelegramApplicationSubmitResponse
+	submitApplicationErr     error
+	submitApplicationCalls   int
+	lastSubmitRequest        api.TelegramApplicationSubmitRequest
+	withdrawApplication      *api.TelegramApplicationSubmitResponse
+	withdrawApplicationErr   error
+	withdrawApplicationCalls int
+	lastWithdrawID           int64
+	lastWithdrawTelegram     int64
 }
 
 func (f *fakeAPI) IssueCode(_ context.Context, request api.IssueCodeRequest) (*api.IssueCodeResponse, error) {
@@ -146,9 +166,54 @@ func (f *fakeAPI) GetUserByTelegramID(_ context.Context, telegramID int64) (*api
 	return f.profile, f.profileErr
 }
 
-func (f *fakeAPI) GetDownloads(_ context.Context) (*api.DownloadsResponse, error) {
+func (f *fakeAPI) GetDownloads(_ context.Context, telegramID int64) (*api.DownloadsResponse, error) {
 	f.downloadCalls++
+	f.lastDownloadsID = telegramID
 	return f.downloads, f.downloadsErr
+}
+
+func (f *fakeAPI) GetOpenCampaigns(
+	_ context.Context,
+	telegramID int64,
+) (*api.TelegramOpenCampaignsResponse, error) {
+	f.openCampaignCalls++
+	f.lastOpenCampaignTelegram = telegramID
+	return f.openCampaigns, f.openCampaignsErr
+}
+
+func (f *fakeAPI) GetCampaignDetails(
+	_ context.Context,
+	campaignID, telegramID int64,
+) (*api.TelegramApplicationCampaignResponse, error) {
+	f.campaignDetailCalls++
+	f.lastCampaignDetailID = campaignID
+	f.lastCampaignDetailUser = telegramID
+	if f.campaignDetailsErr != nil {
+		return nil, f.campaignDetailsErr
+	}
+	if f.campaignDetails != nil {
+		return f.campaignDetails[campaignID], nil
+	}
+	return nil, nil
+}
+
+func (f *fakeAPI) SubmitApplication(
+	_ context.Context,
+	request api.TelegramApplicationSubmitRequest,
+) (*api.TelegramApplicationSubmitResponse, error) {
+	f.submitApplicationCalls++
+	f.lastSubmitRequest = request
+	return f.submitApplication, f.submitApplicationErr
+}
+
+func (f *fakeAPI) WithdrawApplication(
+	_ context.Context,
+	applicationID, telegramID int64,
+) (*api.TelegramApplicationSubmitResponse, error) {
+	f.withdrawApplicationCalls++
+	f.lastWithdrawID = applicationID
+	f.lastWithdrawTelegram = telegramID
+	return f.withdrawApplication, f.withdrawApplicationErr
 }
 
 func (f *fakeAPI) GetAdminDownloads(_ context.Context, actorTelegramID int64) (*api.AdminDownloadsStatus, error) {
@@ -532,12 +597,18 @@ type observedAdminEvent struct {
 	result string
 }
 
+type observedApplicationEvent struct {
+	action string
+	result string
+}
+
 type fakeObserver struct {
-	events        []observedCommand
-	views         []string
-	supportEvents []observedSupportEvent
-	adminEvents   []observedAdminEvent
-	fsmActive     int
+	events            []observedCommand
+	views             []string
+	supportEvents     []observedSupportEvent
+	applicationEvents []observedApplicationEvent
+	adminEvents       []observedAdminEvent
+	fsmActive         int
 }
 
 func (f *fakeObserver) Command(command, result string) {
@@ -550,6 +621,13 @@ func (f *fakeObserver) DownloadsView(platform string) {
 
 func (f *fakeObserver) SupportEvent(action, result string) {
 	f.supportEvents = append(f.supportEvents, observedSupportEvent{action: action, result: result})
+}
+
+func (f *fakeObserver) ApplicationEvent(action, result string) {
+	f.applicationEvents = append(
+		f.applicationEvents,
+		observedApplicationEvent{action: action, result: result},
+	)
 }
 
 func (f *fakeObserver) AdminAction(action, result string) {

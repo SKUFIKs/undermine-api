@@ -244,6 +244,99 @@ func TestAdminDynamicCallbackRoutes(t *testing.T) {
 	}
 }
 
+func TestApplicationCallbackRoutesAndMetricLabels(t *testing.T) {
+	t.Parallel()
+
+	valid := []struct {
+		data   string
+		action string
+		arg    string
+		label  string
+	}{
+		{"app:list", "list", "", "list"},
+		{"app:open:7", "open", "7", "open"},
+		{"app:start:7", "start", "7", "start"},
+		{"app:ans:0:1", "ans", "0:1", "ans"},
+		{"app:tog:12:34", "tog", "12:34", "tog"},
+		{"app:done:0", "done", "0", "done"},
+		{"app:back", "back", "", "back"},
+		{"app:skip", "skip", "", "skip"},
+		{"app:cancel", "cancel", "", "cancel"},
+		{"app:submit", "submit", "", "submit"},
+		{"app:restart", "restart", "", "restart"},
+		{"app:wd_ask:55", "wd_ask", "55", "wd_ask"},
+		{"app:wd_ok:55", "wd_ok", "55", "wd_ok"},
+	}
+	for _, test := range valid {
+		route, ok := ParseCallbackRoute(test.data)
+		if !ok {
+			t.Fatalf("ParseCallbackRoute(%q) failed", test.data)
+		}
+		if route.Action != test.action || route.Arg != test.arg {
+			t.Fatalf("route(%q) = %+v", test.data, route)
+		}
+		module, action := route.MetricLabels()
+		if module != "app" || action != test.label {
+			t.Fatalf("labels(%q) = %q/%q", test.data, module, action)
+		}
+		if len(test.data) > maxCallbackDataBytes {
+			t.Fatalf("callback %q exceeds 64 bytes", test.data)
+		}
+	}
+
+	for _, data := range []string{
+		"app:open:abc",
+		"app:start:0",
+		"app:ans:0",
+		"app:ans:a:1",
+		"app:done:-1",
+		"app:wd_ok:api",
+	} {
+		route, ok := ParseCallbackRoute(data)
+		if !ok {
+			continue
+		}
+		module, action := route.MetricLabels()
+		if module != "unknown" || action != "unknown" {
+			t.Fatalf("invalid application route %q labels = %q/%q", data, module, action)
+		}
+	}
+
+	handler := handlers.New(nil, nil, discardLogger(), nil)
+	router := newCallbackRouter(handler, &fakeCallbackMessenger{}, metrics.New(), discardLogger(), nil)
+	for _, data := range []string{
+		"app:list", "app:back", "app:skip", "app:cancel", "app:submit", "app:restart",
+	} {
+		if _, ok := router.routes[data]; !ok {
+			t.Fatalf("static application route %q is not registered", data)
+		}
+	}
+	for _, data := range []string{
+		"app:open:7", "app:start:7", "app:ans:0:1", "app:tog:0:1",
+		"app:done:0", "app:wd_ask:55", "app:wd_ok:55",
+	} {
+		route, ok := ParseCallbackRoute(data)
+		if !ok {
+			t.Fatalf("ParseCallbackRoute(%q) failed", data)
+		}
+		entry, matched := router.matchApplicationRoute(route)
+		if !matched || entry.module != "app" || entry.run == nil {
+			t.Fatalf("matchApplicationRoute(%q) = %+v matched=%v", data, entry, matched)
+		}
+	}
+	for _, data := range []string{
+		"app:open:abc", "app:ans:0", "app:done:-1", "app:wd_ask:0",
+	} {
+		route, ok := ParseCallbackRoute(data)
+		if !ok {
+			continue
+		}
+		if _, matched := router.matchApplicationRoute(route); matched {
+			t.Fatalf("invalid route %q unexpectedly matched", data)
+		}
+	}
+}
+
 func TestCallbackRouterAdminBanConfirmShowsProgressBeforeWork(t *testing.T) {
 	t.Parallel()
 
@@ -532,7 +625,7 @@ func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
 	for _, command := range withoutSupport {
 		got = append(got, command.Command)
 	}
-	want := []string{"download", "servers", "profile", "settings", "unlink", "help"}
+	want := []string{"download", "apply", "servers", "profile", "settings", "unlink", "help"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands without support = %v, want %v", got, want)
 	}
@@ -542,7 +635,7 @@ func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
 	for _, command := range withSupport {
 		got = append(got, command.Command)
 	}
-	want = []string{"download", "servers", "profile", "settings", "support", "unlink", "help"}
+	want = []string{"download", "apply", "servers", "profile", "settings", "support", "unlink", "help"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands with support = %v, want %v", got, want)
 	}

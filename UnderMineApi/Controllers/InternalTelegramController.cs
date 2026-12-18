@@ -84,6 +84,7 @@ public class InternalTelegramController : ControllerBase
                 "CHALLENGE_ALREADY_USED" => StatusCodes.Status409Conflict,
                 "TELEGRAM_ALREADY_LINKED" => StatusCodes.Status409Conflict,
                 "ACCOUNT_ALREADY_LINKED" => StatusCodes.Status409Conflict,
+                "ACCOUNT_BANNED" => StatusCodes.Status403Forbidden,
                 "INVALID_REQUEST" => StatusCodes.Status400BadRequest,
                 "TELEGRAM_BOT_DISABLED" => StatusCodes.Status503ServiceUnavailable,
                 _ => StatusCodes.Status500InternalServerError
@@ -273,9 +274,19 @@ public class InternalTelegramController : ControllerBase
     /// switch never leaks URLs; returns platform list only when the catalog is enabled.
     /// </summary>
     [HttpGet("downloads")]
-    public async Task<IActionResult> GetDownloads(CancellationToken cancellationToken)
+    public async Task<IActionResult> GetDownloads(
+        [FromQuery] long? telegramId = null,
+        CancellationToken cancellationToken = default)
     {
-        return Ok(await _downloads.GetPublicCatalogAsync(cancellationToken));
+        if (telegramId is <= 0)
+        {
+            return Error(
+                StatusCodes.Status400BadRequest,
+                "INVALID_REQUEST",
+                "telegramId must be positive.");
+        }
+
+        return Ok(await _downloads.GetPublicCatalogAsync(telegramId, cancellationToken));
     }
 
     [HttpGet("admin/downloads")]

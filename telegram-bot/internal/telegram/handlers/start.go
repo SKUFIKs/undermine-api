@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"strings"
@@ -44,6 +45,7 @@ func (h *Handler) Start(ctx context.Context, _ *bot.Bot, update *models.Update) 
 }
 
 func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
+	showApply := h.shouldShowApplyEntry(ctx, message.From.ID)
 	profile, err := h.api.GetUserByTelegramID(ctx, message.From.ID)
 	if err != nil {
 		h.logAPIError(ctx, commandStart, err)
@@ -51,7 +53,7 @@ func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
 		switch {
 		case isAPIErrorCode(err, "USER_NOT_FOUND"):
 			h.sendWithKeyboard(ctx, message.Chat.ID, startUnlinkedMessage,
-				h.startKeyboard(false), commandStart, "user_error")
+				h.startKeyboard(false, showApply), commandStart, "user_error")
 		case isMaintenance(err):
 			h.send(ctx, message.Chat.ID, maintenanceMessage, commandStart, "api_error")
 		default:
@@ -73,12 +75,13 @@ func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
 			"/servers — статус серверов\n"+
 			"/profile — профиль\n"+
 			"/settings — настройка уведомлений\n"+
+			"/apply — подать заявку на участие\n"+
 			"/unlink — отвязать Telegram\n"+
 			"/help — справка",
 		escapedName(profile.RealName, profile.Username),
 	)
 
-	h.sendWithKeyboard(ctx, message.Chat.ID, text, h.startKeyboard(true), commandStart, "success")
+	h.sendWithKeyboard(ctx, message.Chat.ID, text, h.startKeyboard(true, showApply), commandStart, "success")
 }
 
 func (h *Handler) startLink(ctx context.Context, message *models.Message, payload string) {
@@ -122,6 +125,25 @@ func (h *Handler) startLink(ctx context.Context, message *models.Message, payloa
 			h.send(ctx, message.Chat.ID,
 				"К аккаунту уже привязан другой Telegram.",
 				commandStart, "user_error")
+		case isAPIErrorCode(err, "ACCESS_GATE_REQUIRED"):
+			gateMessage := "Доступ к проекту ограничен."
+			var apiErr *api.APIError
+			if errors.As(err, &apiErr) && strings.TrimSpace(apiErr.Message) != "" {
+				gateMessage = apiErr.Message
+			}
+			var buttons [][]models.InlineKeyboardButton
+			if h.shouldShowApplyEntry(ctx, message.From.ID) {
+				buttons = append(buttons, []models.InlineKeyboardButton{
+					callbackButton("Подать заявку", "app:list"),
+				})
+			}
+			var keyboard *models.InlineKeyboardMarkup
+			if len(buttons) > 0 {
+				keyboard = &models.InlineKeyboardMarkup{InlineKeyboard: buttons}
+			}
+			h.sendWithKeyboard(ctx, message.Chat.ID,
+				html.EscapeString(gateMessage),
+				keyboard, commandStart, "user_error")
 		case isMaintenance(err):
 			h.send(ctx, message.Chat.ID, maintenanceMessage, commandStart, "api_error")
 		default:

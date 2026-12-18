@@ -24,6 +24,7 @@ const (
 	downloadBackLabel        = "← Выбрать другую ОС"
 	downloadButtonLabel      = "Скачать клиент"
 	downloadMirrorLabel      = "Зеркало"
+	downloadAccessGateHeader = "Доступ к проекту ограничен"
 	downloadMacOSChooserText = "UnderMine Launcher — macOS\n\n" +
 		"Выберите процессор вашего Mac:\n" +
 		"• Apple Silicon — Mac на чипах M1 / M2 / M3 / M4 (2020 и новее)\n" +
@@ -54,22 +55,22 @@ func (h *Handler) Download(ctx context.Context, _ *bot.Bot, update *models.Updat
 // HandleDownloadCallback serves dl:* callback routes.
 func (h *Handler) HandleDownloadCallback(
 	ctx context.Context,
-	_ int64,
+	userID int64,
 	action string,
 	arg string,
 ) CallbackResult {
-	result := h.downloadScreen(ctx, 0, action, arg)
+	result := h.downloadScreen(ctx, userID, action, arg)
 	result.Keyboard = h.withSupportButton(result.Keyboard)
 	return result
 }
 
 func (h *Handler) downloadScreen(
 	ctx context.Context,
-	_ int64,
+	userID int64,
 	action string,
 	arg string,
 ) CallbackResult {
-	catalog, err := h.api.GetDownloads(ctx)
+	catalog, err := h.api.GetDownloads(ctx, userID)
 	if err != nil {
 		h.logAPIError(ctx, commandDownload, err)
 		if isMaintenance(err) {
@@ -81,6 +82,24 @@ func (h *Handler) downloadScreen(
 	if catalog == nil {
 		h.logger.ErrorContext(ctx, "under mine api returned an empty download catalog")
 		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
+	}
+
+	if catalog.AccessGateBlocked {
+		h.observeDownloadsView("closed")
+		rows := make([][]models.InlineKeyboardButton, 0, 2)
+		if userID > 0 && h.commandAllowed(ctx, userID, commandApply) {
+			rows = append(rows, []models.InlineKeyboardButton{
+				callbackButton("Подать заявку", "app:list"),
+			})
+		}
+		rows = append(rows, []models.InlineKeyboardButton{
+			callbackButton(downloadRetryLabel, "dl:open"),
+		})
+		return CallbackResult{
+			Text:     accessGateBlockedText(catalog.DisabledMessage),
+			Keyboard: &models.InlineKeyboardMarkup{InlineKeyboard: rows},
+			Result:   "success",
+		}
 	}
 
 	if !catalog.Enabled {
@@ -319,6 +338,14 @@ func disabledDownloadText(message string) string {
 		body = downloadDefaultMessage
 	}
 	return downloadDisabledHeader + "\n\n" + html.EscapeString(body)
+}
+
+func accessGateBlockedText(message string) string {
+	body := strings.TrimSpace(message)
+	if body == "" {
+		body = "Доступ к проекту ограничен."
+	}
+	return downloadAccessGateHeader + "\n\n" + html.EscapeString(body)
 }
 
 func downloadPlatformHeader(platform string) string {

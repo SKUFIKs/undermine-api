@@ -1,9 +1,11 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using UnderMineApi.DTOs;
 using UnderMineApi.Extensions;
 using UnderMineApi.Services;
+using UnderMineApi.Services.Interfaces;
 
 namespace UnderMineApi.Controllers;
 
@@ -18,10 +20,14 @@ namespace UnderMineApi.Controllers;
 public class CleanBuildArchivesController : ControllerBase
 {
     private readonly CleanBuildArchiveService _archives;
+    private readonly IAccessGateService? _accessGate;
 
-    public CleanBuildArchivesController(CleanBuildArchiveService archives)
+    public CleanBuildArchivesController(
+        CleanBuildArchiveService archives,
+        IAccessGateService? accessGate = null)
     {
         _archives = archives;
+        _accessGate = accessGate;
     }
 
     [HttpGet("servers/clean-archives")]
@@ -29,6 +35,10 @@ public class CleanBuildArchivesController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> List(CancellationToken cancellationToken = default)
     {
+        var blocked = await CheckAccessGateAsync(cancellationToken);
+        if (blocked != null)
+            return blocked;
+
         var archives = await _archives.ListActiveAsync(cancellationToken);
         Response.Headers.CacheControl = "no-store";
         return Ok(archives.Select(ToPublicDto));
@@ -39,6 +49,10 @@ public class CleanBuildArchivesController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Get(long id, CancellationToken cancellationToken = default)
     {
+        var blocked = await CheckAccessGateAsync(cancellationToken);
+        if (blocked != null)
+            return blocked;
+
         var archive = await _archives.GetActiveAsync(id, cancellationToken);
         if (archive == null)
             return NotFound(new { Error = "SERVER_NOT_FOUND" });
@@ -57,6 +71,10 @@ public class CleanBuildArchivesController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Download(long id, CancellationToken cancellationToken = default)
     {
+        var blocked = await CheckAccessGateAsync(cancellationToken);
+        if (blocked != null)
+            return blocked;
+
         try
         {
             var download = await _archives.PrepareDownloadAsync(id, cancellationToken);
@@ -101,5 +119,34 @@ public class CleanBuildArchivesController : ControllerBase
             return $"{Request.Scheme}://{Request.Host}{Request.PathBase}{path}";
 
         return path;
+    }
+
+    private async Task<IActionResult?> CheckAccessGateAsync(CancellationToken cancellationToken)
+    {
+        if (_accessGate == null || !_accessGate.IsEnabled || !_accessGate.ProtectCleanArchives)
+            return null;
+
+        long? userId = null;
+        if (User?.Identity?.IsAuthenticated == true)
+        {
+            var raw = User.FindFirst("UserId")?.Value
+                      ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (long.TryParse(raw, out var parsed) && parsed > 0)
+                userId = parsed;
+        }
+
+        var result = await _accessGate.CheckAsync(userId, null, cancellationToken);
+        if (result.Allowed)
+            return null;
+
+        Response.Headers.CacheControl = "no-store";
+        return StatusCode(StatusCodes.Status403Forbidden, new
+        {
+            status = StatusCodes.Status403Forbidden,
+            error = result.ErrorCode ?? "ACCESS_GATE_REQUIRED",
+            message = result.Message ?? _accessGate.Message,
+            reason = result.BanReason,
+            expires_at = result.BanExpiresAt
+        });
     }
 }

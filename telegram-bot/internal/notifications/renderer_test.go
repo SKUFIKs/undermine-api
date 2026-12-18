@@ -87,12 +87,12 @@ func TestRenderer_AllTemplatesEscapeFields(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
-			if strings.Contains(text, "<script>") || strings.Contains(text, "<b>alert") {
-				t.Fatalf("raw HTML leaked into message: %s", text)
+			if strings.Contains(text.Text, "<script>") || strings.Contains(text.Text, "<b>alert") {
+				t.Fatalf("raw HTML leaked into message: %s", text.Text)
 			}
 			for _, want := range test.want {
-				if !strings.Contains(text, want) {
-					t.Fatalf("message missing %q: %s", want, text)
+				if !strings.Contains(text.Text, want) {
+					t.Fatalf("message missing %q: %s", want, text.Text)
 				}
 			}
 		})
@@ -110,11 +110,11 @@ func TestRenderer_TruncatesLongFieldsAndRejectsUnknownOrMalformed(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
-	if utf8.RuneCountInString(text) > maxTelegramMessageRunes {
-		t.Fatalf("message exceeds Telegram limit: %d", utf8.RuneCountInString(text))
+	if utf8.RuneCountInString(text.Text) > maxTelegramMessageRunes {
+		t.Fatalf("message exceeds Telegram limit: %d", utf8.RuneCountInString(text.Text))
 	}
-	if strings.Count(text, "&lt;") > 301 {
-		t.Fatalf("reason was not truncated before escaping: %d entities", strings.Count(text, "&lt;"))
+	if strings.Count(text.Text, "&lt;") > 301 {
+		t.Fatalf("reason was not truncated before escaping: %d entities", strings.Count(text.Text, "&lt;"))
 	}
 
 	longReply, _ := json.Marshal(map[string]any{
@@ -128,11 +128,11 @@ func TestRenderer_TruncatesLongFieldsAndRejectsUnknownOrMalformed(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Render report.reply: %v", err)
 	}
-	if utf8.RuneCountInString(replyText) > maxTelegramMessageRunes {
-		t.Fatalf("reply message exceeds Telegram limit: %d", utf8.RuneCountInString(replyText))
+	if utf8.RuneCountInString(replyText.Text) > maxTelegramMessageRunes {
+		t.Fatalf("reply message exceeds Telegram limit: %d", utf8.RuneCountInString(replyText.Text))
 	}
-	if strings.Count(replyText, "&lt;") > 2001 {
-		t.Fatalf("reply was not truncated before escaping: %d entities", strings.Count(replyText, "&lt;"))
+	if strings.Count(replyText.Text, "&lt;") > 2001 {
+		t.Fatalf("reply was not truncated before escaping: %d entities", strings.Count(replyText.Text, "&lt;"))
 	}
 
 	if _, err := (HTMLRenderer{}).Render("unknown.event", json.RawMessage(`{}`)); !errors.Is(err, ErrUnknownEventType) {

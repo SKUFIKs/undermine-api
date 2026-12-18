@@ -19,7 +19,12 @@ type SendOutcome struct {
 
 // Sender delivers one HTML message to a Telegram chat.
 type Sender interface {
-	Send(ctx context.Context, chatID int64, text string) SendOutcome
+	Send(
+		ctx context.Context,
+		chatID int64,
+		text string,
+		replyMarkup *models.InlineKeyboardMarkup,
+	) SendOutcome
 }
 
 // TelegramSender wraps the Telegram Bot API client without starting long polling.
@@ -38,16 +43,25 @@ func NewTelegramSender(token string, options ...bot.Option) (*TelegramSender, er
 	return &TelegramSender{bot: client, token: token}, nil
 }
 
-func (s *TelegramSender) Send(ctx context.Context, chatID int64, text string) SendOutcome {
+func (s *TelegramSender) Send(
+	ctx context.Context,
+	chatID int64,
+	text string,
+	replyMarkup *models.InlineKeyboardMarkup,
+) SendOutcome {
 	if s == nil || s.bot == nil {
 		return SendOutcome{Outcome: "retry", ErrorCode: "telegram_network"}
 	}
 
-	_, err := s.bot.SendMessage(ctx, &bot.SendMessageParams{
+	params := &bot.SendMessageParams{
 		ChatID:    chatID,
 		Text:      text,
 		ParseMode: models.ParseModeHTML,
-	})
+	}
+	if replyMarkup != nil {
+		params.ReplyMarkup = replyMarkup
+	}
+	_, err := s.bot.SendMessage(ctx, params)
 	if err == nil {
 		return SendOutcome{Outcome: "sent"}
 	}

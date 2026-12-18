@@ -233,6 +233,8 @@ func commandKeyForCallback(data string) string {
 		return "unlink"
 	case "sup":
 		return "support"
+	case "app":
+		return "apply"
 	case "adm":
 		switch route.Action {
 		case "rep":

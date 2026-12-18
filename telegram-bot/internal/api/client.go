@@ -94,14 +94,72 @@ func (c *Client) GetUserByTelegramID(ctx context.Context, telegramID int64) (*Us
 	return &response, nil
 }
 
-// GetDownloads returns the public client download catalog.
-func (c *Client) GetDownloads(ctx context.Context) (*DownloadsResponse, error) {
+// GetDownloads returns the public client download catalog for one Telegram account.
+func (c *Client) GetDownloads(ctx context.Context, telegramID int64) (*DownloadsResponse, error) {
 	var response DownloadsResponse
+	path := "/api/internal/v1/telegram/downloads?telegramId=" + strconv.FormatInt(telegramID, 10)
 	if err := c.do(ctx, http.MethodGet, "get_downloads",
-		"/api/internal/v1/telegram/downloads", nil, &response); err != nil {
+		path, nil, &response); err != nil {
 		return nil, fmt.Errorf("get downloads: %w", err)
 	}
 
+	return &response, nil
+}
+
+// GetOpenCampaigns returns currently open recruitment campaigns for a Telegram account.
+func (c *Client) GetOpenCampaigns(
+	ctx context.Context,
+	telegramID int64,
+) (*TelegramOpenCampaignsResponse, error) {
+	var response TelegramOpenCampaignsResponse
+	path := "/api/internal/v1/telegram/applications/open?telegramId=" +
+		strconv.FormatInt(telegramID, 10)
+	if err := c.do(ctx, http.MethodGet, "get_open_campaigns", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get open campaigns: %w", err)
+	}
+	return &response, nil
+}
+
+// GetCampaignDetails returns one campaign with its active questions and player status.
+func (c *Client) GetCampaignDetails(
+	ctx context.Context,
+	campaignID, telegramID int64,
+) (*TelegramApplicationCampaignResponse, error) {
+	var response TelegramApplicationCampaignResponse
+	path := "/api/internal/v1/telegram/applications/campaigns/" +
+		strconv.FormatInt(campaignID, 10) +
+		"?telegramId=" + strconv.FormatInt(telegramID, 10)
+	if err := c.do(ctx, http.MethodGet, "get_campaign_details", path, nil, &response); err != nil {
+		return nil, fmt.Errorf("get campaign details: %w", err)
+	}
+	return &response, nil
+}
+
+// SubmitApplication creates one recruitment application.
+func (c *Client) SubmitApplication(
+	ctx context.Context,
+	request TelegramApplicationSubmitRequest,
+) (*TelegramApplicationSubmitResponse, error) {
+	var response TelegramApplicationSubmitResponse
+	if err := c.do(ctx, http.MethodPost, "submit_application",
+		"/api/internal/v1/telegram/applications", request, &response); err != nil {
+		return nil, fmt.Errorf("submit application: %w", err)
+	}
+	return &response, nil
+}
+
+// WithdrawApplication withdraws an active application owned by the Telegram account.
+func (c *Client) WithdrawApplication(
+	ctx context.Context,
+	applicationID, telegramID int64,
+) (*TelegramApplicationSubmitResponse, error) {
+	var response TelegramApplicationSubmitResponse
+	path := "/api/internal/v1/telegram/applications/" +
+		strconv.FormatInt(applicationID, 10) + "/withdraw"
+	request := TelegramApplicationWithdrawRequest{TelegramID: telegramID}
+	if err := c.do(ctx, http.MethodPost, "withdraw_application", path, request, &response); err != nil {
+		return nil, fmt.Errorf("withdraw application: %w", err)
+	}
 	return &response, nil
 }
 

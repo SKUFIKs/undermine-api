@@ -28,6 +28,7 @@ func TestGroupChatsIgnorePrivateOnlyCommands(t *testing.T) {
 	}{
 		{"start", func() { handler.Start(ctx, nil, update("/start")) }},
 		{"download", func() { handler.Download(ctx, nil, update("/download")) }},
+		{"apply", func() { handler.Apply(ctx, nil, update("/apply")) }},
 		{"support", func() { handler.Support(ctx, nil, update("/support")) }},
 		{"profile", func() { handler.Profile(ctx, nil, update("/profile")) }},
 		{"settings", func() { handler.Settings(ctx, nil, update("/settings")) }},
@@ -50,6 +51,7 @@ func TestGroupChatsIgnorePrivateOnlyCommands(t *testing.T) {
 		t.Fatalf("group commands produced messages: %+v", messenger.messages)
 	}
 	if apiClient.profileCalls != 0 || apiClient.downloadCalls != 0 || apiClient.serversCalls != 0 ||
+		apiClient.openCampaignCalls != 0 ||
 		apiClient.adminCalls != 0 || apiClient.adminSearchCalls != 0 || apiClient.adminMeCalls != 0 ||
 		apiClient.lastAdminActor != 0 {
 		t.Fatalf("group commands called API: %+v", apiClient)
