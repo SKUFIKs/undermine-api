@@ -57,6 +57,9 @@
                     <li><a href="#" data-page="reports">
                         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="12" y1="9" x2="12.01" y2="9"/></svg>
                         <span class="nav-txt">Reports</span></a></li>
+                    <li><a href="#" data-page="applications">
+                        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>
+                        <span class="nav-txt">Applications</span></a></li>
                     <li><a href="#" data-page="activity">
                         <svg class="nav-ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
                         <span class="nav-txt">Activity</span></a></li>
@@ -439,6 +442,151 @@
                             <button id="reports-prev" class="btn btn-sm" disabled>Previous</button>
                             <span id="reports-page-info" class="muted">Page 1</span>
                             <button id="reports-next" class="btn btn-sm" disabled>Next</button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Applications / Access Gate -->
+                <section id="page-applications" class="page">
+                    <div class="page-head">
+                        <div>
+                            <h2>Applications</h2>
+                            <p class="page-sub">Recruitment campaigns, player applications and Access Gate grants</p>
+                        </div>
+                        <div class="page-actions">
+                            <button id="applications-refresh-btn" class="btn">Refresh</button>
+                        </div>
+                    </div>
+
+                    <div class="mp-tabs applications-tabs" role="tablist">
+                        <button type="button" class="mp-tab active" data-action="applications-tab" data-tab="campaigns">Campaigns &amp; questions</button>
+                        <button type="button" class="mp-tab" data-action="applications-tab" data-tab="submissions">Applications</button>
+                        <button type="button" class="mp-tab" data-action="applications-tab" data-tab="access">Access / Whitelist</button>
+                    </div>
+
+                    <div id="applications-panel-campaigns" class="mp-panel">
+                        <div class="section-toolbar">
+                            <span class="muted">Campaigns control when and how players can apply for access.</span>
+                            <button id="add-application-campaign-btn" class="btn btn-primary">+ Add campaign</button>
+                        </div>
+                        <div class="table-card">
+                            <table id="application-campaigns-table">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Campaign</th>
+                                        <th>Status</th>
+                                        <th>Questions</th>
+                                        <th>Applications</th>
+                                        <th>Grants access</th>
+                                        <th>Updated</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div id="applications-panel-submissions" class="mp-panel" hidden>
+                        <div class="table-card">
+                            <div class="activity-toolbar applications-toolbar">
+                                <div class="search-bar activity-search">
+                                    <input type="text" id="applications-search" placeholder="Search player, campaign or Telegram ID...">
+                                </div>
+                                <select id="applications-campaign-filter" class="activity-select">
+                                    <option value="">All campaigns</option>
+                                </select>
+                                <select id="applications-status-filter" class="activity-select">
+                                    <option value="">All statuses</option>
+                                    <option value="pending">Pending</option>
+                                    <option value="in_review">In review</option>
+                                    <option value="approved">Approved</option>
+                                    <option value="rejected">Rejected</option>
+                                    <option value="withdrawn">Withdrawn</option>
+                                </select>
+                                <button id="applications-export-btn" class="btn">Export CSV</button>
+                            </div>
+                            <table id="applications-table">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Player</th>
+                                        <th>Campaign</th>
+                                        <th>Status</th>
+                                        <th>Created</th>
+                                        <th>Reviewed</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+                            </table>
+                            <div class="table-pager">
+                                <button id="applications-prev" class="btn btn-sm" disabled>Previous</button>
+                                <span id="applications-page-info" class="muted">Page 1</span>
+                                <button id="applications-next" class="btn btn-sm" disabled>Next</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="applications-panel-access" class="mp-panel" hidden>
+                        <div id="access-gate-settings-group" class="settings-group">
+                            <h3>Access Gate</h3>
+                            <p class="hint">Only administrators can change these switches. Admin and moderator roles bypass the gate automatically.</p>
+                            <div class="settings-checks">
+                                <label class="check-inline"><input type="checkbox" id="access-gate-enabled"> Enabled</label>
+                                <label class="check-inline"><input type="checkbox" id="access-gate-protect-downloads"> Protect bot downloads</label>
+                                <label class="check-inline"><input type="checkbox" id="access-gate-protect-clean-archives"> Protect clean archives</label>
+                            </div>
+                            <div class="downloads-setting-field">
+                                <label for="access-gate-message">Access Gate message (max 1000 characters)</label>
+                                <textarea id="access-gate-message" maxlength="1000" rows="3"></textarea>
+                            </div>
+                            <div class="downloads-settings-actions">
+                                <button id="access-gate-save-btn" class="btn btn-primary">Save Access Gate</button>
+                            </div>
+                        </div>
+
+                        <div class="section-toolbar">
+                            <span class="muted">Manual and campaign-issued access grants. Revocation takes effect immediately.</span>
+                            <button id="add-access-grant-btn" class="btn btn-primary">+ Add grant</button>
+                        </div>
+                        <div class="table-card">
+                            <div class="activity-toolbar applications-grants-toolbar">
+                                <div class="search-bar activity-search">
+                                    <input type="text" id="access-grants-search" placeholder="Search user, campaign or ID...">
+                                </div>
+                                <select id="access-grants-status-filter" class="activity-select">
+                                    <option value="">All states</option>
+                                    <option value="active">Active</option>
+                                    <option value="expired">Expired</option>
+                                    <option value="revoked">Revoked</option>
+                                </select>
+                                <select id="access-grants-source-filter" class="activity-select">
+                                    <option value="">All sources</option>
+                                    <option value="manual">Manual</option>
+                                    <option value="campaign">Campaign</option>
+                                </select>
+                            </div>
+                            <table id="access-grants-table">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Identity</th>
+                                        <th>Source</th>
+                                        <th>Granted by</th>
+                                        <th>Expires</th>
+                                        <th>State</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+                            </table>
+                            <div class="table-pager">
+                                <button id="access-grants-prev" class="btn btn-sm" disabled>Previous</button>
+                                <span id="access-grants-page-info" class="muted">Page 1</span>
+                                <button id="access-grants-next" class="btn btn-sm" disabled>Next</button>
+                            </div>
                         </div>
                     </div>
                 </section>

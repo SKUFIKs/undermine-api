@@ -21,6 +21,7 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
     private readonly IOptions<TelegramBotOptions> _options;
     private readonly IUserService _userService;
     private readonly IUserAccessService? _access;
+    private readonly IAccessGateService? _accessGate;
     private readonly ILogger<TelegramVerificationService> _logger;
 
     public TelegramVerificationService(
@@ -28,13 +29,15 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
         IOptions<TelegramBotOptions> options,
         IUserService userService,
         ILogger<TelegramVerificationService> logger,
-        IUserAccessService? access = null)
+        IUserAccessService? access = null,
+        IAccessGateService? accessGate = null)
     {
         _context = context;
         _options = options;
         _userService = userService;
         _logger = logger;
         _access = access;
+        _accessGate = accessGate;
     }
 
     private TelegramBotOptions Options => _options.Value;
@@ -266,6 +269,18 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
                 "ACCOUNT_ALREADY_LINKED", "This account already has a linked Telegram account.");
         }
 
+        if (_accessGate != null)
+        {
+            var gate = await _accessGate.CheckAsync(user.Id, telegramId, cancellationToken);
+            if (!gate.Allowed)
+            {
+                AppMetrics.TelegramVerification("issue_code", "error");
+                return TelegramIssueCodeResult.Fail(
+                    gate.ErrorCode ?? "ACCESS_GATE_REQUIRED",
+                    gate.Message ?? _accessGate.Message);
+            }
+        }
+
         var code = TelegramVerificationTokens.GenerateCode();
         var codeExpiresAt = now.AddMinutes(Math.Max(1, Options.CodeTtlMinutes));
 
@@ -402,6 +417,18 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
         var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var pendingTelegramId = verification.PendingTelegramId.Value;
 
+        if (_accessGate != null)
+        {
+            var gate = await _accessGate.CheckAsync(user.Id, pendingTelegramId, cancellationToken);
+            if (!gate.Allowed)
+            {
+                AppMetrics.TelegramVerification("confirm", "error");
+                return TelegramConfirmResult.Fail(
+                    gate.ErrorCode ?? "ACCESS_GATE_REQUIRED",
+                    gate.Message ?? _accessGate.Message);
+            }
+        }
+
         await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
 
         // Claim the challenge atomically. Two simultaneous confirmations cannot both proceed.
@@ -443,6 +470,14 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
         user.TelegramUsername = verification.PendingTelegramUsername;
         user.TelegramLinkedAt = nowUnix;
         user.IsTelegramVerified = true;
+
+        if (_accessGate != null)
+        {
+            await _accessGate.AttachTelegramIdentityAsync(
+                user.Id,
+                pendingTelegramId,
+                cancellationToken);
+        }
 
         var prefs = await _context.TelegramNotificationPrefs
             .FirstOrDefaultAsync(p => p.UserId == user.Id, cancellationToken);

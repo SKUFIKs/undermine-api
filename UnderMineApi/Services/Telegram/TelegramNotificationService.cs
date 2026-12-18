@@ -358,6 +358,129 @@ public sealed class TelegramNotificationService
             cancellationToken);
     }
 
+    public async Task<bool> NotifyApplicationSubmittedAsync(
+        RecruitmentApplication application,
+        ApplicationCampaign campaign,
+        string? username,
+        CancellationToken cancellationToken = default)
+    {
+        return await EnqueueAdminNotificationAsync(
+            TelegramNotificationEventTypes.ApplicationSubmitted,
+            Permissions.ApplicationsView,
+            payload: new
+            {
+                applicationId = application.Id,
+                campaignId = campaign.Id,
+                campaignTitle = campaign.Title,
+                telegramId = application.TelegramId,
+                telegramUsername = application.TelegramUsername,
+                username
+            },
+            dedupBaseKey: $"application.submitted:{application.Id}",
+            cancellationToken);
+    }
+
+    public async Task<TelegramUserNotificationResult> NotifyApplicationApprovedAsync(
+        RecruitmentApplication application,
+        ApplicationCampaign campaign,
+        CancellationToken cancellationToken = default)
+    {
+        return await EnqueueApplicationUserNotificationAsync(
+            application,
+            TelegramNotificationEventTypes.ApplicationApproved,
+            payload: new
+            {
+                applicationId = application.Id,
+                campaignId = campaign.Id,
+                campaignTitle = campaign.Title,
+                grantsAccess = campaign.GrantsAccess,
+                approvedMessage = campaign.ApprovedMessage
+            },
+            dedupKey: $"application.approved:{application.Id}",
+            cancellationToken);
+    }
+
+    public async Task<TelegramUserNotificationResult> NotifyApplicationRejectedAsync(
+        RecruitmentApplication application,
+        ApplicationCampaign campaign,
+        CancellationToken cancellationToken = default)
+    {
+        return await EnqueueApplicationUserNotificationAsync(
+            application,
+            TelegramNotificationEventTypes.ApplicationRejected,
+            payload: new
+            {
+                applicationId = application.Id,
+                campaignId = campaign.Id,
+                campaignTitle = campaign.Title,
+                rejectedMessage = campaign.RejectedMessage,
+                decisionComment = application.DecisionComment,
+                allowResubmit = campaign.AllowResubmitAfterReject,
+                resubmitCooldownHours = campaign.ResubmitCooldownHours
+            },
+            dedupKey: $"application.rejected:{application.Id}",
+            cancellationToken);
+    }
+
+    private async Task<TelegramUserNotificationResult> EnqueueApplicationUserNotificationAsync(
+        RecruitmentApplication application,
+        string eventType,
+        object payload,
+        string dedupKey,
+        CancellationToken cancellationToken)
+    {
+        if (!Enabled)
+            return TelegramUserNotificationResult.NotQueued("telegram_disabled");
+
+        try
+        {
+            UserAccount? user = null;
+            if (application.UserId.HasValue)
+            {
+                user = await _context.McAuthAccounts
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(u => u.Id == application.UserId.Value, cancellationToken);
+            }
+
+            user ??= await _context.McAuthAccounts
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.TelegramId == application.TelegramId, cancellationToken);
+
+            if (user != null)
+            {
+                var prefs = await _context.TelegramNotificationPrefs
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.UserId == user.Id, cancellationToken);
+                if (prefs?.IsBotBlocked == true)
+                    return TelegramUserNotificationResult.NotQueued("bot_blocked");
+            }
+
+            if (application.TelegramId <= 0)
+                return TelegramUserNotificationResult.NotQueued("telegram_not_linked");
+
+            var notification = CreateNotification(
+                eventType,
+                user?.Id,
+                application.TelegramId,
+                payload,
+                NormalizeDedupKey(dedupKey));
+
+            var inserted = await InsertNotificationAsync(notification, cancellationToken);
+            return inserted
+                ? TelegramUserNotificationResult.QueuedResult
+                : TelegramUserNotificationResult.NotQueued("duplicate");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to enqueue application notification");
+            return TelegramUserNotificationResult.NotQueued("error");
+        }
+    }
+
     private async Task<TelegramUserNotificationResult> NotifyReportUserAsync(
         ClientReport report,
         string eventType,

@@ -21,6 +21,10 @@ namespace UnderMineApi.Services
         public virtual string ClientDownloadsDisabledMessage { get; set; } =
             ClientDownloadDefaults.DefaultDisabledMessage;
         public virtual List<ClientDownloadArtifact> CachedDownloadArtifacts { get; set; } = new();
+        public virtual bool AccessGateEnabled { get; set; }
+        public virtual bool AccessGateProtectDownloads { get; set; } = true;
+        public virtual bool AccessGateProtectCleanArchives { get; set; } = true;
+        public virtual string AccessGateMessage { get; set; } = AccessGateDefaults.DefaultMessage;
         public ConfigCacheService(IServiceScopeFactory scopeFactory, ILogger<ConfigCacheService> logger, IConnectionMultiplexer? redis = null)
         {
             _scopeFactory = scopeFactory;
@@ -58,6 +62,15 @@ namespace UnderMineApi.Services
                     ClientDownloadsDisabledMessage =
                         settings.FirstOrDefault(s => s.Key == ClientDownloadDefaults.DisabledMessageSettingKey)?.Value
                         ?? ClientDownloadDefaults.DefaultDisabledMessage;
+                    AccessGateEnabled = ReadSettingBool(
+                        settings, AccessGateDefaults.EnabledSettingKey, defaultValue: false);
+                    AccessGateProtectDownloads = ReadSettingBool(
+                        settings, AccessGateDefaults.ProtectDownloadsSettingKey, defaultValue: true);
+                    AccessGateProtectCleanArchives = ReadSettingBool(
+                        settings, AccessGateDefaults.ProtectCleanArchivesSettingKey, defaultValue: true);
+                    AccessGateMessage =
+                        settings.FirstOrDefault(s => s.Key == AccessGateDefaults.MessageSettingKey)?.Value
+                        ?? AccessGateDefaults.DefaultMessage;
                     CachedDownloadArtifacts = await dbContext.ClientDownloadArtifacts
                         .AsNoTracking()
                         .OrderBy(a => a.SortOrder)
@@ -71,11 +84,12 @@ namespace UnderMineApi.Services
                     IsApiLocked = maintenanceValue;
 
                     _logger.LogDebug(
-                        "Config cache refreshed. Servers: {ServersCount}, Maintenance: {IsMaintenance}, Downloads: {DownloadsEnabled} ({DownloadArtifactsCount} artifacts)",
+                        "Config cache refreshed. Servers: {ServersCount}, Maintenance: {IsMaintenance}, Downloads: {DownloadsEnabled} ({DownloadArtifactsCount} artifacts), AccessGate: {AccessGateEnabled}",
                         CachedServers.Count,
                         maintenanceValue,
                         ClientDownloadsEnabled,
-                        CachedDownloadArtifacts.Count);
+                        CachedDownloadArtifacts.Count,
+                        AccessGateEnabled);
 
                     // Update Redis cache (for other instances)
                     if (_redis != null)

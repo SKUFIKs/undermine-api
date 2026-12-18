@@ -5,6 +5,7 @@ public sealed class ClientDownloadsDto
 {
     public bool Enabled { get; set; }
     public string DisabledMessage { get; set; } = string.Empty;
+    public bool AccessGateBlocked { get; set; }
     public List<ClientDownloadPlatformDto> Platforms { get; set; } = new();
 }
 

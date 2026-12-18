@@ -30,6 +30,9 @@ public sealed class TelegramBotCommandPolicyService
             "download", "/download", "Download client",
             "Open the launcher download catalog."),
         new TelegramBotCommandDescriptor(
+            "apply", "/apply", "Apply for access",
+            "Submit an application to an open recruitment campaign."),
+        new TelegramBotCommandDescriptor(
             "servers", "/servers", "Servers status",
             "Show active game servers and their online status (works in groups)."),
         new TelegramBotCommandDescriptor(

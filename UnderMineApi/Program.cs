@@ -187,6 +187,9 @@ try
     builder.Services.AddScoped<TelegramNotificationService>();
     builder.Services.AddScoped<TelegramAdminAccessService>();
     builder.Services.AddScoped<TelegramBotCommandPolicyService>();
+    builder.Services.AddScoped<IAccessGateService, AccessGateService>();
+    builder.Services.AddScoped<ApplicationCampaignService>();
+    builder.Services.AddScoped<ApplicationService>();
     builder.Services.AddScoped<MaintenanceService>();
     builder.Services.AddSingleton<ServerAlertState>();
     builder.Services.AddScoped<InternalBotAuthFilter>();
@@ -467,6 +470,14 @@ try
             var logger = services.GetRequiredService<ILogger<Program>>();
             logger.LogError(ex, "Failed to bootstrap the default admin account");
         }
+    }
+
+    // Load security-sensitive switches (notably Access Gate) before accepting traffic. The
+    // background refresher starts too late for a fail-closed decision on the very first request.
+    using (var scope = app.Services.CreateScope())
+    {
+        var cache = scope.ServiceProvider.GetRequiredService<ConfigCacheService>();
+        await cache.RefreshCacheAsync();
     }
 
     if (multiplexer != null)

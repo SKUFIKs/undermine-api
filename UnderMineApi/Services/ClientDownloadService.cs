@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using UnderMineApi.Data;
 using UnderMineApi.DTOs;
 using UnderMineApi.Models;
+using UnderMineApi.Services.Interfaces;
 
 namespace UnderMineApi.Services;
 
@@ -31,6 +32,7 @@ public class ClientDownloadService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IHostEnvironment _environment;
     private readonly ILogger<ClientDownloadService> _logger;
+    private readonly IAccessGateService? _accessGate;
 
     public ClientDownloadService(
         AppDbContext context,
@@ -39,7 +41,8 @@ public class ClientDownloadService
         AdminAuditService audit,
         IHttpClientFactory httpClientFactory,
         IHostEnvironment environment,
-        ILogger<ClientDownloadService> logger)
+        ILogger<ClientDownloadService> logger,
+        IAccessGateService? accessGate = null)
     {
         _context = context;
         _s3 = s3;
@@ -48,10 +51,33 @@ public class ClientDownloadService
         _httpClientFactory = httpClientFactory;
         _environment = environment;
         _logger = logger;
+        _accessGate = accessGate;
     }
 
-    public async Task<ClientDownloadsDto> GetPublicCatalogAsync(CancellationToken ct = default)
+    public Task<ClientDownloadsDto> GetPublicCatalogAsync(CancellationToken ct = default) =>
+        GetPublicCatalogAsync(telegramId: null, ct);
+
+    public async Task<ClientDownloadsDto> GetPublicCatalogAsync(
+        long? telegramId,
+        CancellationToken ct = default)
     {
+        if (_accessGate is { IsEnabled: true, ProtectDownloads: true })
+        {
+            var access = await _accessGate.CheckAsync(
+                userId: null,
+                telegramId: telegramId is > 0 ? telegramId : null,
+                ct);
+            if (!access.Allowed)
+            {
+                return new ClientDownloadsDto
+                {
+                    Enabled = _cache.ClientDownloadsEnabled,
+                    DisabledMessage = _accessGate.Message,
+                    AccessGateBlocked = true
+                };
+            }
+        }
+
         var enabled = _cache.ClientDownloadsEnabled;
         var disabledMessage = string.IsNullOrWhiteSpace(_cache.ClientDownloadsDisabledMessage)
             ? ClientDownloadDefaults.DefaultDisabledMessage
@@ -60,7 +86,8 @@ public class ClientDownloadService
         var catalog = new ClientDownloadsDto
         {
             Enabled = enabled,
-            DisabledMessage = disabledMessage
+            DisabledMessage = disabledMessage,
+            AccessGateBlocked = false
         };
 
         if (!enabled)

@@ -38,6 +38,11 @@ namespace UnderMineApi.Data
         public DbSet<TelegramVerification> TelegramVerifications => Set<TelegramVerification>();
         public DbSet<TelegramNotification> TelegramNotifications => Set<TelegramNotification>();
         public DbSet<TelegramNotificationPrefs> TelegramNotificationPrefs => Set<TelegramNotificationPrefs>();
+        public DbSet<ApplicationCampaign> ApplicationCampaigns => Set<ApplicationCampaign>();
+        public DbSet<ApplicationQuestion> ApplicationQuestions => Set<ApplicationQuestion>();
+        public DbSet<RecruitmentApplication> RecruitmentApplications => Set<RecruitmentApplication>();
+        public DbSet<ApplicationAnswer> ApplicationAnswers => Set<ApplicationAnswer>();
+        public DbSet<AccessGrant> AccessGrants => Set<AccessGrant>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -248,7 +253,15 @@ namespace UnderMineApi.Data
                         Value = ClientDownloadDefaults.DefaultDisabledMessage
                     },
                     new GlobalSetting { Key = "SupportEnabled", Value = "true" },
-                    new GlobalSetting { Key = "SupportAllowDuringMaintenance", Value = "true" });
+                    new GlobalSetting { Key = "SupportAllowDuringMaintenance", Value = "true" },
+                    new GlobalSetting { Key = AccessGateDefaults.EnabledSettingKey, Value = "false" },
+                    new GlobalSetting { Key = AccessGateDefaults.ProtectDownloadsSettingKey, Value = "true" },
+                    new GlobalSetting { Key = AccessGateDefaults.ProtectCleanArchivesSettingKey, Value = "true" },
+                    new GlobalSetting
+                    {
+                        Key = AccessGateDefaults.MessageSettingKey,
+                        Value = AccessGateDefaults.DefaultMessage
+                    });
             });
 
             modelBuilder.Entity<ClientDownloadArtifact>(entity =>
@@ -487,6 +500,158 @@ namespace UnderMineApi.Data
                       .WithMany()
                       .HasForeignKey(v => v.UserId)
                       .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<ApplicationCampaign>(entity =>
+            {
+                entity.ToTable("application_campaigns", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_application_campaigns_status",
+                        "status IN ('draft', 'open', 'paused', 'closed', 'archived')");
+                });
+
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Slug).HasMaxLength(80).IsRequired();
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.Description).HasColumnType("text");
+                entity.Property(e => e.Status).HasMaxLength(16).IsRequired().HasDefaultValue(ApplicationCampaignStatuses.Draft);
+                entity.Property(e => e.GrantsAccess).HasDefaultValue(false);
+                entity.Property(e => e.RequireLinkedAccount).HasDefaultValue(false);
+                entity.Property(e => e.AllowResubmitAfterReject).HasDefaultValue(false);
+                entity.Property(e => e.ResubmitCooldownHours).HasDefaultValue(0);
+                entity.Property(e => e.WelcomeMessage).HasColumnType("text");
+                entity.Property(e => e.ApprovedMessage).HasColumnType("text");
+                entity.Property(e => e.RejectedMessage).HasColumnType("text");
+                entity.Property(e => e.CreatedBy).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.CreatedAt).IsRequired();
+                entity.Property(e => e.UpdatedAt).IsRequired();
+
+                entity.HasIndex(e => e.Slug).IsUnique();
+                entity.HasIndex(e => new { e.Status, e.UpdatedAt });
+
+                entity.HasMany(e => e.Questions)
+                      .WithOne(q => q.Campaign)
+                      .HasForeignKey(q => q.CampaignId)
+                      .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasMany(e => e.Applications)
+                      .WithOne(a => a.Campaign)
+                      .HasForeignKey(a => a.CampaignId)
+                      .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            modelBuilder.Entity<ApplicationQuestion>(entity =>
+            {
+                entity.ToTable("application_questions", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_application_questions_type",
+                        "question_type IN ('text', 'number', 'single_choice', 'multi_choice', 'confirm')");
+                    table.HasCheckConstraint("CK_application_questions_sort_order", "sort_order >= 0");
+                });
+
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Title).HasMaxLength(300).IsRequired();
+                entity.Property(e => e.HelpText).HasMaxLength(2000);
+                entity.Property(e => e.QuestionType).HasMaxLength(20).IsRequired();
+                entity.Property(e => e.ConfigJson).HasColumnType("text").IsRequired();
+                entity.Property(e => e.IsRequired).HasDefaultValue(false);
+                entity.Property(e => e.IsActive).HasDefaultValue(true);
+
+                entity.HasIndex(e => new { e.CampaignId, e.SortOrder });
+            });
+
+            modelBuilder.Entity<RecruitmentApplication>(entity =>
+            {
+                entity.ToTable("applications", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_applications_status",
+                        "status IN ('pending', 'in_review', 'approved', 'rejected', 'withdrawn')");
+                });
+
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.TelegramUsername).HasMaxLength(64);
+                entity.Property(e => e.Status).HasMaxLength(16).IsRequired().HasDefaultValue(ApplicationStatuses.Pending);
+                entity.Property(e => e.AdminNote).HasColumnType("text");
+                entity.Property(e => e.DecisionComment).HasColumnType("text");
+                entity.Property(e => e.ReviewedBy).HasMaxLength(100);
+                entity.Property(e => e.CreatedAt).IsRequired();
+
+                entity.HasIndex(e => new { e.CampaignId, e.Status });
+                entity.HasIndex(e => e.TelegramId);
+                entity.HasIndex(e => e.UserId);
+                entity.HasIndex(e => new { e.CampaignId, e.TelegramId })
+                      .IsUnique()
+                      .HasFilter("status IN ('pending', 'in_review')");
+
+                entity.HasOne(e => e.User)
+                      .WithMany()
+                      .HasForeignKey(e => e.UserId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasMany(e => e.Answers)
+                      .WithOne(a => a.Application)
+                      .HasForeignKey(a => a.ApplicationId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<ApplicationAnswer>(entity =>
+            {
+                entity.ToTable("application_answers");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.QuestionTitleSnapshot).HasMaxLength(300).IsRequired();
+                entity.Property(e => e.AnswerText).HasColumnType("text").IsRequired();
+                entity.Property(e => e.AnswerJson).HasColumnType("text").IsRequired();
+
+                entity.HasIndex(e => new { e.ApplicationId, e.SortOrder });
+                entity.HasIndex(e => e.QuestionId);
+
+                entity.HasOne(e => e.Question)
+                      .WithMany()
+                      .HasForeignKey(e => e.QuestionId)
+                      .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            modelBuilder.Entity<AccessGrant>(entity =>
+            {
+                entity.ToTable("access_grants", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_access_grants_source_type",
+                        "source_type IN ('campaign', 'manual')");
+                    table.HasCheckConstraint(
+                        "CK_access_grants_identity",
+                        "telegram_id IS NOT NULL OR user_id IS NOT NULL");
+                });
+
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.SourceType).HasMaxLength(16).IsRequired().HasDefaultValue(AccessGrantSourceTypes.Manual);
+                entity.Property(e => e.GrantedBy).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.Reason).HasMaxLength(1000);
+                entity.Property(e => e.CreatedAt).IsRequired();
+
+                entity.HasIndex(e => e.UserId);
+                entity.HasIndex(e => e.TelegramId);
+                entity.HasIndex(e => new { e.RevokedAt, e.ExpiresAt });
+                entity.HasIndex(e => e.CampaignId);
+                entity.HasIndex(e => e.ApplicationId);
+
+                entity.HasOne(e => e.User)
+                      .WithMany()
+                      .HasForeignKey(e => e.UserId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasOne(e => e.Campaign)
+                      .WithMany()
+                      .HasForeignKey(e => e.CampaignId)
+                      .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasOne(e => e.Application)
+                      .WithMany(a => a.Grants)
+                      .HasForeignKey(e => e.ApplicationId)
+                      .OnDelete(DeleteBehavior.SetNull);
             });
         }
     }

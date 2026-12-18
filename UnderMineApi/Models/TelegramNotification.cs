@@ -26,6 +26,9 @@ public static class TelegramNotificationEventTypes
     public const string ReportCreated = "report.created";
     public const string ReportStatusChanged = "report.status_changed";
     public const string ReportReply = "report.reply";
+    public const string ApplicationSubmitted = "application.submitted";
+    public const string ApplicationApproved = "application.approved";
+    public const string ApplicationRejected = "application.rejected";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -40,7 +43,10 @@ public static class TelegramNotificationEventTypes
         BuildFailed,
         ReportCreated,
         ReportStatusChanged,
-        ReportReply
+        ReportReply,
+        ApplicationSubmitted,
+        ApplicationApproved,
+        ApplicationRejected
     };
 }
 

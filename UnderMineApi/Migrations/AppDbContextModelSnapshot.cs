@@ -395,6 +395,16 @@ namespace UnderMineApi.Migrations
                         {
                             Role = "moderator",
                             Permission = "reports.manage"
+                        },
+                        new
+                        {
+                            Role = "moderator",
+                            Permission = "applications.view"
+                        },
+                        new
+                        {
+                            Role = "moderator",
+                            Permission = "applications.manage"
                         });
                 });
 
@@ -634,6 +644,82 @@ namespace UnderMineApi.Migrations
                     b.ToTable("user_ip_history", (string)null);
                 });
 
+            modelBuilder.Entity("UnderMineApi.Models.AccessGrant", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long?>("ApplicationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("application_id");
+
+                    b.Property<long?>("CampaignId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("campaign_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<string>("GrantedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("granted_by");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<string>("SourceType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("manual")
+                        .HasColumnName("source_type");
+
+                    b.Property<long?>("TelegramId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("telegram_id");
+
+                    b.Property<long?>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApplicationId");
+
+                    b.HasIndex("CampaignId");
+
+                    b.HasIndex("TelegramId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("RevokedAt", "ExpiresAt");
+
+                    b.ToTable("access_grants", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_access_grants_identity", "telegram_id IS NOT NULL OR user_id IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_access_grants_source_type", "source_type IN ('campaign', 'manual')");
+                        });
+                });
+
             modelBuilder.Entity("UnderMineApi.Models.AdminAudit", b =>
                 {
                     b.Property<long>("Id")
@@ -676,6 +762,223 @@ namespace UnderMineApi.Migrations
                     b.HasIndex("CreatedAt");
 
                     b.ToTable("admin_audits", (string)null);
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.ApplicationAnswer", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AnswerJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("answer_json");
+
+                    b.Property<string>("AnswerText")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("answer_text");
+
+                    b.Property<long>("ApplicationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("application_id");
+
+                    b.Property<long?>("QuestionId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("question_id");
+
+                    b.Property<string>("QuestionTitleSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("question_title_snapshot");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("sort_order");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuestionId");
+
+                    b.HasIndex("ApplicationId", "SortOrder");
+
+                    b.ToTable("application_answers", (string)null);
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.ApplicationCampaign", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<bool>("AllowResubmitAfterReject")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("allow_resubmit_after_reject");
+
+                    b.Property<string>("ApprovedMessage")
+                        .HasColumnType("text")
+                        .HasColumnName("approved_message");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<DateTimeOffset?>("EndsAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ends_at");
+
+                    b.Property<bool>("GrantsAccess")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("grants_access");
+
+                    b.Property<int?>("MaxApproved")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_approved");
+
+                    b.Property<string>("RejectedMessage")
+                        .HasColumnType("text")
+                        .HasColumnName("rejected_message");
+
+                    b.Property<bool>("RequireLinkedAccount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("require_linked_account");
+
+                    b.Property<int>("ResubmitCooldownHours")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("resubmit_cooldown_hours");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("slug");
+
+                    b.Property<DateTimeOffset?>("StartsAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("starts_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("draft")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("title");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("WelcomeMessage")
+                        .HasColumnType("text")
+                        .HasColumnName("welcome_message");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Slug")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "UpdatedAt");
+
+                    b.ToTable("application_campaigns", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_application_campaigns_status", "status IN ('draft', 'open', 'paused', 'closed', 'archived')");
+                        });
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.ApplicationQuestion", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("CampaignId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("campaign_id");
+
+                    b.Property<string>("ConfigJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("config_json");
+
+                    b.Property<string>("HelpText")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("help_text");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
+
+                    b.Property<bool>("IsRequired")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_required");
+
+                    b.Property<string>("QuestionType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("question_type");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("sort_order");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("title");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CampaignId", "SortOrder");
+
+                    b.ToTable("application_questions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_application_questions_sort_order", "sort_order >= 0");
+
+                            t.HasCheckConstraint("CK_application_questions_type", "question_type IN ('text', 'number', 'single_choice', 'multi_choice', 'confirm')");
+                        });
                 });
 
             modelBuilder.Entity("UnderMineApi.Models.ClientDownloadArtifact", b =>
@@ -995,6 +1298,99 @@ namespace UnderMineApi.Migrations
                         {
                             Key = "SupportAllowDuringMaintenance",
                             Value = "true"
+                        },
+                        new
+                        {
+                            Key = "AccessGateEnabled",
+                            Value = "false"
+                        },
+                        new
+                        {
+                            Key = "AccessGateProtectDownloads",
+                            Value = "true"
+                        },
+                        new
+                        {
+                            Key = "AccessGateProtectCleanArchives",
+                            Value = "true"
+                        },
+                        new
+                        {
+                            Key = "AccessGateMessage",
+                            Value = "Доступ ограничен. Подайте заявку через Telegram-бота командой /apply."
+                        });
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.RecruitmentApplication", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AdminNote")
+                        .HasColumnType("text")
+                        .HasColumnName("admin_note");
+
+                    b.Property<long>("CampaignId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("campaign_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DecisionComment")
+                        .HasColumnType("text")
+                        .HasColumnName("decision_comment");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reviewed_at");
+
+                    b.Property<string>("ReviewedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("reviewed_by");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("pending")
+                        .HasColumnName("status");
+
+                    b.Property<long>("TelegramId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("telegram_id");
+
+                    b.Property<string>("TelegramUsername")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("telegram_username");
+
+                    b.Property<long?>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TelegramId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("CampaignId", "Status");
+
+                    b.HasIndex("CampaignId", "TelegramId")
+                        .IsUnique()
+                        .HasFilter("status IN ('pending', 'in_review')");
+
+                    b.ToTable("applications", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_applications_status", "status IN ('pending', 'in_review', 'approved', 'rejected', 'withdrawn')");
                         });
                 });
 
@@ -1900,6 +2296,59 @@ namespace UnderMineApi.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("UnderMineApi.Models.AccessGrant", b =>
+                {
+                    b.HasOne("UnderMineApi.Models.RecruitmentApplication", "Application")
+                        .WithMany("Grants")
+                        .HasForeignKey("ApplicationId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("UnderMineApi.Models.ApplicationCampaign", "Campaign")
+                        .WithMany()
+                        .HasForeignKey("CampaignId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("UnderMineApi.Domain.Entities.UserAccount", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Application");
+
+                    b.Navigation("Campaign");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.ApplicationAnswer", b =>
+                {
+                    b.HasOne("UnderMineApi.Models.RecruitmentApplication", "Application")
+                        .WithMany("Answers")
+                        .HasForeignKey("ApplicationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("UnderMineApi.Models.ApplicationQuestion", "Question")
+                        .WithMany()
+                        .HasForeignKey("QuestionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Application");
+
+                    b.Navigation("Question");
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.ApplicationQuestion", b =>
+                {
+                    b.HasOne("UnderMineApi.Models.ApplicationCampaign", "Campaign")
+                        .WithMany("Questions")
+                        .HasForeignKey("CampaignId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Campaign");
+                });
+
             modelBuilder.Entity("UnderMineApi.Models.ClientReport", b =>
                 {
                     b.HasOne("UnderMineApi.Domain.Entities.UserAccount", "User")
@@ -1919,6 +2368,24 @@ namespace UnderMineApi.Migrations
                         .IsRequired();
 
                     b.Navigation("Report");
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.RecruitmentApplication", b =>
+                {
+                    b.HasOne("UnderMineApi.Models.ApplicationCampaign", "Campaign")
+                        .WithMany("Applications")
+                        .HasForeignKey("CampaignId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("UnderMineApi.Domain.Entities.UserAccount", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Campaign");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("UnderMineApi.Models.ServerAuthKey", b =>
@@ -2080,9 +2547,23 @@ namespace UnderMineApi.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("UnderMineApi.Models.ApplicationCampaign", b =>
+                {
+                    b.Navigation("Applications");
+
+                    b.Navigation("Questions");
+                });
+
             modelBuilder.Entity("UnderMineApi.Models.ClientReport", b =>
                 {
                     b.Navigation("Files");
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.RecruitmentApplication", b =>
+                {
+                    b.Navigation("Answers");
+
+                    b.Navigation("Grants");
                 });
 
             modelBuilder.Entity("UnderMineApi.Models.ServerManifest", b =>

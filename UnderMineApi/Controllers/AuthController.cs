@@ -38,6 +38,7 @@ public class AuthController : ControllerBase
     private readonly IOptions<TelegramBotOptions> _telegramOptions;
     private readonly TelegramNotificationService? _notifications;
     private readonly ServerAuthOptions _serverAuthOptions;
+    private readonly IAccessGateService? _accessGate;
 
     // Real BCrypt hash used to keep the "unknown user" path as slow as a real login attempt,
     // so user enumeration by response time is not practical.
@@ -55,7 +56,8 @@ public class AuthController : ControllerBase
         ITelegramVerificationService telegram,
         IOptions<TelegramBotOptions> telegramOptions,
         TelegramNotificationService? notifications = null,
-        IOptions<ServerAuthOptions>? serverAuthOptions = null)
+        IOptions<ServerAuthOptions>? serverAuthOptions = null,
+        IAccessGateService? accessGate = null)
     {
         _context = context;
         _logger = logger;
@@ -68,6 +70,7 @@ public class AuthController : ControllerBase
         _telegramOptions = telegramOptions;
         _notifications = notifications;
         _serverAuthOptions = serverAuthOptions?.Value ?? new ServerAuthOptions();
+        _accessGate = accessGate;
     }
 
     [HttpPost("register")]
@@ -91,6 +94,18 @@ public class AuthController : ControllerBase
                         LogSanitizer.Clean(request.Login));
                     AppMetrics.Registration("invalid_request");
                     return BadRequest(new { status = 400, message = "Invalid request data" });
+                }
+
+                // Without mandatory Telegram verification there is no later gate checkpoint
+                // between registration and login, so fail before creating an unusable account.
+                if (_accessGate?.IsEnabled == true &&
+                    !_telegramOptions.Value.VerificationRequired)
+                {
+                    AppMetrics.Registration("access_gate");
+                    return AccessGateDenied(new AccessGateCheckResult(
+                        Allowed: false,
+                        ErrorCode: "ACCESS_GATE_REQUIRED",
+                        Message: _accessGate.Message));
                 }
 
                 if (!LoginPolicy.TryNormalize(request.Login, out var normalizedLogin, out var loginError))
@@ -429,6 +444,19 @@ public class AuthController : ControllerBase
                     });
                 }
 
+                if (_accessGate != null)
+                {
+                    var gate = await _accessGate.CheckAsync(
+                        dbUser.Id,
+                        dbUser.TelegramId,
+                        HttpContext.RequestAborted);
+                    if (!gate.Allowed)
+                    {
+                        AppMetrics.Login("access_gate");
+                        return AccessGateDenied(gate);
+                    }
+                }
+
                 var loginAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 var ct = HttpContext.RequestAborted;
 
@@ -549,6 +577,8 @@ public class AuthController : ControllerBase
                         "INVALID_REQUEST" => StatusCodes.Status400BadRequest,
                         "TOO_MANY_ATTEMPTS" => StatusCodes.Status429TooManyRequests,
                         "TELEGRAM_BOT_DISABLED" => StatusCodes.Status503ServiceUnavailable,
+                        "ACCESS_GATE_REQUIRED" => StatusCodes.Status403Forbidden,
+                        "ACCOUNT_BANNED" => StatusCodes.Status403Forbidden,
                         _ => StatusCodes.Status500InternalServerError
                     };
 
@@ -785,6 +815,26 @@ public class AuthController : ControllerBase
                     });
                 }
 
+                if (_accessGate != null)
+                {
+                    var gate = await _accessGate.CheckAsync(userId, null, HttpContext.RequestAborted);
+                    if (!gate.Allowed)
+                    {
+                        _logger.LogWarning(
+                            "Token validation blocked for user {UserId}: {Code}",
+                            LogSanitizer.Clean(userId),
+                            LogSanitizer.Clean(gate.ErrorCode));
+                        AppMetrics.TokenValidation("access_gate");
+                        return StatusCode(StatusCodes.Status403Forbidden, new
+                        {
+                            valid = false,
+                            status = StatusCodes.Status403Forbidden,
+                            error = gate.ErrorCode ?? "ACCESS_GATE_REQUIRED",
+                            message = gate.Message ?? _accessGate.Message
+                        });
+                    }
+                }
+
                 _logger.LogInformation("Token validated successfully for user {UserId}", LogSanitizer.Clean(userId));
 
                 AppMetrics.TokenValidation("valid");
@@ -813,4 +863,15 @@ public class AuthController : ControllerBase
             ? value["Bearer ".Length..].Trim()
             : value;
     }
+
+    private static IActionResult AccessGateDenied(AccessGateCheckResult result) =>
+        new ObjectResult(new
+        {
+            status = StatusCodes.Status403Forbidden,
+            error = result.ErrorCode ?? "ACCESS_GATE_REQUIRED",
+            message = result.Message ?? "Access to the project is restricted."
+        })
+        {
+            StatusCode = StatusCodes.Status403Forbidden
+        };
 }
