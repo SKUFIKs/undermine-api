@@ -165,7 +165,7 @@ namespace UnderMineApi.Services
         /// Uploads a file to S3 with deduplication by SHA-256 hash.
         /// Returns the S3 key and whether the file was actually uploaded (false = deduplicated).
         /// </summary>
-        public async Task<(string S3Key, bool Uploaded)> UploadFileAsync(
+        public virtual async Task<(string S3Key, bool Uploaded)> UploadFileAsync(
             string localPath, string s3Key, string sha256, CancellationToken ct = default)
         {
             // Check if file already exists (deduplication)
@@ -219,7 +219,7 @@ namespace UnderMineApi.Services
         /// Old manifests that still contain <c>/minecraft-builds/builds/...</c> keep working
         /// through the generic <c>location /</c> proxy in nginx.
         /// </summary>
-        public string GetPublicUrl(string s3Key)
+        public virtual string GetPublicUrl(string s3Key)
         {
             return string.IsNullOrEmpty(_cdnBaseUrl)
                 ? $"/{s3Key}"
@@ -227,7 +227,7 @@ namespace UnderMineApi.Services
         }
 
         /// <summary>Downloads an object from S3 to a local file.</summary>
-        public async Task DownloadFileAsync(string s3Key, string localPath, CancellationToken ct = default)
+        public virtual async Task DownloadFileAsync(string s3Key, string localPath, CancellationToken ct = default)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(localPath)!);
 
@@ -282,7 +282,7 @@ namespace UnderMineApi.Services
             return memory.ToArray();
         }
 
-        public async Task RemoveFileIfUnusedAsync(string s3Key, CancellationToken ct = default)
+        public virtual async Task RemoveFileIfUnusedAsync(string s3Key, CancellationToken ct = default)
         {
             // Simple removal - caller is responsible for checking usage
             try
@@ -296,7 +296,7 @@ namespace UnderMineApi.Services
             }
         }
 
-        public async Task DeleteObjectsAsync(IEnumerable<string> s3Keys, CancellationToken ct = default)
+        public virtual async Task DeleteObjectsAsync(IEnumerable<string> s3Keys, CancellationToken ct = default)
         {
             foreach (var key in s3Keys.Where(k => !string.IsNullOrEmpty(k)).Distinct())
             {
@@ -325,6 +325,21 @@ namespace UnderMineApi.Services
             string prefix,
             CancellationToken ct = default) =>
             ListObjectsInternalAsync(prefix, recursive: true, ct);
+
+        /// <summary>Returns all non-directory object keys under a prefix.</summary>
+        public virtual async Task<IReadOnlyList<string>> ListObjectKeysAsync(
+            string prefix,
+            CancellationToken ct = default)
+        {
+            var keys = new List<string>();
+            await foreach (var item in ListObjectsAsync(prefix, ct))
+            {
+                if (!item.IsDirectory)
+                    keys.Add(item.Key);
+            }
+
+            return keys;
+        }
 
         /// <summary>
         /// Lists only one directory level. Used by the file manager: asking MinIO for every
@@ -425,6 +440,47 @@ namespace UnderMineApi.Services
         }
 
         /// <summary>
+        /// Reads object size and the SHA-256 metadata saved by <see cref="UploadFileAsync"/>.
+        /// Returns null when the object does not exist (or storage is temporarily unavailable).
+        /// </summary>
+        public virtual async Task<S3ObjectMetadata?> GetObjectMetadataAsync(
+            string s3Key,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                var stat = await _minioClient.StatObjectAsync(
+                    new StatObjectArgs().WithBucket(_bucketName).WithObject(s3Key), ct);
+
+                string? sha256 = null;
+                if (stat.MetaData.TryGetValue("x-amz-meta-sha256", out var storedSha256) &&
+                    !string.IsNullOrWhiteSpace(storedSha256))
+                {
+                    sha256 = storedSha256.Trim().ToLowerInvariant();
+                }
+
+                return new S3ObjectMetadata(stat.Size, sha256);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (ObjectNotFoundException)
+            {
+                return null;
+            }
+            catch (BucketNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to read S3 object metadata for {S3Key}", s3Key);
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Checks if a file exists in S3 by its hash (for deduplication).
         /// </summary>
         public async Task<bool> FileExistsAsync(string s3Key, string sha256, CancellationToken ct = default)
@@ -447,4 +503,6 @@ namespace UnderMineApi.Services
         long Size,
         DateTimeOffset? LastModified,
         bool IsDirectory);
+
+    public sealed record S3ObjectMetadata(long Size, string? Sha256);
 }

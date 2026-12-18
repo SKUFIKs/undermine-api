@@ -29,9 +29,11 @@ garage_rpc_bind: "[::]:{{ garage_rpc_port }}"
 garage_web_root_domain: cdn.example.com
 garage_capacity: 10G
 garage_bucket: "{{ s3_bucket | default('undermine-builds') }}"
-# Separate bucket for staging builds. It is created by garage-staging-bucket.yml
-# (or garage-bootstrap.yml) and uses the same API key as production.
+# Separate bucket and API key for staging builds. Staging must never be able
+# to read or modify the production bucket.
 garage_staging_bucket: undermine-staging-builds
+garage_staging_api_key_name: undermine-api-staging
+garage_staging_api_key_file: /etc/garage/undermine-api-staging.key
 garage_api_key_name: undermine-api
 garage_api_key_file: /etc/garage/undermine-api.key
 

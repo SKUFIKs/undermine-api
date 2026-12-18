@@ -60,6 +60,10 @@
       {{ app_env_vars['API_INTERNAL_TOKEN'] | default(app_env_vars['TelegramBot__InternalToken']) }}
     app_bot_effective_api_timeout: >-
       {{ app_env_vars['API_TIMEOUT'] | default(app_bot_api_timeout) }}
+    app_bot_effective_api_upload_timeout: >-
+      {{ app_env_vars['API_UPLOAD_TIMEOUT'] | default(app_bot_api_upload_timeout) }}
+    app_bot_effective_fsm_ttl: >-
+      {{ app_env_vars['FSM_TTL'] | default(app_bot_fsm_ttl) }}
     app_bot_effective_metrics_enabled: >-
       {{ app_env_vars['METRICS_ENABLED'] | default(app_bot_metrics_enabled | bool | lower) }}
     app_bot_effective_metrics_addr: >-
@@ -70,6 +74,40 @@
       {{ app_env_vars['LOG_FORMAT'] | default(app_bot_log_format) }}
     app_bot_effective_rate_limit_per_minute: >-
       {{ app_env_vars['RATE_LIMIT_PER_MINUTE'] | default(app_bot_rate_limit_per_minute) }}
+    app_bot_effective_support_group_id: >-
+      {{ app_env_vars['SUPPORT_GROUP_ID'] | default(app_bot_support_group_id) }}
+    app_bot_effective_support_thread_id: >-
+      {{ app_env_vars['SUPPORT_THREAD_ID'] | default(app_bot_support_thread_id) }}
+    app_bot_effective_support_fsm_ttl: >-
+      {{ app_env_vars['SUPPORT_FSM_TTL'] | default(app_bot_support_fsm_ttl) }}
+    app_bot_effective_servers_refresh_cooldown: >-
+      {{ app_env_vars['SERVERS_REFRESH_COOLDOWN'] | default(app_bot_servers_refresh_cooldown) }}
+    app_bot_effective_notifications_enabled: >-
+      {{ (app_env_vars['NOTIFICATIONS_ENABLED'] | default(app_bot_notifications_enabled) | bool) | ternary('true', 'false') }}
+    app_bot_effective_notifications_poll_interval: >-
+      {{ app_env_vars['NOTIFICATIONS_POLL_INTERVAL'] | default(app_bot_notifications_poll_interval) }}
+    app_bot_effective_notifications_batch_size: >-
+      {{ app_env_vars['NOTIFICATIONS_BATCH_SIZE'] | default(app_bot_notifications_batch_size) }}
+    app_bot_effective_notifications_global_rps: >-
+      {{ app_env_vars['NOTIFICATIONS_GLOBAL_RPS'] | default(app_bot_notifications_global_rps) }}
+    app_bot_effective_captcha_enabled: >-
+      {{ (app_env_vars['CAPTCHA_ENABLED'] | default(app_bot_captcha_enabled) | bool) | ternary('true', 'false') }}
+    app_bot_effective_captcha_protected_chat_ids: >-
+      {{ app_env_vars['CAPTCHA_PROTECTED_CHAT_IDS'] | default(app_bot_captcha_protected_chat_ids) }}
+    app_bot_effective_captcha_dataset_dir: >-
+      {{ app_env_vars['CAPTCHA_DATASET_DIR'] | default(app_bot_captcha_dataset_dir) }}
+    app_bot_effective_captcha_dataset_url: >-
+      {{ app_env_vars['CAPTCHA_DATASET_URL'] | default(app_bot_captcha_dataset_url) }}
+    app_bot_effective_captcha_auto_download: >-
+      {{ (app_env_vars['CAPTCHA_AUTO_DOWNLOAD'] | default(app_bot_captcha_auto_download) | bool) | ternary('true', 'false') }}
+    app_bot_effective_captcha_samples_per_class: >-
+      {{ app_env_vars['CAPTCHA_SAMPLES_PER_CLASS'] | default(app_bot_captcha_samples_per_class) }}
+    app_bot_effective_captcha_timeout_sec: >-
+      {{ app_env_vars['CAPTCHA_TIMEOUT_SEC'] | default(app_bot_captcha_timeout_sec) }}
+    app_bot_effective_captcha_max_attempts: >-
+      {{ app_env_vars['CAPTCHA_MAX_ATTEMPTS'] | default(app_bot_captcha_max_attempts) }}
+    app_bot_effective_captcha_options_count: >-
+      {{ app_env_vars['CAPTCHA_OPTIONS_COUNT'] | default(app_bot_captcha_options_count) }}
   no_log: true
 
 - name: Require Telegram bot credentials

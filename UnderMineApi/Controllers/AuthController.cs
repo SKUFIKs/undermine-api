@@ -36,6 +36,8 @@ public class AuthController : ControllerBase
     private readonly IPasswordHasher _passwordHasher;
     private readonly ITelegramVerificationService _telegram;
     private readonly IOptions<TelegramBotOptions> _telegramOptions;
+    private readonly TelegramNotificationService? _notifications;
+    private readonly ServerAuthOptions _serverAuthOptions;
 
     // Real BCrypt hash used to keep the "unknown user" path as slow as a real login attempt,
     // so user enumeration by response time is not practical.
@@ -51,7 +53,9 @@ public class AuthController : ControllerBase
         IOptions<RegistrationOptions> registrationOptions,
         IPasswordHasher passwordHasher,
         ITelegramVerificationService telegram,
-        IOptions<TelegramBotOptions> telegramOptions)
+        IOptions<TelegramBotOptions> telegramOptions,
+        TelegramNotificationService? notifications = null,
+        IOptions<ServerAuthOptions>? serverAuthOptions = null)
     {
         _context = context;
         _logger = logger;
@@ -62,6 +66,8 @@ public class AuthController : ControllerBase
         _passwordHasher = passwordHasher;
         _telegram = telegram;
         _telegramOptions = telegramOptions;
+        _notifications = notifications;
+        _serverAuthOptions = serverAuthOptions?.Value ?? new ServerAuthOptions();
     }
 
     [HttpPost("register")]
@@ -85,6 +91,19 @@ public class AuthController : ControllerBase
                         LogSanitizer.Clean(request.Login));
                     AppMetrics.Registration("invalid_request");
                     return BadRequest(new { status = 400, message = "Invalid request data" });
+                }
+
+                if (!LoginPolicy.TryNormalize(request.Login, out var normalizedLogin, out var loginError))
+                {
+                    _logger.LogWarning("Registration failed: invalid username for user {Username}: {Reason}",
+                        LogSanitizer.Clean(request.Login), LogSanitizer.Clean(loginError));
+                    AppMetrics.Registration("invalid_username");
+                    return BadRequest(new
+                    {
+                        status = 400,
+                        error = "INVALID_USERNAME",
+                        message = loginError
+                    });
                 }
 
                 if (!PasswordPolicy.TryValidate(request.Password, out var passwordError))
@@ -118,8 +137,8 @@ public class AuthController : ControllerBase
                     });
                 }
 
-                var lowerName = request.Login.Trim().ToLowerInvariant();
-                var realName = request.Login.Trim();
+                var lowerName = normalizedLogin.ToLowerInvariant();
+                var realName = normalizedLogin;
 
                 var address = RegistrationIp.Normalize(HttpContext.Connection.RemoteIpAddress);
                 var ip = address?.ToString() ?? string.Empty;
@@ -308,10 +327,23 @@ public class AuthController : ControllerBase
                     return BadRequest(new { status = 400, message = "Invalid request data" });
                 }
 
+                if (!LoginPolicy.TryNormalize(request.Login, out var normalizedLogin, out var loginError))
+                {
+                    _logger.LogWarning("Login failed: invalid username for user {Username}: {Reason}",
+                        LogSanitizer.Clean(request.Login), LogSanitizer.Clean(loginError));
+                    AppMetrics.Login("invalid_request");
+                    return BadRequest(new
+                    {
+                        status = 400,
+                        error = "INVALID_USERNAME",
+                        message = loginError
+                    });
+                }
+
                 var loginAddress = RegistrationIp.Normalize(HttpContext.Connection.RemoteIpAddress);
                 string ip = loginAddress?.ToString() ?? string.Empty;
 
-                var lowerName = request.Login.Trim().ToLowerInvariant();
+                var lowerName = normalizedLogin.ToLowerInvariant();
 
                 var dbUser = await _context.McAuthAccounts.FirstOrDefaultAsync(u => u.Username == lowerName);
 
@@ -398,7 +430,35 @@ public class AuthController : ControllerBase
                 }
 
                 var loginAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                await _userService.RecordLoginAsync(dbUser, ip, loginAt, HttpContext.RequestAborted);
+                var ct = HttpContext.RequestAborted;
+
+                if (_notifications != null && _notifications.Enabled)
+                {
+                    var notifyNewIp = false;
+                    if (!string.IsNullOrWhiteSpace(ip))
+                    {
+                        var hasHistory = await _context.UserIpHistory
+                            .AsNoTracking()
+                            .AnyAsync(h => h.UserId == dbUser.Id, ct);
+                        if (hasHistory)
+                        {
+                            var knownIp = await _context.UserIpHistory
+                                .AsNoTracking()
+                                .AnyAsync(h => h.UserId == dbUser.Id && h.Ip == ip, ct);
+                            notifyNewIp = !knownIp;
+                        }
+                    }
+
+                    await using var transaction = await _context.Database.BeginTransactionAsync(ct);
+                    await _userService.RecordLoginAsync(dbUser, ip, loginAt, ct);
+                    if (notifyNewIp)
+                        await _notifications.NotifyLoginNewIpAsync(dbUser, ip, loginAt, ct);
+                    await transaction.CommitAsync(ct);
+                }
+                else
+                {
+                    await _userService.RecordLoginAsync(dbUser, ip, loginAt, ct);
+                }
 
                 var token = _jwtService.GenerateToken(dbUser);
 
@@ -625,6 +685,20 @@ public class AuthController : ControllerBase
         var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;
         using (_logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId }))
         {
+            if (!_serverAuthOptions.LegacyUserTokenValidationEnabled)
+            {
+                Response.Headers["Deprecation"] = "true";
+                return StatusCode(StatusCodes.Status410Gone, new
+                {
+                    valid = false,
+                    error = "LEGACY_AUTH_DISABLED",
+                    message = "Legacy user-token validation is disabled. Upgrade to server authentication v3."
+                });
+            }
+
+            Response.Headers["Deprecation"] = "true";
+            Response.Headers["Warning"] = "299 - \"Legacy user-token validation for game servers is deprecated\"";
+
             try
             {
                 var token = ExtractBearerToken(authorization);

@@ -18,6 +18,7 @@ public class ServersController : ControllerBase
     private readonly ConfigCacheService _cache;
     private readonly BuildLinkService _buildLink;
     private readonly ServerStatusService _serverStatus;
+    private readonly ServerAuthKeyService _authKeys;
 
 
     public ServersController(
@@ -25,13 +26,15 @@ public class ServersController : ControllerBase
         ILogger<ServersController> logger,
         ConfigCacheService cache,
         BuildLinkService buildLink,
-        ServerStatusService serverStatus)
+        ServerStatusService serverStatus,
+        ServerAuthKeyService authKeys)
     {
         _context = context;
         _logger = logger;
         _cache = cache;
         _buildLink = buildLink;
         _serverStatus = serverStatus;
+        _authKeys = authKeys;
     }
 
     [HttpGet("servers")]
@@ -65,14 +68,22 @@ public class ServersController : ControllerBase
                     _logger.LogInformation("Returning {ServersCount} servers from cache", source.Count);
                 }
 
-                var response = source.Select(m => new ServerList(
-                    m.Id.ToString(),
-                    m.ServerName,
-                    m.AppVersion,
-                    m.LoaderType,
-                    m.IpAddress,
-                    null
-                ));
+                var primaryKeys = await _authKeys.GetPrimaryPublicKeysAsync(
+                    source.Select(m => m.Id), HttpContext?.RequestAborted ?? CancellationToken.None);
+                var response = source.Select(m =>
+                {
+                    primaryKeys.TryGetValue(m.Id, out var authKey);
+                    return new ServerList(
+                        m.Id.ToString(),
+                        m.ServerName,
+                        m.AppVersion,
+                        m.LoaderType,
+                        m.IpAddress,
+                        null,
+                        authKey?.PublicKey,
+                        authKey?.Fingerprint
+                    );
+                });
 
                 _logger.LogInformation("Returned servers list. Count: {ServersCount}", response.Count());
 
@@ -140,10 +151,17 @@ public class ServersController : ControllerBase
                     _logger.LogInformation("Server ID {ServerId} found in cache", id);
                 }
 
+                var primaryKeys = await _authKeys.GetPrimaryPublicKeysAsync(
+                    new[] { server.Id }, HttpContext?.RequestAborted ?? CancellationToken.None);
+                primaryKeys.TryGetValue(server.Id, out var authKey);
+
                 ServerConfig? configDto = null;
                 if (server.Config != null)
                 {
-                    configDto = new ServerConfig(server.Config.TypeVersion);
+                    configDto = new ServerConfig(
+                        server.Config.TypeVersion,
+                        authKey?.PublicKey,
+                        authKey?.Fingerprint);
                 }
 
                 var response = new ServerList(
@@ -152,7 +170,9 @@ public class ServersController : ControllerBase
                     server.AppVersion,
                     server.LoaderType,
                     server.IpAddress,
-                    configDto
+                    configDto,
+                    authKey?.PublicKey,
+                    authKey?.Fingerprint
                 );
 
                 _logger.LogInformation("Returned server details for ID {ServerId}: {ServerName}", id, server.ServerName);
@@ -226,6 +246,14 @@ public class ServersController : ControllerBase
                 // Old builds were generated with config/ marked FORCE_SYNC. Reclassify on
                 // read so existing installs stop overwriting keybindings and other settings.
                 manifest = BuildManifestService.NormalizeClientPolicies(manifest);
+                var primaryKeys = await _authKeys.GetPrimaryPublicKeysAsync(
+                    new[] { server.Id }, HttpContext?.RequestAborted ?? CancellationToken.None);
+                primaryKeys.TryGetValue(server.Id, out var authKey);
+                manifest = manifest with
+                {
+                    ServerPublicKey = authKey?.PublicKey ?? manifest.ServerPublicKey,
+                    ServerKeyFingerprint = authKey?.Fingerprint ?? manifest.ServerKeyFingerprint
+                };
 
                 _logger.LogInformation("Returned build manifest for server ID {ServerId}: {ServerName}", id, server.ServerName);
 

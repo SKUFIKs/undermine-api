@@ -7,7 +7,9 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -50,7 +52,7 @@ public class ModpackNotFoundException : ModpackImportException
 /// The staged archive is kept until the build completes so retries can re-run the
 /// import without re-uploading / re-downloading it.
 /// </summary>
-public class ModpackImportService
+public class ModpackImportService : IDisposable
 {
     /// <summary>Concurrent mod downloads for one build (matches the S3 upload pool size).</summary>
     public const int MaxParallelDownloads = 8;
@@ -58,12 +60,25 @@ public class ModpackImportService
     /// <summary>Hard cap for a staged .mrpack or a single index file (1 GB).</summary>
     public const long MaxFileBytes = 1024L * 1024 * 1024;
 
+    /// <summary>Hard cap for a decompressed manifest (16 MB).</summary>
+    public const long MaxManifestBytes = 16L * 1024 * 1024;
+
     /// <summary>Upper bound on index/manifest entries to avoid pathological archives.</summary>
     public const int MaxFiles = 20_000;
+
+    /// <summary>Default cap for override entries extracted from a modpack.</summary>
+    public const int DefaultMaxOverrideEntries = 50_000;
+
+    /// <summary>Default cap for the total uncompressed size of overrides (4 GB).</summary>
+    public const long DefaultMaxOverrideBytes = 4L * 1024 * 1024 * 1024;
+
+    /// <summary>Default cap for all remote file bytes downloaded for one build (16 GB).</summary>
+    public const long DefaultMaxTotalDownloadBytes = 16L * 1024 * 1024 * 1024;
 
     /// <summary>Default HTTP timeout for large file downloads (whole-request timeout).</summary>
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(30);
 
+    private const int MaxRedirects = 5;
     private const string UserAgent = "UnderMineApi/1.0 (contact@api-undermine.ru)";
     private const string IndexEntryName = "modrinth.index.json";
     private const string CurseForgeManifestEntryName = "manifest.json";
@@ -90,18 +105,51 @@ public class ModpackImportService
     private readonly IConfiguration _config;
     private readonly ILogger<ModpackImportService> _logger;
     private readonly CurseForgeService _curseForge;
+    private readonly Func<string, CancellationToken, Task<IPAddress[]>> _dnsResolver;
+    private readonly HttpClient _downloadClient;
 
     public ModpackImportService(
         IHttpClientFactory httpClientFactory,
         IConfiguration config,
         ILogger<ModpackImportService> logger,
         CurseForgeService curseForge)
+        : this(httpClientFactory, config, logger, curseForge, downloadClient: null, dnsResolver: null)
+    {
+    }
+
+    internal ModpackImportService(
+        IHttpClientFactory httpClientFactory,
+        IConfiguration config,
+        ILogger<ModpackImportService> logger,
+        CurseForgeService curseForge,
+        HttpClient? downloadClient,
+        Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver = null)
     {
         _httpClientFactory = httpClientFactory;
         _config = config;
         _logger = logger;
         _curseForge = curseForge;
+        _dnsResolver = dnsResolver ?? Dns.GetHostAddressesAsync;
+        _downloadClient = downloadClient
+                          ?? new HttpClient(CreateDownloadHandler(_dnsResolver), disposeHandler: true)
+                          {
+                              Timeout = DownloadTimeout
+                          };
     }
+
+    public void Dispose()
+    {
+        _downloadClient.Dispose();
+    }
+
+    private long MaxOverrideBytes =>
+        Math.Max(1, _config.GetValue<long?>("ModpackImport:MaxOverrideBytes") ?? DefaultMaxOverrideBytes);
+
+    private int MaxOverrideEntries =>
+        Math.Max(1, _config.GetValue<int?>("ModpackImport:MaxOverrideEntries") ?? DefaultMaxOverrideEntries);
+
+    private long MaxTotalDownloadBytes =>
+        Math.Max(1, _config.GetValue<long?>("ModpackImport:MaxTotalDownloadBytes") ?? DefaultMaxTotalDownloadBytes);
 
     // ------------------------------------------------------------------
     // Staging helpers (shared with the build worker and the admin controller)
@@ -182,9 +230,10 @@ public class ModpackImportService
 
         try
         {
+            var budget = new DownloadByteBudget(MaxTotalDownloadBytes);
             await DownloadVerifiedAsync(
                 file.Url, stagingPath, file.Hashes, expectedSize: null,
-                progress: null, displayPath: file.Filename, ct);
+                progress: null, displayPath: file.Filename, ct, totalBudget: budget);
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
@@ -222,7 +271,12 @@ public class ModpackImportService
         {
             await using (var fileStream = File.Create(stagingPath))
             {
-                await upload.CopyToAsync(fileStream, ct);
+                await CopyStreamWithLimitAsync(
+                    upload,
+                    fileStream,
+                    MaxFileBytes,
+                    $"The uploaded file exceeds {MaxFileBytes / (1024 * 1024)} MB",
+                    ct);
             }
 
             var size = new FileInfo(stagingPath).Length;
@@ -377,11 +431,7 @@ public class ModpackImportService
     /// <summary>Reads and validates modrinth.index.json of a .mrpack archive.</summary>
     private ModrinthIndex ParseModrinthIndex(ZipArchiveEntry entry)
     {
-        string json;
-        using (var reader = new StreamReader(entry.Open()))
-        {
-            json = reader.ReadToEnd();
-        }
+        var json = ReadEntryTextLimited(entry, MaxManifestBytes, IndexEntryName);
 
         ModrinthIndex? index;
         try
@@ -406,14 +456,41 @@ public class ModpackImportService
             throw new ModpackImportException(
                 $"{IndexEntryName} contains too many files ({index.Files.Count}, max {MaxFiles})");
 
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in index.Files)
         {
             if (string.IsNullOrWhiteSpace(file.Path))
                 throw new ModpackImportException("An index file entry has no path");
 
             ValidateRelativePath(file.Path);
+            if (!seenPaths.Add(file.Path.Replace('\\', '/')))
+                throw new ModpackImportException($"Duplicate path in modpack index: '{file.Path}'");
 
-            if ((file.Downloads == null || file.Downloads.Count == 0) && file.Sha1 == null)
+            GetValidatedExpectedHash(file.Hashes, file.Path);
+
+            if (file.FileSize is < 0)
+                throw new ModpackImportException($"Index file '{file.Path}' has a negative size");
+            if (file.FileSize is > MaxFileBytes)
+                throw new ModpackImportException(
+                    $"Index file '{file.Path}' exceeds the maximum size of {MaxFileBytes} bytes");
+
+            var hasUsableDownload = false;
+            if (file.Downloads != null)
+            {
+                foreach (var download in file.Downloads)
+                {
+                    if (string.IsNullOrWhiteSpace(download)) continue;
+                    if (!TryValidateDownloadUriForImport(download, out _, out var urlError))
+                    {
+                        throw new ModpackImportException(
+                            $"Index file '{file.Path}' has an unsafe download URL: {urlError}");
+                    }
+                    hasUsableDownload = true;
+                }
+            }
+
+            var sha1 = TryGetHashValue(file.Hashes, "sha1", out var sha1Value) ? sha1Value : null;
+            if (!hasUsableDownload && string.IsNullOrWhiteSpace(sha1))
                 throw new ModpackImportException(
                     $"Index file '{file.Path}' has no download URLs and no sha1 to resolve it by hash");
         }
@@ -424,11 +501,7 @@ public class ModpackImportService
     /// <summary>Reads and validates the CurseForge manifest.json of an uploaded pack.</summary>
     private CurseForgeManifest ParseCurseForgeManifest(ZipArchiveEntry entry)
     {
-        string json;
-        using (var reader = new StreamReader(entry.Open()))
-        {
-            json = reader.ReadToEnd();
-        }
+        var json = ReadEntryTextLimited(entry, MaxManifestBytes, CurseForgeManifestEntryName);
 
         CurseForgeManifest? manifest;
         try
@@ -664,14 +737,19 @@ public class ModpackImportService
                 {
                     var file = await _curseForge.GetFileAsync(entry.ProjectId, entry.FileId, token);
                     var fileName = SanitizeCurseForgeFileName(file.FileName);
+                    var sha1 = ValidateHashValue(file.Sha1, 40, "sha1", fileName);
+                    if (!TryValidateDownloadUriForImport(file.DownloadUrl, out _, out var urlError))
+                    {
+                        throw new CurseForgeApiException(
+                            $"CurseForge returned an unsafe download URL for '{fileName}': {urlError}");
+                    }
+
                     var spec = new ModrinthIndexFile
                     {
                         Path = "mods/" + fileName,
                         Downloads = new List<string> { file.DownloadUrl },
                         FileSize = file.FileLength is > 0 ? file.FileLength : null,
-                        Hashes = file.Sha1 == null
-                            ? null
-                            : new Dictionary<string, string> { ["sha1"] = file.Sha1 }
+                        Hashes = new Dictionary<string, string> { ["sha1"] = sha1 }
                     };
 
                     ValidateRelativePath(spec.Path);
@@ -704,11 +782,9 @@ public class ModpackImportService
         var index = ToModrinthShapedIndex(manifest);
         index.Files = files;
 
-        var withoutHash = files.Count(f => f.Sha1 == null);
         var megabytes = files.Sum(f => f.FileSize ?? 0) / (1024.0 * 1024.0);
         await progress.LogAsync("info",
-            $"CurseForge: файлов {files.Count}, объём {megabytes:F1} МБ" +
-            (withoutHash > 0 ? $", без sha1 — {withoutHash} (проверка только по размеру)" : string.Empty),
+            $"CurseForge: файлов {files.Count}, объём {megabytes:F1} МБ",
             ct);
 
         return index;
@@ -823,6 +899,7 @@ public class ModpackImportService
         await progress.FlushAsync(ct);
 
         var completed = 0;
+        var downloadBudget = new DownloadByteBudget(MaxTotalDownloadBytes);
         var options = new ParallelOptions
         {
             MaxDegreeOfParallelism = MaxParallelDownloads,
@@ -842,7 +919,7 @@ public class ModpackImportService
                 return;
             }
 
-            await DownloadIndexFileAsync(file, destPath, progress, token);
+            await DownloadIndexFileAsync(file, destPath, progress, downloadBudget, token);
 
             var done = Interlocked.Increment(ref completed);
             progress.SetFileProgress(done, clientFiles.Count);
@@ -862,6 +939,7 @@ public class ModpackImportService
         ModrinthIndexFile file,
         string destPath,
         BuildProgressReporter progress,
+        DownloadByteBudget downloadBudget,
         CancellationToken ct)
     {
         var urls = new List<string>();
@@ -885,7 +963,8 @@ public class ModpackImportService
             ct.ThrowIfCancellationRequested();
             try
             {
-                await DownloadVerifiedAsync(url, destPath, file.Hashes, file.FileSize, progress, file.Path, ct);
+                await DownloadVerifiedAsync(
+                    url, destPath, file.Hashes, file.FileSize, progress, file.Path, ct, downloadBudget);
                 return;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -895,7 +974,11 @@ public class ModpackImportService
             catch (Exception ex) when (ex is HttpRequestException or IOException or ModpackImportException)
             {
                 lastError = ex;
-                _logger.LogWarning(ex, "Download attempt failed for '{Path}' from {Url}", file.Path, url);
+                _logger.LogWarning(
+                    ex,
+                    "Download attempt failed for '{Path}' from {Url}",
+                    LogSanitizer.Clean(file.Path),
+                    LogSanitizer.Clean(url));
             }
         }
 
@@ -904,80 +987,117 @@ public class ModpackImportService
     }
 
     /// <summary>Streams a URL to disk (via *.part) with SHA-512/SHA-1 verification.</summary>
-    private async Task DownloadVerifiedAsync(
+    internal async Task DownloadVerifiedAsync(
         string url,
         string destPath,
         IReadOnlyDictionary<string, string>? hashes,
         long? expectedSize,
         BuildProgressReporter? progress,
         string displayPath,
-        CancellationToken ct)
+        CancellationToken ct,
+        DownloadByteBudget? totalBudget = null)
     {
-        var expectedSha512 = hashes != null && hashes.TryGetValue("sha512", out var s512) ? s512 : null;
-        var expectedSha1 = hashes != null && hashes.TryGetValue("sha1", out var s1) ? s1 : null;
+        var expected = GetValidatedExpectedHash(hashes, displayPath);
 
         Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
         var partPath = destPath + ".part";
 
-        var client = _httpClientFactory.CreateClient();
-        client.Timeout = DownloadTimeout;
-
-        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
-
-        var contentLength = response.Content.Headers.ContentLength;
-        if (contentLength is > MaxFileBytes)
-            throw new ModpackImportException($"Remote file is too large: {contentLength} bytes");
-
-        long written;
-        string? computedHash = null;
-
-        using (var hasher = CreateHasher(expectedSha512, expectedSha1))
+        try
         {
+            var currentUri = await ValidateAndResolveDownloadUriAsync(url, ct);
+            HttpResponseMessage? response = null;
+            try
             {
-                await using var httpStream = await response.Content.ReadAsStreamAsync(ct);
-                await using var fileStream = new FileStream(
-                    partPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-
-                var buffer = new byte[81920];
-                written = 0;
-                int read;
-                while ((read = await httpStream.ReadAsync(buffer.AsMemory(), ct)) > 0)
+                for (var redirects = 0; ; redirects++)
                 {
-                    await fileStream.WriteAsync(buffer.AsMemory(0, read), ct);
-                    hasher?.AppendData(buffer, 0, read);
-                    written += read;
-                    progress?.AddParallelBytes(read, displayPath);
+                    ct.ThrowIfCancellationRequested();
+
+                    using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                    request.Headers.UserAgent.ParseAdd(UserAgent);
+                    response = await _downloadClient.SendAsync(
+                        request, HttpCompletionOption.ResponseHeadersRead, ct);
+
+                    if (!IsRedirectStatusCode(response.StatusCode))
+                        break;
+
+                    if (redirects >= MaxRedirects)
+                        throw new ModpackImportException(
+                            $"Too many redirects while downloading '{displayPath}'");
+
+                    var location = response.Headers.Location
+                                   ?? throw new ModpackImportException(
+                                       $"Redirect without a Location header while downloading '{displayPath}'");
+                    if (!Uri.TryCreate(currentUri, location, out var nextUri))
+                        throw new ModpackImportException(
+                            $"Invalid redirect target while downloading '{displayPath}'");
+
+                    response.Dispose();
+                    response = null;
+                    currentUri = await ValidateAndResolveDownloadUriAsync(nextUri.AbsoluteUri, ct);
                 }
 
-                await fileStream.FlushAsync(ct);
-            }
+                if (response == null)
+                    throw new ModpackImportException($"No response while downloading '{displayPath}'");
 
-            if (hasher != null)
+                response.EnsureSuccessStatusCode();
+
+                var contentLength = response.Content.Headers.ContentLength;
+                if (contentLength is > MaxFileBytes)
+                    throw new ModpackImportException($"Remote file is too large: {contentLength} bytes");
+                if (contentLength is > 0 && totalBudget != null && contentLength > totalBudget.Remaining)
+                    throw new ModpackImportException("Total modpack download size limit exceeded");
+
+                long written = 0;
+                using var hasher = IncrementalHash.CreateHash(expected.Algorithm);
+
+                await using (var httpStream = await response.Content.ReadAsStreamAsync(ct))
+                await using (var fileStream = new FileStream(
+                    partPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                {
+                    var buffer = new byte[81920];
+                    int read;
+                    while ((read = await httpStream.ReadAsync(buffer.AsMemory(), ct)) > 0)
+                    {
+                        written += read;
+                        if (written > MaxFileBytes)
+                            throw new ModpackImportException(
+                                $"Remote file is too large: exceeds {MaxFileBytes} bytes");
+                        if (totalBudget != null && !totalBudget.TryReserve(read))
+                            throw new ModpackImportException("Total modpack download size limit exceeded");
+
+                        await fileStream.WriteAsync(buffer.AsMemory(0, read), ct);
+                        hasher.AppendData(buffer, 0, read);
+                        progress?.AddParallelBytes(read, displayPath);
+                    }
+
+                    await fileStream.FlushAsync(ct);
+                }
+
+                var computedHash = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+                if (!string.Equals(computedHash, expected.Hex, StringComparison.Ordinal))
+                {
+                    throw new ModpackImportException(
+                        $"Checksum mismatch for '{displayPath}': expected {expected.Hex}, got {computedHash}");
+                }
+
+                if (expectedSize is > 0 && written != expectedSize.Value)
+                {
+                    throw new ModpackImportException(
+                        $"Size mismatch for '{displayPath}': expected {expectedSize}, got {written}");
+                }
+
+                File.Move(partPath, destPath, overwrite: true);
+            }
+            finally
             {
-                computedHash = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+                response?.Dispose();
             }
         }
-
-        if (computedHash != null)
+        catch
         {
-            var expected = (expectedSha512 ?? expectedSha1!).Trim().ToLowerInvariant();
-            if (!string.Equals(computedHash, expected, StringComparison.Ordinal))
-            {
-                TryDelete(partPath);
-                throw new ModpackImportException(
-                    $"Checksum mismatch for '{displayPath}': expected {expected}, got {computedHash}");
-            }
-        }
-        else if (expectedSize is > 0 && written != expectedSize.Value)
-        {
-            // No hashes to compare - fall back to the declared size.
             TryDelete(partPath);
-            throw new ModpackImportException(
-                $"Size mismatch for '{displayPath}': expected {expectedSize}, got {written}");
+            throw;
         }
-
-        File.Move(partPath, destPath, overwrite: true);
     }
 
     /// <summary>Resolves a direct CDN url for a Modrinth-hosted file by its sha1.</summary>
@@ -1030,10 +1150,14 @@ public class ModpackImportService
     /// later root (e.g. client-overrides/) wins over an earlier one (overrides/) regardless of
     /// entry order inside the archive. Zip-slip safe.
     /// </summary>
-    private int ApplyOverrides(string archivePath, string buildDir, string[] overrideRoots, CancellationToken ct)
+    internal int ApplyOverrides(string archivePath, string buildDir, string[] overrideRoots, CancellationToken ct)
     {
         using var zip = ZipFile.OpenRead(archivePath);
         var count = 0;
+        var entryCount = 0;
+        long totalBytes = 0;
+        var maxEntries = MaxOverrideEntries;
+        var maxBytes = MaxOverrideBytes;
 
         foreach (var prefix in overrideRoots)
         {
@@ -1043,6 +1167,11 @@ public class ModpackImportService
 
                 var name = entry.FullName.Replace('\\', '/');
                 if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+
+                entryCount++;
+                if (entryCount > maxEntries)
+                    throw new ModpackImportException(
+                        $"Modpack overrides contain too many entries (max {maxEntries})");
 
                 var relative = name[prefix.Length..];
                 if (relative.Length == 0) continue;
@@ -1055,7 +1184,45 @@ public class ModpackImportService
 
                 var destPath = SafeResolvePath(buildDir, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-                entry.ExtractToFile(destPath, overwrite: true);
+
+                if (entry.Length > maxBytes - totalBytes)
+                    throw new ModpackImportException(
+                        $"Modpack overrides exceed the maximum uncompressed size of {maxBytes} bytes");
+
+                var partPath = destPath + ".part";
+                try
+                {
+                    using (var input = entry.Open())
+                    using (var output = new FileStream(
+                        partPath,
+                        FileMode.Create,
+                        FileAccess.Write,
+                        FileShare.None,
+                        81920,
+                        FileOptions.SequentialScan))
+                    {
+                        var buffer = new byte[81920];
+                        int read;
+                        while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            totalBytes += read;
+                            if (totalBytes > maxBytes)
+                                throw new ModpackImportException(
+                                    $"Modpack overrides exceed the maximum uncompressed size of {maxBytes} bytes");
+                            output.Write(buffer, 0, read);
+                        }
+
+                        output.Flush();
+                    }
+
+                    File.Move(partPath, destPath, overwrite: true);
+                }
+                catch
+                {
+                    TryDelete(partPath);
+                    throw;
+                }
+
                 count++;
             }
         }
@@ -1079,7 +1246,8 @@ public class ModpackImportService
         var combined = Path.GetFullPath(Path.Combine(rootFull, normalized.Replace('/', Path.DirectorySeparatorChar)));
 
         if (!combined.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
-            throw new ModpackImportException($"Unsafe path in modpack: '{relativePath}'");
+            throw new ModpackImportException(
+                $"Unsafe path in modpack: '{LogSanitizer.Clean(relativePath)}'");
 
         return combined;
     }
@@ -1089,28 +1257,173 @@ public class ModpackImportService
         var normalized = relativePath.Replace('\\', '/');
         var hasTraversal = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries)
             .Any(segment => segment == "..");
-        if (normalized.StartsWith('/') || hasTraversal || Path.IsPathRooted(relativePath))
+        var hasControlChars = normalized.Any(char.IsControl);
+        if (normalized.StartsWith('/') || hasTraversal || hasControlChars || Path.IsPathRooted(relativePath))
         {
-            throw new ModpackImportException($"Unsafe path in modpack: '{relativePath}'");
+            throw new ModpackImportException(
+                $"Unsafe path in modpack: '{LogSanitizer.Clean(relativePath)}'");
         }
     }
 
-    private static IncrementalHash? CreateHasher(string? sha512, string? sha1)
+    private static string ReadEntryTextLimited(ZipArchiveEntry entry, long maxBytes, string displayName)
     {
-        if (sha512 != null) return IncrementalHash.CreateHash(HashAlgorithmName.SHA512);
-        if (sha1 != null) return IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
-        return null;
+        if (entry.Length > maxBytes)
+            throw new ModpackImportException(
+                $"{displayName} exceeds the maximum allowed size of {maxBytes} bytes");
+
+        try
+        {
+            using var stream = entry.Open();
+            using var memory = new MemoryStream((int)Math.Min(Math.Max(entry.Length, 0), 65536));
+            var buffer = new byte[8192];
+            long total = 0;
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                total += read;
+                if (total > maxBytes)
+                    throw new ModpackImportException(
+                        $"{displayName} exceeds the maximum allowed size of {maxBytes} bytes");
+                memory.Write(buffer, 0, read);
+            }
+
+            memory.Position = 0;
+            using var reader = new StreamReader(memory, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new ModpackImportException($"Could not read {displayName} from the modpack archive", ex);
+        }
     }
+
+    private static async Task CopyStreamWithLimitAsync(
+        Stream source,
+        Stream destination,
+        long maxBytes,
+        string errorMessage,
+        CancellationToken ct)
+    {
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = await source.ReadAsync(buffer.AsMemory(), ct)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+                throw new ModpackImportException(errorMessage);
+            await destination.WriteAsync(buffer.AsMemory(0, read), ct);
+        }
+    }
+
+    private static (string? Sha512, string? Sha1) ExtractKnownHashes(
+        IReadOnlyDictionary<string, string>? hashes)
+    {
+        if (hashes == null) return (null, null);
+
+        string? sha512 = null;
+        string? sha1 = null;
+        var hasSha512 = false;
+        var hasSha1 = false;
+
+        foreach (var pair in hashes)
+        {
+            if (string.Equals(pair.Key, "sha512", StringComparison.OrdinalIgnoreCase))
+            {
+                hasSha512 = true;
+                sha512 = pair.Value?.Trim() ?? string.Empty;
+            }
+            else if (string.Equals(pair.Key, "sha1", StringComparison.OrdinalIgnoreCase))
+            {
+                hasSha1 = true;
+                sha1 = pair.Value?.Trim() ?? string.Empty;
+            }
+        }
+
+        return (hasSha512 ? sha512 : null, hasSha1 ? sha1 : null);
+    }
+
+    private static bool TryGetHashValue(
+        IReadOnlyDictionary<string, string>? hashes,
+        string name,
+        out string value)
+    {
+        value = string.Empty;
+        if (hashes == null) return false;
+
+        foreach (var pair in hashes)
+        {
+            if (!string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.IsNullOrWhiteSpace(pair.Value)) return false;
+
+            value = pair.Value.Trim();
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsValidHex(string? value, int expectedLength) =>
+        value != null
+        && value.Length == expectedLength
+        && value.All(c => (c >= '0' && c <= '9')
+                          || (c >= 'a' && c <= 'f')
+                          || (c >= 'A' && c <= 'F'));
+
+    private static string ValidateHashValue(string? value, int expectedLength, string algorithm, string displayPath)
+    {
+        var trimmed = value?.Trim() ?? string.Empty;
+        if (!IsValidHex(trimmed, expectedLength))
+            throw new ModpackImportException($"Invalid {algorithm} hash for '{displayPath}'");
+
+        return trimmed.ToLowerInvariant();
+    }
+
+    private static ExpectedHash GetValidatedExpectedHash(
+        IReadOnlyDictionary<string, string>? hashes,
+        string displayPath)
+    {
+        var (sha512, sha1) = ExtractKnownHashes(hashes);
+
+        if (sha512 != null)
+        {
+            var normalized512 = ValidateHashValue(sha512, 128, "sha512", displayPath);
+            if (sha1 != null)
+                ValidateHashValue(sha1, 40, "sha1", displayPath);
+            return new ExpectedHash(HashAlgorithmName.SHA512, normalized512);
+        }
+
+        if (sha1 != null)
+            return new ExpectedHash(HashAlgorithmName.SHA1, ValidateHashValue(sha1, 40, "sha1", displayPath));
+
+        throw new ModpackImportException(
+            $"File '{displayPath}' has no supported hash (sha512 or sha1)");
+    }
+
+    private readonly record struct ExpectedHash(HashAlgorithmName Algorithm, string Hex);
 
     /// <summary>True when the file on disk already matches one of the expected hashes.</summary>
     private static async Task<bool> MatchesHashAsync(string path, string? sha512, string? sha1, CancellationToken ct)
     {
-        var expected = (sha512 ?? sha1)?.Trim().ToLowerInvariant();
-        if (expected == null) return false;
+        string expected;
+        HashAlgorithmName algorithm;
 
-        using var hasher = sha512 != null
-            ? IncrementalHash.CreateHash(HashAlgorithmName.SHA512)
-            : IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        if (IsValidHex(sha512?.Trim(), 128))
+        {
+            expected = sha512!.Trim().ToLowerInvariant();
+            algorithm = HashAlgorithmName.SHA512;
+        }
+        else if (IsValidHex(sha1?.Trim(), 40))
+        {
+            expected = sha1!.Trim().ToLowerInvariant();
+            algorithm = HashAlgorithmName.SHA1;
+        }
+        else
+        {
+            return false;
+        }
+
+        using var hasher = IncrementalHash.CreateHash(algorithm);
 
         await using var stream = File.OpenRead(path);
         var buffer = new byte[81920];
@@ -1122,6 +1435,354 @@ public class ModpackImportService
 
         var computed = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
         return string.Equals(computed, expected, StringComparison.Ordinal);
+    }
+
+    private static string GetNormalizedHost(Uri uri)
+    {
+        var host = uri.IdnHost.Trim().TrimEnd('.');
+        if (host.Length >= 2 && host[0] == '[' && host[^1] == ']')
+            host = host[1..^1];
+        return host;
+    }
+
+    private string[] GetAllowedDownloadHosts()
+    {
+        var section = _config.GetSection("ModpackImport:AllowedDownloadHosts");
+        var values = section.GetChildren()
+            .Select(c => c.Value)
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .SelectMany(v => v!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToList();
+
+        if (values.Count == 0)
+        {
+            var raw = _config["ModpackImport:AllowedDownloadHosts"];
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                values.AddRange(raw.Split(
+                    ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            }
+        }
+
+        return values
+            .Select(v => v.Trim().TrimEnd('.').ToLowerInvariant())
+            .Where(v => v.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private static bool HostMatches(string host, string pattern)
+    {
+        if (pattern.StartsWith("*.", StringComparison.Ordinal))
+        {
+            var suffix = pattern[1..];
+            return host.Length > suffix.Length
+                   && host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (pattern.StartsWith(".", StringComparison.Ordinal))
+        {
+            return host.Length > pattern.Length
+                   && host.EndsWith(pattern, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return string.Equals(host, pattern, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsDownloadHostAllowed(string host)
+    {
+        var allowed = GetAllowedDownloadHosts();
+        return allowed.Length == 0 || allowed.Any(pattern => HostMatches(host, pattern));
+    }
+
+    internal static bool TryValidateDownloadUriSyntax(string? raw, out Uri? uri, out string error)
+    {
+        uri = null;
+        error = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            error = "Download URL is empty.";
+            return false;
+        }
+
+        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var parsed))
+        {
+            error = "Download URL is not a valid absolute URL.";
+            return false;
+        }
+
+        if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Only https:// download URLs are allowed.";
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(parsed.UserInfo))
+        {
+            error = "Download URLs must not contain embedded credentials.";
+            return false;
+        }
+
+        var host = GetNormalizedHost(parsed);
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            error = "Download URL has no host.";
+            return false;
+        }
+
+        if (host.Contains('%'))
+        {
+            error = "Download host contains an invalid zone identifier.";
+            return false;
+        }
+
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+        {
+            error = $"Download host '{host}' is not a public internet host.";
+            return false;
+        }
+
+        if (IPAddress.TryParse(host, out var address) && !IsPublicIpAddress(address))
+        {
+            error = $"Download host '{host}' is not a public internet address.";
+            return false;
+        }
+
+        if (parsed.Port is < 1 or > 65535)
+        {
+            error = "Download URL has an invalid port.";
+            return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
+
+    private bool TryValidateDownloadUriForImport(string? raw, out Uri? uri, out string error)
+    {
+        if (!TryValidateDownloadUriSyntax(raw, out uri, out error))
+            return false;
+
+        var host = GetNormalizedHost(uri!);
+        if (!IsDownloadHostAllowed(host))
+        {
+            error = $"Download host '{host}' is not in the configured allowlist.";
+            uri = null;
+            return false;
+        }
+
+        return true;
+    }
+
+    private async Task<Uri> ValidateAndResolveDownloadUriAsync(string raw, CancellationToken ct)
+    {
+        if (!TryValidateDownloadUriForImport(raw, out var uri, out var error))
+            throw new ModpackImportException(error);
+
+        await ResolvePublicAddressesAsync(GetNormalizedHost(uri!), _dnsResolver, ct).ConfigureAwait(false);
+        return uri!;
+    }
+
+    private static async Task<IPAddress[]> ResolvePublicAddressesAsync(
+        string host,
+        Func<string, CancellationToken, Task<IPAddress[]>> dnsResolver,
+        CancellationToken ct)
+    {
+        var normalized = host.Trim().TrimEnd('.');
+        if (normalized.Length >= 2 && normalized[0] == '[' && normalized[^1] == ']')
+            normalized = normalized[1..^1];
+
+        if (normalized.Length == 0)
+            throw new ModpackImportException("Download URL has no host.");
+
+        if (IPAddress.TryParse(normalized, out var literal))
+        {
+            if (!IsPublicIpAddress(literal))
+                throw new ModpackImportException(
+                    $"Download host '{normalized}' is not a public internet address.");
+            return new[] { literal };
+        }
+
+        IPAddress[] resolved;
+        try
+        {
+            resolved = await dnsResolver(normalized, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new ModpackImportException(
+                $"Could not resolve download host '{normalized}': {ex.Message}", ex);
+        }
+
+        var usable = resolved
+            .Where(a => a.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
+            .Distinct()
+            .ToArray();
+        if (usable.Length == 0)
+            throw new ModpackImportException($"Download host '{normalized}' did not resolve to an IP address.");
+
+        foreach (var address in usable)
+        {
+            if (!IsPublicIpAddress(address))
+                throw new ModpackImportException(
+                    $"Download host '{normalized}' resolves to a non-public address.");
+        }
+
+        return usable;
+    }
+
+    internal static bool IsPublicIpAddress(IPAddress address)
+    {
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+            return IsPublicIpv4(address.GetAddressBytes());
+
+        if (address.AddressFamily != AddressFamily.InterNetworkV6)
+            return false;
+
+        if (address.IsIPv4MappedToIPv6)
+            return IsPublicIpv4(address.MapToIPv4().GetAddressBytes());
+
+        if (IPAddress.IPv6Loopback.Equals(address) || IPAddress.IPv6Any.Equals(address))
+            return false;
+
+        var bytes = address.GetAddressBytes();
+
+        // fc00::/7 unique local and fe80::/10 link-local.
+        if ((bytes[0] & 0xFE) == 0xFC) return false;
+        if (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80) return false;
+        // fec0::/10 deprecated site-local.
+        if (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0xC0) return false;
+        // ff00::/8 multicast.
+        if (bytes[0] == 0xFF) return false;
+        // 2001:db8::/32 documentation, 2001::/32 Teredo, 2001:2::/48 benchmarking.
+        if (bytes[0] == 0x20 && bytes[1] == 0x01)
+        {
+            if (bytes[2] == 0x0D && bytes[3] == 0xB8) return false;
+            if (bytes[2] == 0x00 && bytes[3] == 0x00) return false;
+            if (bytes[2] == 0x00 && bytes[3] == 0x02) return false;
+        }
+        // 2002::/16 6to4 can embed private IPv4 addresses.
+        if (bytes[0] == 0x20 && bytes[1] == 0x02) return false;
+        // 100::/64 discard-only prefix.
+        if (bytes[0] == 0x01 && bytes[1] == 0x00 && bytes[2] == 0x00 && bytes[3] == 0x00
+            && bytes[4] == 0x00 && bytes[5] == 0x00 && bytes[6] == 0x00 && bytes[7] == 0x00)
+            return false;
+        // IPv4-compatible/deprecated ::/96 and NAT64 64:ff9b::/96.
+        if (bytes.Take(12).All(b => b == 0)) return false;
+        if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B)
+            return false;
+
+        return true;
+    }
+
+    private static bool IsPublicIpv4(byte[] bytes)
+    {
+        var a = bytes[0];
+        var b = bytes[1];
+        var c = bytes[2];
+
+        if (a == 0 || a == 10 || a == 127 || a >= 224) return false;
+        if (a == 100 && b is >= 64 and <= 127) return false;       // 100.64.0.0/10 CGNAT
+        if (a == 169 && b == 254) return false;                    // 169.254.0.0/16 link-local
+        if (a == 172 && b is >= 16 and <= 31) return false;        // 172.16.0.0/12 private
+        if (a == 192 && b == 168) return false;                    // 192.168.0.0/16 private
+        if (a == 192 && b == 0 && c == 0) return false;            // 192.0.0.0/24
+        if (a == 192 && b == 0 && c == 2) return false;            // 192.0.2.0/24 documentation
+        if (a == 192 && b == 88 && c == 99) return false;          // 192.88.99.0/24 6to4 relay
+        if (a == 198 && b is 18 or 19) return false;               // 198.18.0.0/15 benchmarking
+        if (a == 198 && b == 51 && c == 100) return false;         // 198.51.100.0/24 documentation
+        if (a == 203 && b == 0 && c == 113) return false;          // 203.0.113.0/24 documentation
+
+        return true;
+    }
+
+    private static bool IsRedirectStatusCode(HttpStatusCode status) =>
+        status is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
+
+    private static HttpMessageHandler CreateDownloadHandler(
+        Func<string, CancellationToken, Task<IPAddress[]>> dnsResolver)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            ConnectCallback = async (context, ct) =>
+            {
+                var addresses = await ResolvePublicAddressesAsync(
+                    context.DnsEndPoint.Host, dnsResolver, ct).ConfigureAwait(false);
+
+                Exception? lastException = null;
+                foreach (var address in addresses)
+                {
+                    var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                    {
+                        NoDelay = true
+                    };
+                    try
+                    {
+                        await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), ct)
+                            .ConfigureAwait(false);
+                        return new NetworkStream(socket, ownsSocket: true);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        socket.Dispose();
+                        throw;
+                    }
+                    catch (SocketException ex)
+                    {
+                        socket.Dispose();
+                        lastException = ex;
+                    }
+                }
+
+                throw new HttpRequestException(
+                    "Could not connect to any allowed address for the download host.", lastException);
+            }
+        };
+
+        return handler;
+    }
+
+    internal sealed class DownloadByteBudget
+    {
+        private long _remaining;
+
+        public DownloadByteBudget(long limit)
+        {
+            _remaining = Math.Max(0, limit);
+        }
+
+        public long Remaining => Interlocked.Read(ref _remaining);
+
+        public bool TryReserve(int bytes)
+        {
+            if (bytes <= 0) return true;
+
+            while (true)
+            {
+                var current = Interlocked.Read(ref _remaining);
+                if (current < bytes) return false;
+                if (Interlocked.CompareExchange(ref _remaining, current - bytes, current) == current)
+                    return true;
+            }
+        }
     }
 
     private static void TryDelete(string path)

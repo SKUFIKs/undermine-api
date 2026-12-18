@@ -70,6 +70,18 @@ public class ClientReport
     [MaxLength(4000)]
     public string? AdminNote { get; set; }
 
+    /// <summary>Player-facing answer delivered through the Telegram bot.</summary>
+    [Column("admin_reply")]
+    [MaxLength(4000)]
+    public string? AdminReply { get; set; }
+
+    [Column("admin_reply_at")]
+    public long? AdminReplyAt { get; set; }
+
+    [Column("admin_reply_by")]
+    [MaxLength(100)]
+    public string? AdminReplyBy { get; set; }
+
     [Required]
     [Column("consent_version")]
     [MaxLength(32)]

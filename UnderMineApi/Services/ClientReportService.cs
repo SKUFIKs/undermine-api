@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using UnderMineApi.Data;
 using UnderMineApi.DTOs;
 using UnderMineApi.Models;
+using UnderMineApi.Services.Telegram;
 
 namespace UnderMineApi.Services;
 
@@ -51,11 +52,19 @@ public sealed class ClientReportService
 
     private readonly AppDbContext _context;
     private readonly ILogger<ClientReportService> _logger;
+    private readonly TelegramNotificationService? _notifications;
+    private readonly AdminAuditService? _audit;
 
-    public ClientReportService(AppDbContext context, ILogger<ClientReportService> logger)
+    public ClientReportService(
+        AppDbContext context,
+        ILogger<ClientReportService> logger,
+        TelegramNotificationService? notifications = null,
+        AdminAuditService? audit = null)
     {
         _context = context;
         _logger = logger;
+        _notifications = notifications;
+        _audit = audit;
     }
 
     public async Task<long> CreateAsync(
@@ -188,8 +197,27 @@ public sealed class ClientReportService
             });
         }
 
-        _context.ClientReports.Add(report);
-        await _context.SaveChangesAsync(cancellationToken);
+        if (_notifications != null && _notifications.Enabled)
+        {
+            var username = userId.HasValue
+                ? await _context.McAuthAccounts
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId.Value)
+                    .Select(u => u.Username)
+                    .FirstOrDefaultAsync(cancellationToken)
+                : null;
+
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+            _context.ClientReports.Add(report);
+            await _context.SaveChangesAsync(cancellationToken);
+            await _notifications.NotifyReportCreatedAsync(report, username, now, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        else
+        {
+            _context.ClientReports.Add(report);
+            await _context.SaveChangesAsync(cancellationToken);
+        }
 
         // Never log the title/summary: they can contain player-provided text.
         _logger.LogInformation(
@@ -197,6 +225,327 @@ public sealed class ClientReportService
             report.Id, LogSanitizer.Clean(report.Kind), userId, files.Count, totalBytes);
 
         return report.Id;
+    }
+
+    public async Task<ClientReportPageDto> ListAsync(
+        string? status,
+        int page,
+        int pageSize,
+        string? kind = null,
+        string? query = null,
+        long? userId = null,
+        int days = 0,
+        CancellationToken cancellationToken = default)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize <= 0 ? 20 : pageSize, 1, 100);
+
+        var reports = _context.ClientReports.AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            var normalized = status.Trim().ToLowerInvariant();
+            if (!AllowedStatuses.Contains(normalized))
+                throw new ClientReportException("INVALID_STATUS", "Unknown report status.");
+            reports = reports.Where(r => r.Status == normalized);
+        }
+
+        if (!string.IsNullOrWhiteSpace(kind))
+        {
+            var normalized = kind.Trim().ToLowerInvariant();
+            if (!AllowedKinds.Contains(normalized))
+                throw new ClientReportException("INVALID_KIND", "Unknown report kind.");
+            reports = reports.Where(r => r.Kind == normalized);
+        }
+
+        if (userId.HasValue)
+            reports = reports.Where(r => r.UserId == userId.Value);
+
+        if (days > 0)
+        {
+            var since = DateTimeOffset.UtcNow
+                .AddDays(-Math.Clamp(days, 1, 365))
+                .ToUnixTimeSeconds();
+            reports = reports.Where(r => r.CreatedAt >= since);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            var term = query.Trim().ToLowerInvariant();
+            if (term.Length > 100)
+                term = term[..100];
+
+            reports = reports.Where(r =>
+                r.Title.ToLower().Contains(term) ||
+                r.DeviceId.ToLower().Contains(term) ||
+                (r.ServerName != null && r.ServerName.ToLower().Contains(term)) ||
+                (r.User != null && r.User.Username.ToLower().Contains(term)));
+        }
+
+        var totalCount = await reports.CountAsync(cancellationToken);
+        var items = await reports
+            .OrderByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => r.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(r => new ClientReportListItemDto
+            {
+                Id = r.Id,
+                UserId = r.UserId,
+                Username = r.User != null ? r.User.Username : null,
+                DeviceId = r.DeviceId,
+                Kind = r.Kind,
+                Title = r.Title,
+                LauncherVersion = r.LauncherVersion,
+                MinecraftVersion = r.MinecraftVersion,
+                Loader = r.Loader,
+                ServerName = r.ServerName,
+                Status = r.Status,
+                CreatedAt = r.CreatedAt,
+                FileCount = r.Files.Count,
+                TotalBytes = r.Files.Sum(f => f.Size)
+            })
+            .ToListAsync(cancellationToken);
+
+        return new ClientReportPageDto
+        {
+            Items = items,
+            TotalCount = totalCount,
+            Page = page,
+            PageSize = pageSize,
+            TotalPages = totalCount == 0
+                ? 0
+                : (int)Math.Ceiling(totalCount / (double)pageSize)
+        };
+    }
+
+    public async Task<ClientReportDetailsDto?> GetDetailsAsync(
+        long id,
+        CancellationToken cancellationToken = default) =>
+        await _context.ClientReports
+            .AsNoTracking()
+            .Where(r => r.Id == id)
+            .Select(r => new ClientReportDetailsDto
+            {
+                Id = r.Id,
+                UserId = r.UserId,
+                Username = r.User != null ? r.User.Username : null,
+                DeviceId = r.DeviceId,
+                Kind = r.Kind,
+                Title = r.Title,
+                Summary = r.Summary,
+                LauncherVersion = r.LauncherVersion,
+                MinecraftVersion = r.MinecraftVersion,
+                Loader = r.Loader,
+                ServerName = r.ServerName,
+                Os = r.Os,
+                Ip = r.Ip,
+                Status = r.Status,
+                AdminNote = r.AdminNote,
+                AdminReply = r.AdminReply,
+                AdminReplyAt = r.AdminReplyAt,
+                AdminReplyBy = r.AdminReplyBy,
+                TelegramLinked = r.User != null && r.User.TelegramId != null,
+                ConsentVersion = r.ConsentVersion,
+                CreatedAt = r.CreatedAt,
+                ResolvedAt = r.ResolvedAt,
+                ResolvedBy = r.ResolvedBy,
+                FileCount = r.Files.Count,
+                TotalBytes = r.Files.Sum(f => f.Size),
+                Files = r.Files
+                    .OrderBy(f => f.Id)
+                    .Select(f => new ClientReportFileDto
+                    {
+                        Id = f.Id,
+                        Kind = f.Kind,
+                        FileName = f.FileName,
+                        ContentType = f.ContentType,
+                        Size = f.Size,
+                        Sha256 = f.Sha256,
+                        CreatedAt = f.CreatedAt
+                    })
+                    .ToList()
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<int> CountNewAsync(CancellationToken cancellationToken = default) =>
+        await _context.ClientReports
+            .AsNoTracking()
+            .CountAsync(r => r.Status == "new", cancellationToken);
+
+    public async Task<ClientReportDetailsDto?> UpdateAsync(
+        long id,
+        string? status,
+        string? adminNote,
+        string actor,
+        bool viaTelegram,
+        int maxNoteLength = 4000,
+        CancellationToken cancellationToken = default)
+        => await UpdateAsync(
+            id,
+            status,
+            adminNote,
+            adminReply: null,
+            actor,
+            viaTelegram,
+            maxNoteLength,
+            maxReplyLength: 4000,
+            cancellationToken);
+
+    public async Task<ClientReportDetailsDto?> UpdateAsync(
+        long id,
+        string? status,
+        string? adminNote,
+        string? adminReply,
+        string actor,
+        bool viaTelegram,
+        int maxNoteLength = 4000,
+        int maxReplyLength = 4000,
+        CancellationToken cancellationToken = default)
+    {
+        var report = await _context.ClientReports
+            .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        if (report == null)
+            return null;
+
+        string? normalizedStatus = null;
+        if (status != null)
+        {
+            normalizedStatus = status.Trim().ToLowerInvariant();
+            if (!AllowedStatuses.Contains(normalizedStatus))
+                throw new ClientReportException("INVALID_STATUS", "Unknown report status.");
+        }
+
+        string? note = null;
+        if (adminNote != null)
+        {
+            note = adminNote.Trim();
+            if (note.Length > maxNoteLength)
+            {
+                throw new ClientReportException(
+                    "NOTE_TOO_LONG",
+                    $"The note can be at most {maxNoteLength} characters.");
+            }
+        }
+
+        string? reply = null;
+        if (adminReply != null)
+        {
+            reply = adminReply.Trim();
+            if (reply.Length > maxReplyLength)
+            {
+                throw new ClientReportException(
+                    "REPLY_TOO_LONG",
+                    $"The player reply can be at most {maxReplyLength} characters.");
+            }
+        }
+
+        if (normalizedStatus == null && adminNote == null && adminReply == null)
+            throw new ClientReportException("NO_CHANGES", "Nothing to update.");
+
+        var previousStatus = report.Status;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var statusChanged = false;
+        if (normalizedStatus != null)
+        {
+            statusChanged = !string.Equals(report.Status, normalizedStatus, StringComparison.Ordinal);
+            report.Status = normalizedStatus;
+            if (normalizedStatus == "resolved")
+            {
+                report.ResolvedAt = now;
+                report.ResolvedBy = actor;
+            }
+            else
+            {
+                report.ResolvedAt = null;
+                report.ResolvedBy = null;
+            }
+        }
+
+        if (note != null)
+            report.AdminNote = note;
+
+        var replyChanged = false;
+        if (adminReply != null)
+        {
+            var normalizedReply = string.IsNullOrEmpty(reply) ? null : reply;
+            replyChanged = !string.Equals(
+                report.AdminReply ?? string.Empty,
+                normalizedReply ?? string.Empty,
+                StringComparison.Ordinal);
+
+            if (replyChanged)
+            {
+                report.AdminReply = normalizedReply;
+                if (normalizedReply != null)
+                {
+                    report.AdminReplyAt = now;
+                    report.AdminReplyBy = actor;
+                }
+                else
+                {
+                    report.AdminReplyAt = null;
+                    report.AdminReplyBy = null;
+                }
+            }
+        }
+
+        await _context.SaveChangesAsync(cancellationToken);
+
+        bool? notificationQueued = null;
+        string? notificationReason = null;
+        var publicReplyChanged = replyChanged && !string.IsNullOrEmpty(report.AdminReply);
+
+        if (publicReplyChanged || statusChanged)
+        {
+            if (_notifications == null)
+            {
+                notificationQueued = false;
+                notificationReason = "telegram_disabled";
+            }
+            else if (publicReplyChanged)
+            {
+                var result = await _notifications.NotifyReportReplyAsync(report, now, cancellationToken);
+                notificationQueued = result.Queued;
+                notificationReason = result.Reason;
+            }
+            else
+            {
+                var result = await _notifications.NotifyReportStatusChangedAsync(
+                    report, previousStatus, now, cancellationToken);
+                notificationQueued = result.Queued;
+                notificationReason = result.Reason;
+            }
+        }
+
+        if (_audit != null)
+        {
+            var details = viaTelegram
+                ? $"via=telegram; status={report.Status}; noteUpdated={(adminNote != null).ToString().ToLowerInvariant()}; noteChars={note?.Length ?? 0}; replyUpdated={replyChanged.ToString().ToLowerInvariant()}; replyChars={report.AdminReply?.Length ?? 0}; notified={notificationQueued?.ToString().ToLowerInvariant() ?? "none"}"
+                : $"status={report.Status}; noteUpdated={(adminNote != null).ToString().ToLowerInvariant()}; replyUpdated={replyChanged.ToString().ToLowerInvariant()}; notified={notificationQueued?.ToString().ToLowerInvariant() ?? "none"}";
+            await _audit.LogAsync(
+                actor,
+                "update_report",
+                "client_report",
+                report.Id,
+                details,
+                cancellationToken);
+        }
+
+        _logger.LogInformation(
+            "Report {ReportId} updated to {Status} by {Actor}.",
+            report.Id,
+            LogSanitizer.Clean(report.Status),
+            LogSanitizer.Clean(actor));
+
+        var updated = await GetDetailsAsync(report.Id, cancellationToken);
+        if (updated != null)
+        {
+            updated.NotificationQueued = notificationQueued;
+            updated.NotificationReason = notificationReason;
+        }
+
+        return updated;
     }
 
     private static async Task<ReportUploadFile?> ReadFileAsync(

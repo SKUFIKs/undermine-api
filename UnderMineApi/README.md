@@ -116,6 +116,7 @@ Jwt__Audience
 | `ServerStatusMonitorService` | фоновый SLP + scrape метрик всех серверов |
 | `ServerStatsRetentionService` | очистка старых `server_metric_samples` |
 | `ServerChatRetentionService` | очистка старых `server_chat_messages` |
+| `ServerProofRetentionService` | очистка истёкших записей `server_proofs` |
 | `MetricsSnapshotService` | gauges из БД/S3/Redis |
 
 `Database:MigrateOnStartup=false` и `Build:WorkerEnabled=false` используются на
@@ -145,14 +146,24 @@ SerilogRequestLogging
 
 ## Аутентификация и права
 
-- JWT HS256, срок 30 дней, claims: пользователь, роль, `token_version`, `jti`.
+- JWT HS256, срок 30 дней, claims: пользователь, роль, `token_version`, `jti`, `typ=user`.
 - Пароли — BCrypt; смена/сброс пароля инкрементирует `token_version`, старые JWT
   получают `401 TOKEN_REVOKED`.
 - Роль `admin` неявно имеет все права.
 - `moderator`/`user` используют таблицу `role_permissions`.
-- Базовые права: `servers.*`, `builds.upload`, `presets.create`, `users.*`,
-  `activity.view`, `reports.view`, `reports.manage`.
+- Базовые права: `servers.*`, `builds.upload`, `clean_builds.issue`,
+  `presets.create`, `users.*`, `activity.view`, `reports.view`, `reports.manage`.
 - UI скрывает недоступные разделы, но окончательная проверка всегда на API.
+- Protocol v3 для игровых серверов: Ed25519 challenge подписывается
+  зарегистрированным ключом сервера; клиент получает у API короткоживущий ES256
+  `server_proof` (`aud=serverId`, `nonce`, `jti`) и отправляет серверу только его.
+  Подробный контракт — в [SERVER_AUTH.md](../SERVER_AUTH.md). Погашение proof
+  (`POST /api/v1.0/auth/server-assertion/validate`) атомарно расходует `jti` и
+  перепроверяет ban/role/`token_version`/отзыв ключа. Старый `/validate-token`
+  оставлен как управляемый флагом `ServerAuth:LegacyUserTokenValidationEnabled`
+  переходный fallback. Публичный ключ сервера автоматически генерируется модом и
+  регистрируется через `POST /api/v1.0/servers/{id}/auth-keys` с `X-Internal-Token`;
+  API сохраняет его в `server_auth_keys` вместе с SHA-256 fingerprint.
 
 Публичные эндпоинты: login/register/validate-token, health и манифест сборки/сервера.
 Остальные требуют JWT; админские — соответствующего permission.
@@ -178,6 +189,28 @@ ZIP-чанки: файлы ≤ `Build:Bundles:MaxFileBytes` (512 КБ) соби�
 работает только при наличии локальной папки сборки.
 Активные сборки нельзя удалять. Большие сборки используют параллельные S3-загрузки
 и потоковый прогресс.
+
+### Чистые архивы для сторонних лаунчеров
+
+`CleanBuildArchiveService` формирует для каждого активного сервера отдельный ZIP из
+файлов привязанной завершённой сборки. В архив входят `FORCE_SYNC` и `DOWNLOAD_ONCE`;
+`PRESERVE` и `*.part` исключаются. Файлы читаются из локального каталога сборки, а при
+его отсутствии — из S3. Архив пишется во временный файл, хешируется и загружается в
+`downloads/clean-builds/{buildId}/{serverId}/{fingerprint}/{file}.zip`. Fingerprint
+считается по путям, SHA-256 и размерам включённых файлов, поэтому изменения сборки
+создают новый неизменяемый объект, а старый ключ автоматически перестаёт отдаваться
+по стабильному URL. Удаление сборки очищает её префикс clean-архивов.
+
+Публичные эндпоинты (анонимно):
+
+- `GET /api/v1.0/servers/clean-archives` — список активных серверов;
+- `GET /api/v1.0/servers/{id}/clean-archive` — метаданные и статус;
+- `GET /api/v1.0/servers/{id}/clean-archive/download` — 302 на CDN, при необходимости
+  предварительно собирает архив.
+
+Админские эндпоинты требуют `clean_builds.issue` и пишут аудит `build_clean_archive`:
+`GET /api/v1.0/admin/clean-builds` и
+`POST /api/v1.0/admin/clean-builds/{serverId}/build?force=false`.
 
 ## S3, Garage и файловый редактор
 
@@ -253,7 +286,7 @@ API scrape-ит Metrics URL напрямую, Prometheus для этого не 
 
 SPA лежит в `wwwroot/admin` (`index.html`, `app.js`, `styles.css`) и раздаётся с
 `Cache-Control: no-cache`. Сборщика нет. Основные разделы: Dashboard, Servers, Chat,
-Builds, Presets, Reports, Users, Activity, Settings.
+Builds, Downloads, Clean builds, Presets, Reports, Users, Activity, Settings.
 
 Файловый редактор сборки:
 

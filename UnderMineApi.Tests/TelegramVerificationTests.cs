@@ -80,7 +80,8 @@ public class TelegramVerificationTests : IDisposable
             _context,
             OptionsFactory.Create(_options),
             _userService,
-            NullLogger<TelegramVerificationService>.Instance);
+            NullLogger<TelegramVerificationService>.Instance,
+            _access);
 
         _auth = new AuthController(
             _context,
@@ -453,6 +454,9 @@ public class TelegramVerificationTests : IDisposable
 
         var controller = new InternalTelegramController(
             _telegram,
+            null!,
+            _context,
+            _access,
             NullLogger<InternalTelegramController>.Instance);
 
         var found = await controller.GetUserByTelegramId(999, CancellationToken.None);

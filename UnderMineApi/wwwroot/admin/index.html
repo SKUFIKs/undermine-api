@@ -42,6 +42,12 @@
                     <li><a href="#" data-page="builds">
                         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
                         <span class="nav-txt">Builds</span></a></li>
+                    <li><a href="#" data-page="downloads">
+                        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                        <span class="nav-txt">Downloads</span></a></li>
+                    <li><a href="#" data-page="clean-builds">
+                        <svg class="nav-ico" viewBox="0 0 24 24"><path d="M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
+                        <span class="nav-txt">Clean builds</span></a></li>
                     <li><a href="#" data-page="presets">
                         <svg class="nav-ico" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
                         <span class="nav-txt">Presets</span></a></li>
@@ -208,6 +214,102 @@
                                 <option value="failed">Failed</option>
                             </select>
                         </div>
+                    </div>
+                </section>
+
+                <!-- Downloads -->
+                <section id="page-downloads" class="page">
+                    <div class="page-head">
+                        <div>
+                            <h2>Downloads</h2>
+                            <p class="page-sub">Client and launcher download catalog shown by the Telegram bot</p>
+                        </div>
+                        <div class="page-actions">
+                            <label class="downloads-prerelease">
+                                <input type="checkbox" id="downloads-include-prerelease">
+                                Include pre-releases
+                            </label>
+                            <button id="downloads-sync-btn" class="btn">Sync GitHub Releases</button>
+                            <button id="downloads-add-btn" class="btn btn-primary">+ Add Artifact</button>
+                        </div>
+                    </div>
+
+                    <div id="downloads-settings-group" class="settings-group downloads-settings">
+                        <h3>Client availability <span id="downloads-state" class="status status-inactive">OFF</span></h3>
+                        <label class="toggle">
+                            <input type="checkbox" id="downloads-enabled-toggle">
+                            <span class="slider"></span>
+                        </label>
+                        <div class="downloads-setting-field">
+                            <label for="downloads-disabled-message">Disabled screen message (max 500 characters)</label>
+                            <textarea id="downloads-disabled-message" maxlength="500" rows="3"></textarea>
+                        </div>
+                        <div class="downloads-settings-actions">
+                            <button id="downloads-save-settings-btn" class="btn btn-primary">Save settings</button>
+                        </div>
+                        <p class="hint">When disabled, the bot hides every download link and shows only this message. Artifacts still keep their own enabled flags.</p>
+                    </div>
+
+                    <div class="table-card downloads-table-card">
+                        <table id="downloads-table">
+                            <thead>
+                                <tr>
+                                    <th>Platform</th>
+                                    <th>Variant</th>
+                                    <th>Title</th>
+                                    <th>Version</th>
+                                    <th>Enabled</th>
+                                    <th>File / URL</th>
+                                    <th>Updated</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <input type="file" id="download-upload-input" hidden>
+                </section>
+
+                <!-- Clean builds for third-party launchers -->
+                <section id="page-clean-builds" class="page">
+                    <div class="page-head">
+                        <div>
+                            <h2>Clean builds</h2>
+                            <p class="page-sub">Per-server client archives for third-party launchers</p>
+                        </div>
+                        <div class="page-actions">
+                            <button id="clean-builds-refresh-btn" class="btn">Refresh</button>
+                        </div>
+                    </div>
+
+                    <div class="settings-group">
+                        <h3>Archive issuance</h3>
+                        <p class="hint">
+                            Every active server exposes its own clean ZIP archive built from the
+                            server's linked build. Archives are generated on demand, cached on the
+                            CDN and rebuilt automatically when the build changes. Player-specific
+                            <code>PRESERVE</code> files (saves, logs, screenshots, etc.) are excluded.
+                            Access to this page and its API is controlled by the
+                            <code>clean_builds.issue</code> permission in Settings → Roles &amp; access.
+                        </p>
+                    </div>
+
+                    <div class="table-card">
+                        <table id="clean-builds-table">
+                            <thead>
+                                <tr>
+                                    <th>Server</th>
+                                    <th>Game / loader</th>
+                                    <th>Build</th>
+                                    <th>Archive</th>
+                                    <th>SHA-256</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="6" class="muted">Loading…</td></tr>
+                            </tbody>
+                        </table>
                     </div>
                 </section>
 
@@ -448,6 +550,14 @@
                             Configure what moderators and regular users may do in the admin panel.
                         </p>
                         <div id="role-permissions"></div>
+                    </div>
+                    <div class="settings-group">
+                        <h3>Telegram bot commands</h3>
+                        <p class="hint">
+                            Enable or disable bot commands for each role. Command access still does not
+                            grant API permissions: admin actions remain protected separately.
+                        </p>
+                        <div id="telegram-command-access"></div>
                     </div>
                 </section>
             </main>

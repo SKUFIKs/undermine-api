@@ -1,0 +1,105 @@
+# Prometheus alert rules for the UnderMine Telegram bot and its API-side Telegram metrics.
+#
+# Import into prometheus-grafana-lab (for example via ansible rule_files). All alerts keep
+# environment/instance labels so staging and production alerts never mix.
+groups:
+  - name: undermine-telegram-bot
+    rules:
+      - alert: TelegramBotDown
+        expr: up{job="undermine-tg-bot"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: telegram-bot
+        annotations:
+          summary: "Telegram bot target is down"
+          description: >-
+            Prometheus cannot scrape job=undermine-tg-bot for instance {{ $labels.instance }}
+            (environment {{ $labels.environment }}). The bot process or its loopback
+            /healthz + /metrics server on 127.0.0.1:9091 is unreachable.
+
+      - alert: TelegramBotWorkerStalled
+        expr: >-
+          undermine_tg_bot_notifications_worker_enabled == 1 and
+          (time() - undermine_tg_bot_notifications_worker_last_heartbeat_timestamp_seconds) > 120
+        for: 2m
+        labels:
+          severity: critical
+          service: telegram-bot
+        annotations:
+          summary: "Telegram notification pull worker is stalled"
+          description: >-
+            The notification pull worker is enabled on {{ $labels.instance }}
+            (environment {{ $labels.environment }}), but its last completed loop iteration is
+            older than 120 seconds. A lease error still updates the heartbeat, so a stale
+            heartbeat means the worker goroutine itself is stuck or stopped.
+
+      - alert: TelegramBotAPIErrors
+        expr: >-
+          sum by (environment, instance) (
+            increase(undermine_tg_bot_api_requests_total{status!~"2.."}[5m])
+          ) > 5
+        for: 5m
+        labels:
+          severity: warning
+          service: telegram-bot
+        annotations:
+          summary: "Telegram bot API request errors"
+          description: >-
+            More than 5 non-2xx/timeout/network responses from UnderMineApi were recorded by the
+            bot on {{ $labels.instance }} (environment {{ $labels.environment }}) in the last
+            5 minutes.
+
+      - alert: TelegramBotNotificationsFailedRecent
+        expr: >-
+          sum by (environment, instance) (
+            increase(undermine_tg_bot_notifications_total{result="failed"}[15m])
+          ) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: telegram-bot
+        annotations:
+          summary: "New failed Telegram notifications"
+          description: >-
+            The bot recorded at least one failed notification delivery on {{ $labels.instance }}
+            (environment {{ $labels.environment }}) in the last 15 minutes. Triggered by a
+            counter increase so a single old terminal failure does not stay active for days.
+
+      - alert: TelegramNotificationsPendingHigh
+        expr: max by (environment, instance) (undermine_telegram_notifications_pending) > 100
+        for: 10m
+        labels:
+          severity: warning
+          service: undermine-api
+        annotations:
+          summary: "Telegram notification queue depth is high"
+          description: >-
+            The outbox has more than 100 pending Telegram notifications for
+            {{ $labels.instance }} (environment {{ $labels.environment }}) for 10 minutes.
+
+      - alert: TelegramNotificationsFailedAccumulated
+        expr: max by (environment, instance) (undermine_telegram_notifications_failed) > 10
+        for: 15m
+        labels:
+          severity: warning
+          service: undermine-api
+        annotations:
+          summary: "Too many accumulated failed Telegram notifications"
+          description: >-
+            More than 10 Telegram notifications are in the terminal failed status for
+            {{ $labels.instance }} (environment {{ $labels.environment }}). Failed rows are
+            retained for NotificationRetentionDays (default 7), so this is a backlog threshold,
+            not a per-event alert.
+
+      - alert: TelegramSupportTicketsOpenHigh
+        expr: max by (environment, instance) (undermine_telegram_support_tickets_open) > 10
+        for: 30m
+        labels:
+          severity: warning
+          service: undermine-api
+        annotations:
+          summary: "Open Telegram support tickets are accumulating"
+          description: >-
+            More than 10 support tickets have been open for at least 30 minutes for
+            {{ $labels.instance }} (environment {{ $labels.environment }}).

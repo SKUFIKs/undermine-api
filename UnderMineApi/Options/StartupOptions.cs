@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.Extensions.Options;
 
 namespace UnderMineApi.Options;
@@ -7,6 +8,43 @@ public sealed class JwtOptions
     public string Key { get; set; } = string.Empty;
     public string Issuer { get; set; } = string.Empty;
     public string Audience { get; set; } = string.Empty;
+}
+
+public sealed class ServerAuthOptions
+{
+    /// <summary>Lifetime of a one-time server proof in seconds (recommended: 60).</summary>
+    public int ProofTtlSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// Optional base64 PKCS#8 P-256 private key or PEM. When empty the API generates and
+    /// persists a shared P-256 key in server_proof_signing_keys.
+    /// </summary>
+    public string? ProofSigningKey { get; set; }
+
+    public string ProofSigningKeyId { get; set; } = "server-proof-config";
+
+    /// <summary>
+    /// Verify the Ed25519 challenge signature forwarded by the client. Disable only for a
+    /// temporary migration window; production should keep this enabled.
+    /// </summary>
+    public bool RequireChallengeSignature { get; set; }
+
+    /// <summary>
+    /// Temporary compatibility switch for old authmod versions that still call /validate-token
+    /// with a user bearer token. Disable after all servers and clients support protocol v3.
+    /// </summary>
+    public bool LegacyUserTokenValidationEnabled { get; set; } = true;
+
+    public int ProofRetentionHours { get; set; } = 24;
+    public int CleanupIntervalMinutes { get; set; } = 60;
+    public int MaxActiveKeysPerServer { get; set; } = 5;
+
+    /// <summary>
+    /// Optional shared <c>X-Internal-Token</c> that lets game servers register their
+    /// Ed25519 public key automatically. When empty, <c>ServerChat:InternalToken</c> is
+    /// used as a fallback. Automatic registration is disabled when both are empty.
+    /// </summary>
+    public string KeyRegistrationToken { get; set; } = string.Empty;
 }
 
 public sealed class S3Options
@@ -71,6 +109,18 @@ public sealed class TelegramBotOptions
     public int ResendCooldownSeconds { get; set; } = 60;
     public int UnverifiedAccountRetentionHours { get; set; } = 24;
     public int CleanupIntervalMinutes { get; set; } = 60;
+    public int SupportNewTicketCooldownSeconds { get; set; } = 300;
+    public int SupportMaxConsecutiveUserMessages { get; set; } = 3;
+    public int SupportRetentionDays { get; set; } = 90;
+    public bool NotificationsEnabled { get; set; } = true;
+    public long? AdminAlertChatId { get; set; }
+    public int ServerDownFailureThreshold { get; set; } = 2;
+    public double ServerLowTpsThreshold { get; set; } = 15.0;
+    public int ServerLowTpsSamples { get; set; } = 2;
+    public int ServerLowTpsCooldownMinutes { get; set; } = 15;
+    public int NotificationMaxAttempts { get; set; } = 5;
+    public int NotificationLeaseSeconds { get; set; } = 60;
+    public int NotificationRetentionDays { get; set; } = 7;
 
     /// <summary>Bot username without the leading <c>@</c>.</summary>
     public string NormalizedUsername => Username.Trim().TrimStart('@');
@@ -126,6 +176,24 @@ public static class StartupOptionsExtensions
                 "Jwt:Issuer and Jwt:Audience are required.")
             .ValidateOnStart();
 
+        services.AddOptions<ServerAuthOptions>()
+            .Bind(configuration.GetSection("ServerAuth"))
+            .Validate(o => o.ProofTtlSeconds is >= 10 and <= 300,
+                "ServerAuth:ProofTtlSeconds must be between 10 and 300.")
+            .Validate(o => IsValidServerProofSigningKey(o.ProofSigningKey),
+                "ServerAuth:ProofSigningKey must be a base64 PKCS#8 or PEM P-256 private key.")
+            .Validate(o => !string.IsNullOrWhiteSpace(o.ProofSigningKeyId) && o.ProofSigningKeyId.Length <= 64,
+                "ServerAuth:ProofSigningKeyId must be 1-64 characters.")
+            .Validate(o => o.ProofRetentionHours is >= 1 and <= 720,
+                "ServerAuth:ProofRetentionHours must be between 1 and 720.")
+            .Validate(o => o.CleanupIntervalMinutes is >= 1 and <= 1440,
+                "ServerAuth:CleanupIntervalMinutes must be between 1 and 1440.")
+            .Validate(o => o.MaxActiveKeysPerServer is >= 1 and <= 20,
+                "ServerAuth:MaxActiveKeysPerServer must be between 1 and 20.")
+            .Validate(o => string.IsNullOrWhiteSpace(o.KeyRegistrationToken) || o.KeyRegistrationToken.Trim().Length >= 32,
+                "ServerAuth:KeyRegistrationToken must be at least 32 characters when configured.")
+            .ValidateOnStart();
+
         services.AddOptions<S3Options>()
             .Bind(configuration.GetSection("S3"))
             .Validate(o => !string.IsNullOrWhiteSpace(o.Endpoint), "S3:Endpoint is required.")
@@ -171,6 +239,28 @@ public static class StartupOptionsExtensions
                 "TelegramBot:UnverifiedAccountRetentionHours cannot be negative.")
             .Validate(o => o.CleanupIntervalMinutes > 0,
                 "TelegramBot:CleanupIntervalMinutes must be greater than zero.")
+            .Validate(o => o.SupportNewTicketCooldownSeconds >= 0,
+                "TelegramBot:SupportNewTicketCooldownSeconds cannot be negative.")
+            .Validate(o => o.SupportMaxConsecutiveUserMessages > 0,
+                "TelegramBot:SupportMaxConsecutiveUserMessages must be greater than zero.")
+            .Validate(o => o.SupportRetentionDays >= 0,
+                "TelegramBot:SupportRetentionDays cannot be negative.")
+            .Validate(o => !o.AdminAlertChatId.HasValue || o.AdminAlertChatId.Value != 0,
+                "TelegramBot:AdminAlertChatId must be null or a non-zero Telegram chat id.")
+            .Validate(o => o.ServerDownFailureThreshold >= 1,
+                "TelegramBot:ServerDownFailureThreshold must be at least 1.")
+            .Validate(o => o.ServerLowTpsThreshold >= 0,
+                "TelegramBot:ServerLowTpsThreshold cannot be negative.")
+            .Validate(o => o.ServerLowTpsSamples >= 1,
+                "TelegramBot:ServerLowTpsSamples must be at least 1.")
+            .Validate(o => o.ServerLowTpsCooldownMinutes >= 0,
+                "TelegramBot:ServerLowTpsCooldownMinutes cannot be negative.")
+            .Validate(o => o.NotificationMaxAttempts >= 1,
+                "TelegramBot:NotificationMaxAttempts must be at least 1.")
+            .Validate(o => o.NotificationLeaseSeconds >= 1,
+                "TelegramBot:NotificationLeaseSeconds must be at least 1.")
+            .Validate(o => o.NotificationRetentionDays >= 0,
+                "TelegramBot:NotificationRetentionDays cannot be negative.")
             .ValidateOnStart();
 
         services.AddOptions<ServerChatOptions>()
@@ -216,5 +306,26 @@ public static class StartupOptionsExtensions
             .ValidateOnStart();
 
         return services;
+    }
+
+    private static bool IsValidServerProofSigningKey(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return true;
+
+        try
+        {
+            using var ecdsa = ECDsa.Create();
+            var trimmed = value.Trim();
+            if (trimmed.Contains("BEGIN", StringComparison.Ordinal))
+                ecdsa.ImportFromPem(trimmed);
+            else
+                ecdsa.ImportPkcs8PrivateKey(Convert.FromBase64String(trimmed), out _);
+            return ecdsa.KeySize == 256;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

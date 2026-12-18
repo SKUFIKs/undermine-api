@@ -26,15 +26,18 @@ public class AdminReportsController : ControllerBase
 {
     private readonly AppDbContext _context;
     private readonly AdminAuditService _audit;
+    private readonly ClientReportService _reports;
     private readonly ILogger<AdminReportsController> _logger;
 
     public AdminReportsController(
         AppDbContext context,
         AdminAuditService audit,
+        ClientReportService reports,
         ILogger<AdminReportsController> logger)
     {
         _context = context;
         _audit = audit;
+        _reports = reports;
         _logger = logger;
     }
 
@@ -55,133 +58,23 @@ public class AdminReportsController : ControllerBase
         [FromQuery] int days = 0,
         CancellationToken cancellationToken = default)
     {
-        page = Math.Max(1, page);
-        pageSize = Math.Clamp(pageSize, 1, 100);
-
-        var reports = _context.ClientReports.AsNoTracking();
-
-        if (!string.IsNullOrWhiteSpace(status))
+        try
         {
-            var normalized = status.Trim().ToLowerInvariant();
-            if (!ClientReportService.AllowedStatuses.Contains(normalized))
-                return BadRequest(new { Error = "INVALID_STATUS", Message = "Unknown report status." });
-
-            reports = reports.Where(r => r.Status == normalized);
+            var pageResult = await _reports.ListAsync(
+                status, page, pageSize, kind, query, userId, days, cancellationToken);
+            return Ok(pageResult);
         }
-
-        if (!string.IsNullOrWhiteSpace(kind))
+        catch (ClientReportException ex)
         {
-            var normalized = kind.Trim().ToLowerInvariant();
-            if (!ClientReportService.AllowedKinds.Contains(normalized))
-                return BadRequest(new { Error = "INVALID_KIND", Message = "Unknown report kind." });
-
-            reports = reports.Where(r => r.Kind == normalized);
+            return BadRequest(new { Error = ex.Code, Message = ex.Message });
         }
-
-        if (userId.HasValue)
-            reports = reports.Where(r => r.UserId == userId.Value);
-
-        if (days > 0)
-        {
-            var since = DateTimeOffset.UtcNow
-                .AddDays(-Math.Clamp(days, 1, 365))
-                .ToUnixTimeSeconds();
-            reports = reports.Where(r => r.CreatedAt >= since);
-        }
-
-        if (!string.IsNullOrWhiteSpace(query))
-        {
-            var term = query.Trim().ToLowerInvariant();
-            if (term.Length > 100)
-                term = term[..100];
-
-            reports = reports.Where(r =>
-                r.Title.ToLower().Contains(term) ||
-                r.DeviceId.ToLower().Contains(term) ||
-                (r.ServerName != null && r.ServerName.ToLower().Contains(term)) ||
-                (r.User != null && r.User.Username.ToLower().Contains(term)));
-        }
-
-        var totalCount = await reports.CountAsync(cancellationToken);
-
-        var items = await reports
-            .OrderByDescending(r => r.CreatedAt)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(r => new ClientReportListItemDto
-            {
-                Id = r.Id,
-                UserId = r.UserId,
-                Username = r.User != null ? r.User.Username : null,
-                DeviceId = r.DeviceId,
-                Kind = r.Kind,
-                Title = r.Title,
-                LauncherVersion = r.LauncherVersion,
-                MinecraftVersion = r.MinecraftVersion,
-                Loader = r.Loader,
-                ServerName = r.ServerName,
-                Status = r.Status,
-                CreatedAt = r.CreatedAt,
-                FileCount = r.Files.Count,
-                TotalBytes = r.Files.Sum(f => f.Size)
-            })
-            .ToListAsync(cancellationToken);
-
-        return Ok(new ClientReportPageDto
-        {
-            Items = items,
-            TotalCount = totalCount,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize)
-        });
     }
 
     [HttpGet("{id:long}")]
     [Authorize(Policy = Permissions.ReportsView)]
     public async Task<IActionResult> Get(long id, CancellationToken cancellationToken = default)
     {
-        var report = await _context.ClientReports
-            .AsNoTracking()
-            .Where(r => r.Id == id)
-            .Select(r => new ClientReportDetailsDto
-            {
-                Id = r.Id,
-                UserId = r.UserId,
-                Username = r.User != null ? r.User.Username : null,
-                DeviceId = r.DeviceId,
-                Kind = r.Kind,
-                Title = r.Title,
-                Summary = r.Summary,
-                LauncherVersion = r.LauncherVersion,
-                MinecraftVersion = r.MinecraftVersion,
-                Loader = r.Loader,
-                ServerName = r.ServerName,
-                Os = r.Os,
-                Ip = r.Ip,
-                Status = r.Status,
-                AdminNote = r.AdminNote,
-                ConsentVersion = r.ConsentVersion,
-                CreatedAt = r.CreatedAt,
-                ResolvedAt = r.ResolvedAt,
-                ResolvedBy = r.ResolvedBy,
-                FileCount = r.Files.Count,
-                TotalBytes = r.Files.Sum(f => f.Size),
-                Files = r.Files
-                    .OrderBy(f => f.Id)
-                    .Select(f => new ClientReportFileDto
-                    {
-                        Id = f.Id,
-                        Kind = f.Kind,
-                        FileName = f.FileName,
-                        ContentType = f.ContentType,
-                        Size = f.Size,
-                        Sha256 = f.Sha256,
-                        CreatedAt = f.CreatedAt
-                    })
-                    .ToList()
-            })
-            .FirstOrDefaultAsync(cancellationToken);
+        var report = await _reports.GetDetailsAsync(id, cancellationToken);
 
         if (report == null)
             return NotFound(new { Error = "REPORT_NOT_FOUND", Message = "Report not found." });
@@ -225,69 +118,37 @@ public class AdminReportsController : ControllerBase
         [FromBody] UpdateClientReportDto request,
         CancellationToken cancellationToken = default)
     {
-        var report = await _context.ClientReports
-            .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
-
-        if (report == null)
-            return NotFound(new { Error = "REPORT_NOT_FOUND", Message = "Report not found." });
-
-        string? normalizedStatus = null;
-        if (request.Status != null)
+        try
         {
-            normalizedStatus = request.Status.Trim().ToLowerInvariant();
-            if (!ClientReportService.AllowedStatuses.Contains(normalizedStatus))
-                return BadRequest(new { Error = "INVALID_STATUS", Message = "Unknown report status." });
-        }
+            var updated = await _reports.UpdateAsync(
+                id,
+                request.Status,
+                request.AdminNote,
+                request.AdminReply,
+                GetActor(),
+                viaTelegram: false,
+                maxNoteLength: 4000,
+                maxReplyLength: 2000,
+                cancellationToken: cancellationToken);
+            if (updated == null)
+                return NotFound(new { Error = "REPORT_NOT_FOUND", Message = "Report not found." });
 
-        string? note = null;
-        if (request.AdminNote != null)
-        {
-            note = request.AdminNote.Trim();
-            if (note.Length > 4000)
-                return BadRequest(new { Error = "NOTE_TOO_LONG", Message = "The note can be at most 4000 characters." });
-        }
-
-        if (normalizedStatus == null && request.AdminNote == null)
-            return BadRequest(new { Error = "NO_CHANGES", Message = "Nothing to update." });
-
-        var actor = GetActor();
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-        if (normalizedStatus != null)
-        {
-            report.Status = normalizedStatus;
-
-            if (normalizedStatus == "resolved")
+            return Ok(new
             {
-                report.ResolvedAt = now;
-                report.ResolvedBy = actor;
-            }
-            else
-            {
-                report.ResolvedAt = null;
-                report.ResolvedBy = null;
-            }
+                Message = "Report updated.",
+                Status = updated.Status,
+                AdminReply = updated.AdminReply,
+                AdminReplyAt = updated.AdminReplyAt,
+                AdminReplyBy = updated.AdminReplyBy,
+                TelegramLinked = updated.TelegramLinked,
+                NotificationQueued = updated.NotificationQueued,
+                NotificationReason = updated.NotificationReason
+            });
         }
-
-        if (note != null)
-            report.AdminNote = note;
-
-        await _context.SaveChangesAsync(cancellationToken);
-
-        // The admin note may contain sensitive player data; only the status is audited.
-        await _audit.LogAsync(
-            actor,
-            "update_client_report",
-            "client_report",
-            report.Id,
-            $"status={report.Status}",
-            cancellationToken);
-
-        _logger.LogInformation(
-            "Admin {Actor} updated report {ReportId} to {Status}.",
-            actor, report.Id, LogSanitizer.Clean(report.Status));
-
-        return Ok(new { Message = "Report updated.", Status = report.Status });
+        catch (ClientReportException ex)
+        {
+            return BadRequest(new { Error = ex.Code, Message = ex.Message });
+        }
     }
 
     [HttpDelete("{id:long}")]

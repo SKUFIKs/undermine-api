@@ -119,16 +119,24 @@ const ACTIVITY_ACTION_LABELS = {
     change_own_password: 'Change own password',
     delete_user: 'Delete user',
     update_role_permissions: 'Update role permissions',
+    update_telegram_command_access: 'Update bot command access',
     set_maintenance: 'Set maintenance mode',
     create_build_directory: 'Create build folder',
     delete_build_directory: 'Delete build folder',
     update_build_settings: 'Update build settings',
+    update_report: 'Update crash report',
     update_client_report: 'Update crash report',
     delete_client_report: 'Delete crash report',
     delete_build_file: 'Delete build file',
     rename_build_file: 'Rename build file',
+    update_build_file_policy: 'Update build file policy',
     upload_build_file: 'Upload build file',
-    create_build_file: 'Create build file'
+    create_build_file: 'Create build file',
+    set_client_downloads: 'Set client downloads',
+    update_download_artifact: 'Update download artifact',
+    build_clean_archive: 'Build clean archive',
+    register_server_auth_key: 'Register server auth key',
+    revoke_server_auth_key: 'Revoke server auth key'
 };
 
 function activityActionLabel(action) {
@@ -281,7 +289,18 @@ const API_ERROR_TEXT = {
     'FORBIDDEN': 'You do not have permission to perform this action.',
     'NOT_FOUND': 'The requested record was not found.',
     'RATE_LIMITED': 'Too many requests — wait a few seconds and try again.',
-    'MAINTENANCE': 'The API is in maintenance mode.'
+    'MAINTENANCE': 'The API is in maintenance mode.',
+    'INVALID_URL': 'URL must be an absolute https:// address without credentials.',
+    'INVALID_MESSAGE': 'The disabled-screen message must be at most 500 characters.',
+    'INVALID_PLATFORM': 'Unknown download platform.',
+    'INVALID_VARIANT': 'Unknown artifact variant for this platform.',
+    'ARTIFACT_NOT_FOUND': 'Download artifact not found.',
+    'FILE_REQUIRED': 'Choose a non-empty file to upload.',
+    'GITHUB_RELEASE_NOT_FOUND': 'No matching launcher release was found (the repository may be private).',
+    'GITHUB_RATE_LIMITED': 'GitHub API rate limit exceeded. Try again later.',
+    'GITHUB_TIMEOUT': 'GitHub API request timed out. Try again later.',
+    'GITHUB_UNAVAILABLE': 'Could not reach GitHub Releases.',
+    'GITHUB_INVALID_RESPONSE': 'GitHub Releases returned an unexpected response.'
 };
 
 function friendlyError(message) {
@@ -421,6 +440,8 @@ function pageAllowed(page) {
         case 'servers': return can('servers.view') || can('servers.create') || can('servers.edit');
         case 'chat': return can('servers.view');
         case 'builds': return can('builds.upload');
+        case 'downloads': return can('builds.upload');
+        case 'clean-builds': return can('clean_builds.issue');
         case 'presets': return can('presets.create');
         case 'users': return can('users.view');
         case 'reports': return can('reports.view');
@@ -453,6 +474,9 @@ function applyAccess() {
     toggle('add-build-btn', can('builds.upload'));
     toggle('import-modpack-btn', can('builds.upload'));
     toggle('repack-all-builds-btn', can('builds.upload'));
+    toggle('downloads-sync-btn', can('builds.upload'));
+    toggle('downloads-add-btn', can('builds.upload'));
+    toggle('downloads-settings-group', isAdmin);
     toggle('add-preset-btn', can('presets.create'));
 
     if (!pageAllowed(currentPage)) {
@@ -481,6 +505,8 @@ async function loadPage(page) {
             }
             break;
         case 'builds': await loadBuilds(); startBuildsRefresh(); break;
+        case 'downloads': await loadDownloads(); break;
+        case 'clean-builds': await loadCleanBuilds(); break;
         case 'presets': await loadPresets(); break;
         case 'users': await loadUsers(); break;
         case 'reports': await loadReports(); break;
@@ -1360,13 +1386,14 @@ function initVersionPickers(prefix, initial, onChange) {
     refreshMinecraft(settings.mcVersion || '', settings.loaderVersion || '');
 }
 
-function serverModal(server, builds) {
+function serverModal(server, builds, authKeys) {
     const s = server || {};
     const c = s.config || {};
     const isEdit = s.id !== undefined && s.id !== null;
     const selected = (s.loaderType || 'vanilla').toLowerCase();
 
     serverBuilds = builds || [];
+    const serverAuthKeys = authKeys || [];
 
     const options = LOADER_OPTIONS.map(l =>
         `<option value="${l}" ${l === selected ? 'selected' : ''}>${l}</option>`
@@ -1409,6 +1436,7 @@ function serverModal(server, builds) {
             <input type="text" id="server-metrics-url" placeholder="https://play.example.com:49155/metrics" value="${esc(s.metricsUrl || '')}">
             <p class="hint">Prometheus exporter endpoint. Provides TPS, MSPT and process uptime; without it only Server List Ping data is collected.</p>
         </div>
+        <div id="server-auth-keys-section" class="form-group"></div>
         <div class="form-group check-row">
             <input type="checkbox" id="server-metrics-insecure" ${s.metricsSkipTlsVerify ? 'checked' : ''}>
             <label for="server-metrics-insecure" class="inline">Allow self-signed certificate</label>
@@ -1423,6 +1451,8 @@ function serverModal(server, builds) {
         </div>
     `);
 
+    renderServerAuthKeys(isEdit ? s.id : null, serverAuthKeys);
+
     // Keep the "Client Build" choice across the async version loads, and re-render it whenever
     // the chosen MC / loader versions change so the "Auto" option reflects the matching build.
     let serverBuildChoice = (s.buildId === null || s.buildId === undefined) ? '__auto__'
@@ -1431,6 +1461,95 @@ function serverModal(server, builds) {
     renderServerBuildPicker(serverBuildChoice);
     const buildEl = document.getElementById('server-build');
     if (buildEl) buildEl.addEventListener('change', () => { serverBuildChoice = buildEl.value; });
+}
+
+function renderServerAuthKeys(serverId, keys) {
+    const host = document.getElementById('server-auth-keys-section');
+    if (!host) return;
+
+    if (!serverId) {
+        host.innerHTML = '<p class="hint">Save the server first, then register its Ed25519 auth key.</p>';
+        return;
+    }
+
+    const rows = (keys || []).map(k => {
+        const status = k.isActive
+            ? '<span class="status status-active">Active</span>'
+            : '<span class="status status-inactive">Revoked</span>';
+        const action = k.isActive
+            ? `<button class="btn btn-sm btn-danger" data-action="revoke-server-auth-key"
+                       data-server="${serverId}" data-fingerprint="${esc(k.fingerprint)}">Revoke</button>`
+            : '—';
+        return `<tr>
+            <td><code title="${esc(k.fingerprint)}">${esc(String(k.fingerprint).slice(0, 16))}…</code>
+                ${k.label ? `<br><small class="muted">${esc(k.label)}</small>` : ''}</td>
+            <td>${status}</td>
+            <td>${esc(fmtDate(k.createdAt))}<br><small class="muted">${esc(k.createdBy || '')}</small></td>
+            <td>${action}</td>
+        </tr>`;
+    }).join('');
+
+    host.innerHTML = `
+        <label>Server auth keys (Ed25519)</label>
+        <p class="hint">The game server signs its v3 auth challenge with the matching private key. Register the public key here; rotate by adding a new key and revoking the old one.</p>
+        ${rows
+            ? `<table class="report-files">
+                   <thead><tr><th>Fingerprint</th><th>Status</th><th>Created</th><th></th></tr></thead>
+                   <tbody>${rows}</tbody>
+               </table>`
+            : '<p class="muted">No auth keys registered.</p>'}
+        <div class="form-group">
+            <label for="server-auth-key-public">New Ed25519 public key (base64url or hex)</label>
+            <input type="text" id="server-auth-key-public" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="form-group">
+            <label for="server-auth-key-label">Key label (optional)</label>
+            <input type="text" id="server-auth-key-label" maxlength="100">
+        </div>
+        <button class="btn btn-sm" data-action="add-server-auth-key" data-id="${serverId}">Add auth key</button>
+    `;
+}
+
+async function refreshServerAuthKeys(serverId) {
+    try {
+        const data = await api(`/admin/servers/${serverId}/auth-keys`);
+        renderServerAuthKeys(serverId, data?.keys || []);
+    } catch (e) {
+        toast('error', 'Failed to load server auth keys: ' + e.message);
+    }
+}
+
+async function addServerAuthKey(serverId) {
+    const publicKey = val('server-auth-key-public').trim();
+    const label = val('server-auth-key-label').trim();
+    if (!publicKey) {
+        toast('error', 'Paste the Ed25519 public key first.');
+        return;
+    }
+
+    try {
+        await api(`/admin/servers/${serverId}/auth-keys`, {
+            method: 'POST',
+            body: JSON.stringify({ publicKey, label: label || null })
+        });
+        toast('success', 'Server auth key registered.');
+        await refreshServerAuthKeys(serverId);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function revokeServerAuthKey(serverId, fingerprint) {
+    if (!confirm('Revoke this server auth key? The server will not be able to issue proofs with it anymore.')) return;
+    try {
+        await api(`/admin/servers/${serverId}/auth-keys/${encodeURIComponent(fingerprint)}`, {
+            method: 'DELETE'
+        });
+        toast('success', 'Server auth key revoked.');
+        await refreshServerAuthKeys(serverId);
+    } catch (e) {
+        toast('error', e.message);
+    }
 }
 
 async function fetchCompletedBuilds() {
@@ -1451,11 +1570,12 @@ async function addServer() {
 async function editServer(id) {
     try {
         // Single server endpoint also returns config + build manifest straight from the database.
-        const [server, builds] = await Promise.all([
+        const [server, builds, authKeys] = await Promise.all([
             api(`/admin/servers/${id}`),
-            fetchCompletedBuilds()
+            fetchCompletedBuilds(),
+            api(`/admin/servers/${id}/auth-keys`).catch(() => ({ keys: [] }))
         ]);
-        serverModal(server, builds);
+        serverModal(server, builds, authKeys?.keys || []);
     } catch (e) {
         toast('error', 'Failed to load server: ' + e.message);
     }
@@ -2045,6 +2165,7 @@ function buildDirectoryView() {
                         <tr>
                             <th>Name</th>
                             <th>Size</th>
+                            <th>Policy</th>
                             <th>Modified</th>
                             <th></th>
                         </tr>
@@ -2084,7 +2205,7 @@ function buildDirectoryRows() {
     const files = editorFiles.filter(f => !term || description(f.name).toLowerCase().includes(term));
 
     if (!directories.length && !files.length) {
-        return `<tr><td colspan="4" class="file-empty">${term ? 'Nothing matches this filter.' : 'This folder is empty.'}</td></tr>`;
+        return `<tr><td colspan="5" class="file-empty">${term ? 'Nothing matches this filter.' : 'This folder is empty.'}</td></tr>`;
     }
 
     return directories.map(d => `
@@ -2096,6 +2217,7 @@ function buildDirectoryRows() {
                 </div>
             </td>
             <td class="file-size-cell">—</td>
+            <td class="file-policy-cell">—</td>
             <td class="file-modified-cell">${fmtTimestamp(d.modifiedAt)}</td>
             <td class="file-actions-cell">
                 ${rowMenu('dir', d.path)}
@@ -2110,6 +2232,12 @@ function buildDirectoryRows() {
                 </div>
             </td>
             <td class="file-size-cell">${fmtBytes(f.size)}</td>
+            <td class="file-policy-cell">
+                <select class="file-policy-select" data-policy-path="${esc(f.path)}"
+                        aria-label="Sync policy for ${esc(f.name)}">
+                    ${filePolicyOptions(f.policy)}
+                </select>
+            </td>
             <td class="file-modified-cell">${fmtTimestamp(f.modifiedAt)}</td>
             <td class="file-actions-cell">
                 ${rowMenu('file', f.path)}
@@ -2121,6 +2249,15 @@ function fileIcon(isDirectory) {
     return isDirectory
         ? '<svg class="file-ico folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
         : '<svg class="file-ico" viewBox="0 0 24 24"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v5h5"/></svg>';
+}
+
+const BUILD_FILE_POLICIES = ['FORCE_SYNC', 'DOWNLOAD_ONCE', 'PRESERVE'];
+
+function filePolicyOptions(current) {
+    const normalized = description(current).trim().toUpperCase();
+    return BUILD_FILE_POLICIES
+        .map(value => `<option value="${value}" ${value === normalized ? 'selected' : ''}>${value}</option>`)
+        .join('');
 }
 
 function rowMenu(kind, path) {
@@ -2197,7 +2334,14 @@ function renderEditorFilePane() {
     const path = esc(file.path);
     const head = `
         <h4>${esc(file.name || file.path)}</h4>
-        <p class="muted">${fmtBytes(file.size)} · ${esc(file.policy)} · sha256 ${esc(description(file.sha256).substring(0, 12))}…</p>
+        <p class="muted">${fmtBytes(file.size)} · sha256 ${esc(description(file.sha256).substring(0, 12))}…</p>
+        <div class="editor-policy-row">
+            <span>Sync policy</span>
+            <select class="file-policy-select" data-policy-path="${path}"
+                    aria-label="Sync policy for ${esc(file.name || file.path)}">
+                ${filePolicyOptions(file.policy)}
+            </select>
+        </div>
         <div class="editor-file-actions">
             <button class="btn btn-sm" data-action="editor-download" data-path="${path}">Download</button>
             <button class="btn btn-sm" data-action="editor-rename" data-path="${path}">Rename</button>
@@ -2333,6 +2477,38 @@ function updateEditorFile(file) {
     }
 
     editorFiles.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function updateEditorFilePolicy(path, policy, select) {
+    if (!editorBuild || !path) return;
+
+    const existing = editorFiles.find(f => f.path === path);
+    const previous = existing?.policy || '';
+    if (select) select.disabled = true;
+
+    try {
+        const file = await api(`/admin/builds/${editorBuild.id}/files/policy`, {
+            method: 'PUT',
+            body: JSON.stringify({ path, policy })
+        });
+        file.name = file.name || description(path).split('/').pop();
+        updateEditorFile(file);
+        if (select) select.disabled = false;
+
+        if (editorSelectedPath === file.path) {
+            if (editorFileContent) editorFileContent.policy = file.policy;
+        } else {
+            renderDirectoryRows();
+        }
+
+        toast('success', `${file.name || path}: policy changed to ${file.policy}.`);
+    } catch (e) {
+        if (select) {
+            select.disabled = false;
+            select.value = previous;
+        }
+        toast('error', e.message);
+    }
 }
 
 async function deleteEditorFile(path = editorSelectedPath) {
@@ -2949,6 +3125,403 @@ function clearActivityFilters() {
     loadActivity(true);
 }
 
+// ---------- downloads ----------
+
+const DOWNLOAD_PLATFORMS = [
+    { value: 'windows', label: 'Windows' },
+    { value: 'macos_arm64', label: 'macOS Apple Silicon (arm64)' },
+    { value: 'macos_x64', label: 'macOS Intel (x64)' },
+    { value: 'linux', label: 'Linux' },
+    { value: 'manual', label: 'Clean build (manual)' }
+];
+
+const DOWNLOAD_VARIANTS = {
+    windows: [
+        { value: 'setup_exe', label: 'Setup.exe' },
+        { value: 'setup_msi', label: 'Setup.msi' },
+        { value: 'portable_zip', label: 'Portable.zip' }
+    ],
+    macos_arm64: [
+        { value: 'pkg', label: '.pkg' },
+        { value: 'portable_zip', label: 'portable.zip' }
+    ],
+    macos_x64: [
+        { value: 'pkg', label: '.pkg' },
+        { value: 'portable_zip', label: 'portable.zip' }
+    ],
+    linux: [{ value: 'appimage', label: '.AppImage' }],
+    manual: [{ value: 'archive', label: 'Archive (.mrpack / .zip)' }]
+};
+
+let downloadsData = null;
+let pendingDownloadUploadId = null;
+
+function downloadPlatformLabel(value) {
+    const entry = DOWNLOAD_PLATFORMS.find(p => p.value === value);
+    return entry ? entry.label : value;
+}
+
+function downloadVariantLabel(value) {
+    for (const list of Object.values(DOWNLOAD_VARIANTS)) {
+        const entry = list.find(v => v.value === value);
+        if (entry) return entry.label;
+    }
+    return value;
+}
+
+function downloadVariantOptions(platform, selected) {
+    const list = DOWNLOAD_VARIANTS[platform] || [];
+    return list.map(v =>
+        `<option value="${esc(v.value)}" ${v.value === selected ? 'selected' : ''}>${esc(v.label)}</option>`
+    ).join('');
+}
+
+function populateDownloadVariants(platform, selected) {
+    const select = document.getElementById('download-artifact-variant');
+    if (!select) return;
+    select.innerHTML = downloadVariantOptions(platform, selected);
+}
+
+function downloadStateLabel(enabled) {
+    const state = document.getElementById('downloads-state');
+    if (!state) return;
+    state.textContent = enabled ? 'ON' : 'OFF';
+    state.className = 'status ' + (enabled ? 'status-active' : 'status-inactive');
+}
+
+async function loadDownloads() {
+    try {
+        const data = await api('/admin/downloads');
+        downloadsData = data || {};
+        const enabled = !!downloadsData.enabled;
+        const toggle = document.getElementById('downloads-enabled-toggle');
+        if (toggle) toggle.checked = enabled;
+        downloadStateLabel(enabled);
+
+        const message = document.getElementById('downloads-disabled-message');
+        if (message) message.value = downloadsData.disabledMessage || '';
+
+        renderDownloadsTable(downloadsData.artifacts || []);
+    } catch (e) {
+        toast('error', 'Failed to load downloads: ' + e.message);
+    }
+}
+
+function renderDownloadsTable(items) {
+    const tbody = document.querySelector('#downloads-table tbody');
+    if (!tbody) return;
+
+    if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">No download artifacts yet. Add an artifact or sync GitHub Releases.</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = items.map(a => {
+        const fileInfo = a.fileName
+            ? `<div>${esc(a.fileName)}</div>` +
+              `<small class="muted">${esc(fmtBytes(a.sizeBytes))}${a.sha256 ? ' · sha256 ' + esc(String(a.sha256).slice(0, 12)) + '…' : ''}</small>`
+            : '<small class="muted">External URL</small>';
+        const urlInfo = a.downloadUrl
+            ? `<div class="download-url-cell" title="${esc(a.downloadUrl)}">${esc(truncateText(a.downloadUrl, 46))}</div>`
+            : '';
+        const actions = [];
+        if (can('builds.upload')) {
+            actions.push(`<button class="btn btn-sm" data-action="edit-download-artifact" data-id="${a.id}">Edit</button>`);
+            actions.push(`<button class="btn btn-sm" data-action="upload-download-artifact" data-id="${a.id}">Upload</button>`);
+            actions.push(`<button class="btn btn-sm btn-danger" data-action="delete-download-artifact" data-id="${a.id}">Delete</button>`);
+        }
+        return `<tr>
+            <td>${esc(downloadPlatformLabel(a.platform))}</td>
+            <td>${esc(downloadVariantLabel(a.variant))}</td>
+            <td>${esc(a.title)}</td>
+            <td>${esc(a.version)}</td>
+            <td><span class="badge ${a.isEnabled ? 'badge-on' : 'badge-off'}">${a.isEnabled ? 'enabled' : 'disabled'}</span></td>
+            <td>${fileInfo}${urlInfo}</td>
+            <td>${esc(fmtTimestamp(a.updatedAt))}${a.updatedBy ? `<br><small class="muted">${esc(a.updatedBy)}</small>` : ''}</td>
+            <td><div class="btn-group">${actions.join('')}</div></td>
+        </tr>`;
+    }).join('');
+}
+
+async function saveDownloadSettings() {
+    const enabled = !!document.getElementById('downloads-enabled-toggle')?.checked;
+    const message = document.getElementById('downloads-disabled-message')?.value?.trim() || '';
+    try {
+        await api('/admin/downloads/settings', {
+            method: 'PUT',
+            body: JSON.stringify({ enabled, disabledMessage: message })
+        });
+        toast('success', 'Download settings saved.');
+        await loadDownloads();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+function showDownloadArtifactModal(artifactId) {
+    const existing = (downloadsData?.artifacts || []).find(a => a.id === Number(artifactId)) || null;
+    const isEdit = !!existing;
+    const platform = existing?.platform || 'windows';
+    const variant = existing?.variant || (DOWNLOAD_VARIANTS[platform]?.[0]?.value || 'setup_exe');
+
+    const platformOptions = DOWNLOAD_PLATFORMS.map(p =>
+        `<option value="${esc(p.value)}" ${p.value === platform ? 'selected' : ''}>${esc(p.label)}</option>`
+    ).join('');
+
+    const fileInfo = isEdit && existing.fileName
+        ? `<p class="hint">Uploaded file: <strong>${esc(existing.fileName)}</strong> (${esc(fmtBytes(existing.sizeBytes))})` +
+          `${existing.sha256 ? ` · sha256 <code>${esc(existing.sha256)}</code>` : ''}${existing.s3Key ? `<br>S3 key: <code>${esc(existing.s3Key)}</code>` : ''}</p>`
+        : '';
+
+    showModal(`
+        <h3>${isEdit ? 'Edit download artifact' : 'Add download artifact'}</h3>
+        <div class="form-group">
+            <label for="download-artifact-platform">Platform</label>
+            <select id="download-artifact-platform" ${isEdit ? 'disabled' : ''}>${platformOptions}</select>
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-variant">Variant</label>
+            <select id="download-artifact-variant" ${isEdit ? 'disabled' : ''}>${downloadVariantOptions(platform, variant)}</select>
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-title">Button title (max 80)</label>
+            <input type="text" id="download-artifact-title" maxlength="80" value="${esc(existing?.title || '')}">
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-version">Version (max 64)</label>
+            <input type="text" id="download-artifact-version" maxlength="64" value="${esc(existing?.version || '')}">
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-url">Download URL (https://)</label>
+            <input type="text" id="download-artifact-url" maxlength="1000" value="${esc(existing?.downloadUrl || '')}">
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-mirror">Mirror URL (optional, https://)</label>
+            <input type="text" id="download-artifact-mirror" maxlength="1000" value="${esc(existing?.mirrorUrl || '')}">
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-notes">Notes / platform instructions (optional)</label>
+            <textarea id="download-artifact-notes" rows="3" maxlength="4000">${esc(existing?.notes || '')}</textarea>
+        </div>
+        <div class="form-group">
+            <label for="download-artifact-sort">Sort order</label>
+            <input type="number" id="download-artifact-sort" value="${existing?.sortOrder ?? 0}">
+        </div>
+        <div class="form-group check-row">
+            <input type="checkbox" id="download-artifact-enabled" ${existing?.isEnabled ? 'checked' : ''}>
+            <label class="inline" for="download-artifact-enabled">Enabled (shown in the bot when global switch is on)</label>
+        </div>
+        ${fileInfo}
+        <div class="btn-group">
+            <button class="btn btn-primary" data-action="save-download-artifact" data-id="${isEdit ? existing.id : ''}">${isEdit ? 'Save' : 'Create'}</button>
+            <button class="btn" data-action="close-modal">Cancel</button>
+        </div>
+    `);
+}
+
+async function saveDownloadArtifact(id) {
+    const payload = {
+        platform: val('download-artifact-platform'),
+        variant: val('download-artifact-variant'),
+        title: val('download-artifact-title'),
+        version: val('download-artifact-version'),
+        downloadUrl: val('download-artifact-url'),
+        mirrorUrl: val('download-artifact-mirror') || null,
+        notes: val('download-artifact-notes') || null,
+        sortOrder: Number(val('download-artifact-sort')) || 0,
+        isEnabled: !!document.getElementById('download-artifact-enabled')?.checked
+    };
+
+    try {
+        await api('/admin/downloads/artifacts', {
+            method: 'PUT',
+            body: JSON.stringify(payload)
+        });
+        closeModal();
+        toast('success', id ? 'Artifact saved.' : 'Artifact created.');
+        await loadDownloads();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+function triggerDownloadUpload(id) {
+    pendingDownloadUploadId = Number(id);
+    const input = document.getElementById('download-upload-input');
+    if (!input) return;
+    input.value = '';
+    input.click();
+}
+
+async function uploadDownloadFile(file) {
+    const id = pendingDownloadUploadId;
+    pendingDownloadUploadId = null;
+    if (!id || !file) return;
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+        toast('info', `Uploading ${file.name}…`);
+        const result = await api(`/admin/downloads/artifacts/${id}/upload`, {
+            method: 'POST',
+            body: formData
+        });
+        toast('success', `Uploaded ${result.fileName || 'file'}.`);
+        await loadDownloads();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function deleteDownloadArtifact(id) {
+    if (!confirm('Delete this download artifact? An object uploaded to S3 is removed too.')) return;
+    try {
+        await api(`/admin/downloads/artifacts/${id}`, { method: 'DELETE' });
+        toast('success', 'Artifact deleted.');
+        await loadDownloads();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function syncDownloadsFromGitHub() {
+    const includePrerelease = !!document.getElementById('downloads-include-prerelease')?.checked;
+    try {
+        const result = await api(`/admin/downloads/sync-github?includePrerelease=${includePrerelease ? 'true' : 'false'}`, {
+            method: 'POST'
+        });
+        toast('success', `Synced ${result.tag}: ${result.created} created, ${result.updated} updated.`);
+        await loadDownloads();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+// ---------- clean builds for third-party launchers ----------
+
+function cleanArchiveStatusBadge(status) {
+    switch (status) {
+        case 'ready':
+            return '<span class="status status-active">Ready</span>';
+        case 'missing':
+            return '<span class="status status-pending">Not generated</span>';
+        case 'empty':
+            return '<span class="status status-failed">Empty</span>';
+        case 'no_build':
+            return '<span class="status status-inactive">No build</span>';
+        default:
+            return `<span class="status status-inactive">${esc(status || 'unknown')}</span>`;
+    }
+}
+
+function renderCleanBuildsTable(items) {
+    const tbody = document.querySelector('#clean-builds-table tbody');
+    if (!tbody) return;
+
+    if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">No active servers. Add or activate a server first.</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = items.map(a => {
+        const build = a.buildId
+            ? `<div>${esc(a.buildName || 'Build')}</div><small class="muted" title="${esc(a.buildId)}">${esc(shortBuildId(a.buildId))}</small>`
+            : '<span class="muted">—</span>';
+        const game = `${esc(a.gameVersion)}<br><small class="muted">${esc(a.loaderType)}${a.loaderVersion ? ' ' + esc(a.loaderVersion) : ''}</small>`;
+
+        const archiveLines = [cleanArchiveStatusBadge(a.status)];
+        if (a.fileName) archiveLines.push(`<div>${esc(a.fileName)}</div>`);
+        if (a.fileCount != null) {
+            archiveLines.push(`<small class="muted">${a.fileCount} files${a.sizeBytes != null ? ' · ' + esc(fmtBytes(a.sizeBytes)) : ''}</small>`);
+        }
+        if (a.error) archiveLines.push(`<small class="muted">${esc(a.error)}</small>`);
+
+        const sha = a.sha256
+            ? `<code title="${esc(a.sha256)}">${esc(String(a.sha256).slice(0, 12))}…</code>`
+            : '<span class="muted">—</span>';
+
+        const actions = [];
+        if (a.status === 'ready' || a.status === 'missing') {
+            const force = a.status === 'ready';
+            actions.push(`<button class="btn btn-sm" data-action="generate-clean-archive" data-id="${a.serverId}" data-force="${force ? 'true' : 'false'}">${force ? 'Rebuild' : 'Generate'}</button>`);
+        }
+        if (a.status === 'ready' && a.downloadUrl) {
+            actions.push(`<a class="btn btn-sm" href="${esc(a.downloadUrl)}" target="_blank" rel="noopener">Download</a>`);
+        }
+        if (a.downloadUrl) {
+            actions.push(`<button class="btn btn-sm" data-action="copy-clean-archive-link" data-url="${esc(a.downloadUrl)}">Copy link</button>`);
+        }
+
+        return `<tr>
+            <td>${a.serverId} · ${esc(a.serverName)}</td>
+            <td>${game}</td>
+            <td>${build}</td>
+            <td>${archiveLines.join('')}</td>
+            <td>${sha}</td>
+            <td><div class="btn-group">${actions.length ? actions.join('') : '—'}</div></td>
+        </tr>`;
+    }).join('');
+}
+
+async function loadCleanBuilds() {
+    try {
+        const items = await api('/admin/clean-builds');
+        renderCleanBuildsTable(items || []);
+    } catch (e) {
+        const tbody = document.querySelector('#clean-builds-table tbody');
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="6" class="muted">Failed to load clean builds: ${esc(e.message)}</td></tr>`;
+        }
+        toast('error', 'Failed to load clean builds: ' + e.message);
+    }
+}
+
+async function generateCleanArchive(serverId, force) {
+    const buttons = document.querySelectorAll(`[data-action="generate-clean-archive"][data-id="${serverId}"]`);
+    buttons.forEach(button => {
+        button.disabled = true;
+        button.textContent = 'Working…';
+    });
+
+    try {
+        const result = await api(`/admin/clean-builds/${serverId}/build${force ? '?force=true' : ''}`, {
+            method: 'POST'
+        });
+        toast('success', `Clean archive ready: ${result.fileName || 'archive'}.`);
+        await loadCleanBuilds();
+    } catch (e) {
+        toast('error', 'Failed to build clean archive: ' + e.message);
+        await loadCleanBuilds();
+    }
+}
+
+async function copyCleanArchiveLink(button) {
+    const raw = button?.dataset?.url;
+    if (!raw) return;
+
+    const url = new URL(raw, window.location.origin).href;
+    try {
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(url);
+        } else {
+            const area = document.createElement('textarea');
+            area.value = url;
+            area.setAttribute('readonly', '');
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.appendChild(area);
+            area.select();
+            const copied = document.execCommand('copy');
+            area.remove();
+            if (!copied) throw new Error('clipboard is unavailable');
+        }
+        toast('success', 'Clean build download link copied.');
+    } catch (e) {
+        toast('error', 'Could not copy link: ' + e.message);
+    }
+}
+
 // ---------- settings ----------
 
 async function loadSettings() {
@@ -2963,6 +3536,7 @@ async function loadSettings() {
     }
 
     await loadRolePermissions();
+    await loadTelegramCommandAccess();
 }
 
 async function loadRolePermissions() {
@@ -3014,6 +3588,60 @@ async function saveRolePermissions(role) {
             body: JSON.stringify({ permissions })
         });
         toast('success', `${role} access saved.`);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function loadTelegramCommandAccess() {
+    const host = document.getElementById('telegram-command-access');
+    if (!host) return;
+
+    try {
+        const data = await api('/admin/telegram/commands');
+        const catalog = data.commands || [];
+        const roles = data.roles || [];
+
+        host.innerHTML = roles.map(role => {
+            const disabled = new Set(role.disabledCommands || []);
+            const checks = catalog.map(command => `
+                <label class="perm-check">
+                    <input type="checkbox" data-bot-command="${esc(command.key)}" ${disabled.has(command.key) ? '' : 'checked'}>
+                    <span>
+                        <strong>${esc(command.command)} — ${esc(command.label)}</strong>
+                        <small>${esc(command.description)}</small>
+                    </span>
+                </label>`).join('');
+
+            return `
+                <div class="role-card" data-bot-role="${esc(role.role)}">
+                    <div class="role-card-head">
+                        <h4>${esc(role.label)}</h4>
+                        <span class="status ${roleStatusClass(role.role)}">${esc(role.role)}</span>
+                    </div>
+                    <div class="role-permissions">${checks}</div>
+                    <button class="btn btn-primary" data-action="save-telegram-command-access" data-role="${esc(role.role)}">Save ${esc(role.label)} commands</button>
+                </div>`;
+        }).join('');
+    } catch (e) {
+        console.error(e);
+        host.innerHTML = `<p class="hint">Failed to load bot command access: ${esc(e.message)}</p>`;
+    }
+}
+
+async function saveTelegramCommandAccess(role) {
+    const card = document.querySelector(`.role-card[data-bot-role="${CSS.escape(role)}"]`);
+    if (!card) return;
+
+    const disabledCommands = Array.from(card.querySelectorAll('input[data-bot-command]:not(:checked)'))
+        .map(input => input.dataset.botCommand);
+
+    try {
+        await api(`/admin/telegram/commands/${encodeURIComponent(role)}`, {
+            method: 'PUT',
+            body: JSON.stringify({ disabledCommands })
+        });
+        toast('success', `${role} bot commands saved.`);
     } catch (e) {
         toast('error', e.message);
     }
@@ -3239,6 +3867,9 @@ async function viewReport(id) {
                 ${report.username ? `Player @${esc(report.username)}` : 'Anonymous report'}
                 · ${esc(report.kind)} · ${fmtDate(report.createdAt)}
                 ${report.serverName ? ` · server ${esc(report.serverName)}` : ''}
+                · ${report.telegramLinked
+                    ? '<span class="status status-active">Telegram linked</span>'
+                    : '<span class="status status-inactive">Telegram not linked</span>'}
             </p>
 
             <div class="report-meta">
@@ -3266,20 +3897,33 @@ async function viewReport(id) {
 
             ${manage ? `
                 <h4>Support workflow</h4>
+                <p class="hint">
+                    ${report.telegramLinked
+                        ? 'Saving a reply or changing the status sends a Telegram notification to the player.'
+                        : 'The player has no linked Telegram account — replies and status changes cannot be delivered through the bot.'}
+                </p>
                 <div class="form-group">
                     <label>Status</label>
                     <select id="report-status">${statusOptions}</select>
                 </div>
                 <div class="form-group">
-                    <label>Admin note</label>
+                    <label for="report-reply">Reply to player</label>
+                    <textarea id="report-reply" rows="5" maxlength="2000"
+                              placeholder="Explain the cause and the solution. This text is sent to the player via the Telegram bot.">${esc(report.adminReply || '')}</textarea>
+                </div>
+                <div class="form-group">
+                    <label for="report-note">Internal admin note</label>
                     <textarea id="report-note" rows="4" maxlength="4000"
-                              placeholder="What was found and what to tell the player...">${esc(report.adminNote || '')}</textarea>
+                              placeholder="Internal note for the team (not sent to the player)...">${esc(report.adminNote || '')}</textarea>
                 </div>
                 <div class="btn-group">
                     <button class="btn btn-primary" data-action="save-report" data-id="${report.id}">Save</button>
                 </div>
             ` : ''}
 
+            ${report.adminReplyAt
+                ? `<p class="hint">Player reply saved ${fmtDate(report.adminReplyAt)} by ${esc(report.adminReplyBy || '—')}</p>`
+                : ''}
             ${report.resolvedAt
                 ? `<p class="hint">Resolved ${fmtDate(report.resolvedAt)} by ${esc(report.resolvedBy || '—')}</p>`
                 : ''}
@@ -3292,13 +3936,28 @@ async function viewReport(id) {
 async function saveReport(id) {
     const status = document.getElementById('report-status')?.value || null;
     const note = document.getElementById('report-note')?.value ?? null;
+    const reply = document.getElementById('report-reply')?.value ?? null;
 
     try {
-        await api(`/admin/reports/${id}`, {
+        const result = await api(`/admin/reports/${id}`, {
             method: 'PATCH',
-            body: JSON.stringify({ status, adminNote: note })
+            body: JSON.stringify({ status, adminNote: note, adminReply: reply })
         });
-        toast('success', 'Report updated');
+        if (result?.notificationQueued === true) {
+            toast('success', 'Report updated. Player notified via Telegram.');
+        } else if (result?.notificationQueued === false) {
+            const reason = String(result.notificationReason || '');
+            const detail = reason === 'anonymous' || reason === 'telegram_not_linked'
+                ? 'the player has no linked Telegram account'
+                : reason === 'bot_blocked'
+                    ? 'the player blocked the bot'
+                    : reason === 'telegram_disabled'
+                        ? 'Telegram notifications are disabled'
+                        : 'the notification could not be queued';
+            toast('info', `Report updated; ${detail}.`);
+        } else {
+            toast('success', 'Report updated');
+        }
         closeModal();
         await loadReports();
     } catch (e) {
@@ -3916,6 +4575,24 @@ document.getElementById('add-server-btn').addEventListener('click', addServer);
 document.getElementById('add-build-btn').addEventListener('click', addBuild);
 document.getElementById('import-modpack-btn').addEventListener('click', importModpack);
 
+document.getElementById('downloads-save-settings-btn')?.addEventListener('click', saveDownloadSettings);
+document.getElementById('downloads-sync-btn')?.addEventListener('click', syncDownloadsFromGitHub);
+document.getElementById('downloads-add-btn')?.addEventListener('click', () => showDownloadArtifactModal(null));
+document.getElementById('clean-builds-refresh-btn')?.addEventListener('click', loadCleanBuilds);
+document.getElementById('downloads-enabled-toggle')?.addEventListener('change', (e) => {
+    downloadStateLabel(!!e.target.checked);
+});
+document.getElementById('download-upload-input')?.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) uploadDownloadFile(file);
+    e.target.value = '';
+});
+document.getElementById('modal-body')?.addEventListener('change', (e) => {
+    if (e.target && e.target.id === 'download-artifact-platform') {
+        populateDownloadVariants(e.target.value, null);
+    }
+});
+
 document.getElementById('user-search').addEventListener('input', (e) => {
     clearTimeout(searchTimer);
     const query = e.target.value.trim();
@@ -3994,6 +4671,8 @@ document.addEventListener('click', (event) => {
         case 'upload-custom-mod': uploadCustomMod(Number(button.dataset.id)); break;
         case 'create-preset': createPreset(); break;
         case 'save-server': saveServer(button.dataset.id ? Number(button.dataset.id) : undefined); break;
+        case 'add-server-auth-key': addServerAuthKey(Number(button.dataset.id)); break;
+        case 'revoke-server-auth-key': revokeServerAuthKey(Number(button.dataset.server), button.dataset.fingerprint); break;
         case 'save-build': saveBuild(); break;
         case 'import-modpack-modrinth': importModpackFromModrinth(); break;
         case 'import-modpack-file': importModpackFromFile(); break;
@@ -4034,6 +4713,13 @@ document.addEventListener('click', (event) => {
         case 'delete-user': deleteUser(button); break;
         case 'confirm-delete-user': confirmDeleteUser(Number(button.dataset.id)); break;
         case 'save-role-permissions': saveRolePermissions(button.dataset.role); break;
+        case 'save-telegram-command-access': saveTelegramCommandAccess(button.dataset.role); break;
+        case 'edit-download-artifact': showDownloadArtifactModal(Number(button.dataset.id)); break;
+        case 'save-download-artifact': saveDownloadArtifact(Number(button.dataset.id) || null); break;
+        case 'upload-download-artifact': triggerDownloadUpload(Number(button.dataset.id)); break;
+        case 'delete-download-artifact': deleteDownloadArtifact(Number(button.dataset.id)); break;
+        case 'generate-clean-archive': generateCleanArchive(Number(button.dataset.id), button.dataset.force === 'true'); break;
+        case 'copy-clean-archive-link': copyCleanArchiveLink(button); break;
         case 'close-modal': closeModal(); break;
         case 'view-build': viewBuild(button); break;
         case 'view-logs': viewBuildLogs(button); break;
@@ -4204,6 +4890,10 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
     if (e.target.id === 'editor-upload-input') {
         uploadEditorFiles(e.target.files);
+        return;
+    }
+    if (e.target instanceof HTMLSelectElement && e.target.classList.contains('file-policy-select')) {
+        updateEditorFilePolicy(e.target.dataset.policyPath || '', e.target.value, e.target);
     }
 });
 

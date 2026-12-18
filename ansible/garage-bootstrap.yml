@@ -1,11 +1,14 @@
 ---
-# One-time Garage cluster bootstrap: layout, API key, bucket, website.
+# One-time Garage cluster bootstrap: layout, separate production/staging API
+# keys, buckets and websites.
 # Do not run this on every deployment.
 #
 #   ansible-playbook -i inventory.ini garage-bootstrap.yml
 #
-# The generated API key is written to /etc/garage/undermine-api.key
-# on prod-1 (root-only). Copy it into deploy/.env.production.
+# Generated keys are written root-only on prod-1:
+#   /etc/garage/undermine-api.key          -> production Vault app secret
+#   /etc/garage/undermine-api-staging.key  -> staging Vault app-staging secret
+# Never reuse the production key for staging.
 - name: Load variables from HashiCorp Vault
   hosts: garage
   gather_facts: false

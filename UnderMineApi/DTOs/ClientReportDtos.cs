@@ -58,6 +58,12 @@ public class ClientReportDetailsDto : ClientReportListItemDto
     public string? Os { get; set; }
     public string? Ip { get; set; }
     public string? AdminNote { get; set; }
+    public string? AdminReply { get; set; }
+    public long? AdminReplyAt { get; set; }
+    public string? AdminReplyBy { get; set; }
+    public bool TelegramLinked { get; set; }
+    public bool? NotificationQueued { get; set; }
+    public string? NotificationReason { get; set; }
     public string ConsentVersion { get; set; } = string.Empty;
     public long? ResolvedAt { get; set; }
     public string? ResolvedBy { get; set; }
@@ -77,4 +83,5 @@ public class UpdateClientReportDto
 {
     public string? Status { get; set; }
     public string? AdminNote { get; set; }
+    public string? AdminReply { get; set; }
 }

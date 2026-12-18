@@ -1,7 +1,9 @@
 ﻿namespace UnderMineApi.DTOs;
 
 public record ServerConfig(
-    string LoaderVersion);
+    string LoaderVersion,
+    string? ServerPublicKey = null,
+    string? ServerKeyFingerprint = null);
 
 public record ServerList(
     string Id,
@@ -9,5 +11,7 @@ public record ServerList(
     string GameVersion,
     string LoaderType,
     string IPAddress,
-    ServerConfig? Config);
+    ServerConfig? Config,
+    string? ServerPublicKey = null,
+    string? ServerKeyFingerprint = null);
 

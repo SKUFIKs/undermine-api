@@ -1,0 +1,360 @@
+package notifications
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// ErrUnknownEventType marks an event type the renderer does not know.
+var ErrUnknownEventType = errors.New("unknown notification event type")
+
+// Renderer turns an outbox event and JSON payload into an HTML Telegram message.
+type Renderer interface {
+	Render(eventType string, payload json.RawMessage) (string, error)
+}
+
+// HTMLRenderer safely escapes every interpolated field and truncates long text.
+type HTMLRenderer struct{}
+
+type notificationPayload struct {
+	Username        string   `json:"username"`
+	RealName        string   `json:"realName"`
+	IP              string   `json:"ip"`
+	OccurredAt      int64    `json:"occurredAt"`
+	InitiatedBy     string   `json:"initiatedBy"`
+	Reason          string   `json:"reason"`
+	ExpiresAt       *int64   `json:"expiresAt"`
+	ServerID        int64    `json:"serverId"`
+	ServerName      string   `json:"serverName"`
+	Address         string   `json:"address"`
+	LastSuccessAt   *int64   `json:"lastSuccessAt"`
+	DowntimeSeconds int64    `json:"downtimeSeconds"`
+	LatencyMs       *int     `json:"latencyMs"`
+	TPS             *float64 `json:"tps"`
+	MSPT            *float64 `json:"mspt"`
+	PlayersOnline   *int     `json:"playersOnline"`
+	BuildID         int64    `json:"buildId"`
+	Name            string   `json:"name"`
+	McVersion       string   `json:"mcVersion"`
+	LoaderType      string   `json:"loaderType"`
+	LoaderVersion   *string  `json:"loaderVersion"`
+	TotalFiles      int      `json:"totalFiles"`
+	DurationSeconds float64  `json:"durationSeconds"`
+	Attempts        int      `json:"attempts"`
+	Error           string   `json:"error"`
+	ReportID        int64    `json:"reportId"`
+	Kind            string   `json:"kind"`
+	Title           string   `json:"title"`
+	DeviceID        string   `json:"deviceId"`
+	MinecraftVer    *string  `json:"minecraftVersion"`
+	Loader          *string  `json:"loader"`
+	OS              *string  `json:"os"`
+	PreviousStatus  string   `json:"previousStatus"`
+	Status          string   `json:"status"`
+	Reply           string   `json:"reply"`
+}
+
+const maxTelegramMessageRunes = 4096
+
+func (HTMLRenderer) Render(eventType string, payload json.RawMessage) (string, error) {
+	switch eventType {
+	case "auth.login_new_ip", "auth.password_changed", "account.banned", "account.unbanned",
+		"server.down", "server.up", "server.low_tps",
+		"build.completed", "build.failed", "report.created",
+		"report.status_changed", "report.reply":
+	default:
+		return "", ErrUnknownEventType
+	}
+
+	var data notificationPayload
+	if len(payload) > 0 {
+		if err := json.Unmarshal(payload, &data); err != nil {
+			return "", fmt.Errorf("decode notification payload: %w", err)
+		}
+	}
+
+	date := formatDate(data.OccurredAt)
+	switch eventType {
+	case "auth.login_new_ip":
+		return safeMessage(fmt.Sprintf(
+			"Вход с нового IP-адреса\n\nВ аккаунт <b>%s</b> выполнен вход с нового адреса: %s\nВремя: %s\n\nЕсли это были не вы — срочно смените пароль в лаунчере.",
+			displayName(data.RealName, data.Username),
+			escapeValue(data.IP, 64),
+			date,
+		)), nil
+
+	case "auth.password_changed":
+		who := "самостоятельно"
+		switch data.InitiatedBy {
+		case "admin":
+			who = "администратором"
+		case "self":
+			who = "самостоятельно"
+		}
+		return safeMessage(fmt.Sprintf(
+			"Пароль изменён\n\nПароль аккаунта <b>%s</b> изменён (%s).\nВремя: %s\n\nЕсли вы не меняли пароль — срочно обратитесь в поддержку.",
+			displayName(data.RealName, data.Username),
+			who,
+			date,
+		)), nil
+
+	case "account.banned":
+		expires := "навсегда"
+		if data.ExpiresAt != nil && *data.ExpiresAt > 0 {
+			expires = "до " + formatDate(*data.ExpiresAt)
+		}
+		return safeMessage(fmt.Sprintf(
+			"Ваш аккаунт заблокирован\n\nАккаунт: <b>%s</b>\nПричина: %s\nСрок: %s",
+			displayName(data.RealName, data.Username),
+			escapeValue(data.Reason, 300),
+			expires,
+		)), nil
+
+	case "account.unbanned":
+		return safeMessage(fmt.Sprintf(
+			"Блокировка снята\n\nАккаунт: <b>%s</b>\nВремя: %s",
+			displayName(data.RealName, data.Username),
+			date,
+		)), nil
+
+	case "server.down":
+		lastSuccess := "не было"
+		if data.LastSuccessAt != nil && *data.LastSuccessAt > 0 {
+			lastSuccess = formatDate(*data.LastSuccessAt)
+		}
+		return safeMessage(fmt.Sprintf(
+			"[Алерт] Сервер <b>%s</b> недоступен\n\nСтатус: Оффлайн\nАдрес: %s\nПоследний ответ: %s\nВремя: %s",
+			escapeValue(data.ServerName, 100),
+			escapeValue(optionalText(data.Address, "неизвестно"), 100),
+			lastSuccess,
+			date,
+		)), nil
+
+	case "server.up":
+		latency := "неизвестно"
+		if data.LatencyMs != nil {
+			latency = fmt.Sprintf("%d мс", *data.LatencyMs)
+		}
+		return safeMessage(fmt.Sprintf(
+			"[Алерт] Сервер <b>%s</b> восстановлен\n\nПростой: %s\nЗадержка: %s\nВремя: %s",
+			escapeValue(data.ServerName, 100),
+			formatUptime(maxInt64(0, data.DowntimeSeconds)),
+			latency,
+			date,
+		)), nil
+
+	case "server.low_tps":
+		tps := "неизвестно"
+		if data.TPS != nil {
+			tps = formatFloat(*data.TPS)
+		}
+		mspt := "неизвестно"
+		if data.MSPT != nil {
+			mspt = formatFloat(*data.MSPT)
+		}
+		players := "неизвестно"
+		if data.PlayersOnline != nil {
+			players = strconv.Itoa(*data.PlayersOnline)
+		}
+		return safeMessage(fmt.Sprintf(
+			"[Алерт] Низкий TPS на сервере <b>%s</b>\n\nTPS: %s\nMSPT: %s\nИгроков онлайн: %s\nВремя: %s",
+			escapeValue(data.ServerName, 100),
+			tps,
+			mspt,
+			players,
+			date,
+		)), nil
+
+	case "build.completed":
+		version := formatVersion(data.McVersion, data.LoaderType, data.LoaderVersion)
+		return safeMessage(fmt.Sprintf(
+			"[Сборка] Сборка #%d завершена (%s)\n\nВерсия: %s\nФайлов: %d\nДлительность: %s\nВремя: %s",
+			data.BuildID,
+			escapeValue(data.Name, 100),
+			version,
+			data.TotalFiles,
+			formatUptime(maxInt64(0, int64(data.DurationSeconds))),
+			date,
+		)), nil
+
+	case "build.failed":
+		version := formatVersion(data.McVersion, data.LoaderType, data.LoaderVersion)
+		return safeMessage(fmt.Sprintf(
+			"[Сборка] Ошибка сборки #%d (%s)\n\nВерсия: %s\nПопыток: %d\nПричина: %s\nВремя: %s",
+			data.BuildID,
+			escapeValue(data.Name, 100),
+			version,
+			data.Attempts,
+			escapeValue(optionalText(data.Error, "неизвестна"), 300),
+			date,
+		)), nil
+
+	case "report.created":
+		player := "анонимно"
+		if strings.TrimSpace(data.Username) != "" {
+			player = escapeValue(data.Username, 100)
+		}
+		version := formatVersion(optionalText(ptrString(data.MinecraftVer), ""), optionalText(ptrString(data.Loader), ""), nil)
+		osName := escapeValue(optionalText(ptrString(data.OS), "неизвестно"), 200)
+		return safeMessage(fmt.Sprintf(
+			"[Краш-репорт #%d] %s\n\nТип: %s\nИгрок: %s · Устройство: %s\nВерсия: %s · ОС: %s\nВремя: %s",
+			data.ReportID,
+			escapeValue(optionalText(data.Title, "без заголовка"), 200),
+			escapeValue(optionalText(data.Kind, "unknown"), 20),
+			player,
+			escapeValue(optionalText(data.DeviceID, "неизвестно"), 128),
+			version,
+			osName,
+			date,
+		)), nil
+
+	case "report.status_changed":
+		return safeMessage(fmt.Sprintf(
+			"Статус обращения по краш-репорту #%d изменён\n\nТема: %s\nСтатус: %s\nВремя: %s",
+			data.ReportID,
+			escapeValue(optionalText(data.Title, "без заголовка"), 200),
+			reportStatusLabel(data.Status),
+			date,
+		)), nil
+
+	case "report.reply":
+		return safeMessage(fmt.Sprintf(
+			"Ответ по краш-репорту #%d\n\nТема: %s\nСтатус обращения: %s\n\n%s\n\nВремя: %s",
+			data.ReportID,
+			escapeValue(optionalText(data.Title, "без заголовка"), 200),
+			reportStatusLabel(data.Status),
+			escapeValue(optionalText(data.Reply, "—"), 2000),
+			date,
+		)), nil
+	}
+
+	return "", ErrUnknownEventType
+}
+
+func safeMessage(text string) string {
+	if utf8.RuneCountInString(text) <= maxTelegramMessageRunes {
+		return text
+	}
+	return string([]rune(text)[:maxTelegramMessageRunes])
+}
+
+func displayName(realName, username string) string {
+	name := strings.TrimSpace(realName)
+	if name == "" {
+		name = strings.TrimSpace(username)
+	}
+	if name == "" {
+		name = "игрок"
+	}
+	return escapeValue(name, 64)
+}
+
+func escapeValue(value string, maxRunes int) string {
+	return html.EscapeString(truncateRunes(strings.TrimSpace(value), maxRunes))
+}
+
+func optionalText(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return strings.TrimSpace(value)
+}
+
+func ptrString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return strings.TrimSpace(*value)
+}
+
+func truncateRunes(value string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= maxRunes {
+		return value
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}
+
+func reportStatusLabel(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "new":
+		return "Новый"
+	case "investigating":
+		return "В работе"
+	case "resolved":
+		return "Решён"
+	default:
+		return escapeValue(optionalText(status, "неизвестно"), 40)
+	}
+}
+
+func formatDate(unixSeconds int64) string {
+	if unixSeconds <= 0 {
+		return "неизвестно"
+	}
+	return time.Unix(unixSeconds, 0).UTC().Format("02.01.2006 15:04 UTC")
+}
+
+func formatVersion(mcVersion, loaderType string, loaderVersion *string) string {
+	mc := strings.TrimSpace(mcVersion)
+	loader := strings.TrimSpace(loaderType)
+	version := strings.TrimSpace(ptrString(loaderVersion))
+	loaderPart := ""
+	if loader != "" && version != "" {
+		loaderPart = fmt.Sprintf("%s %s", escapeValue(loader, 64), escapeValue(version, 64))
+	} else if loader != "" {
+		loaderPart = escapeValue(loader, 64)
+	}
+	switch {
+	case mc != "" && loaderPart != "":
+		return fmt.Sprintf("%s (%s)", escapeValue(mc, 64), loaderPart)
+	case mc != "":
+		return escapeValue(mc, 64)
+	case loaderPart != "":
+		return loaderPart
+	default:
+		return "неизвестно"
+	}
+}
+
+func formatFloat(value float64) string {
+	return strconv.FormatFloat(value, 'f', 1, 64)
+}
+
+func formatUptime(seconds int64) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+	days := seconds / 86400
+	hours := (seconds % 86400) / 3600
+	minutes := (seconds % 3600) / 60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%d д %d ч", days, hours)
+	case hours > 0:
+		return fmt.Sprintf("%d ч %d мин", hours, minutes)
+	case minutes > 0:
+		return fmt.Sprintf("%d мин", minutes)
+	default:
+		return fmt.Sprintf("%d сек", seconds)
+	}
+}
+
+func maxInt64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}

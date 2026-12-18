@@ -1,0 +1,34 @@
+---
+# Remove access for a legacy key from a bucket. Used to migrate environments
+# that previously shared the production key with the staging bucket.
+- name: Check the legacy Garage API key file
+  ansible.builtin.stat:
+    path: "{{ garage_revoke_key_file }}"
+  register: garage_revoke_key_file_stat
+  run_once: true
+  delegate_to: "{{ groups['garage'][0] }}"
+
+- name: Read the legacy Garage API key id
+  ansible.builtin.shell: >-
+    awk -F= '/^S3__AccessKey=/ { print $2 }' {{ garage_revoke_key_file }}
+  register: garage_revoke_key_id
+  changed_when: false
+  no_log: true
+  run_once: true
+  delegate_to: "{{ groups['garage'][0] }}"
+  when: garage_revoke_key_file_stat.stat.exists
+
+- name: Revoke the legacy key from the bucket
+  ansible.builtin.command: >-
+    /usr/local/bin/garage -c {{ garage_config_file }} bucket deny
+    --read --write {{ garage_revoke_bucket }}
+    --key {{ garage_revoke_key_id.stdout | trim }}
+  become: true
+  become_user: "{{ garage_user }}"
+  run_once: true
+  delegate_to: "{{ groups['garage'][0] }}"
+  changed_when: false
+  no_log: true
+  when:
+    - garage_revoke_key_file_stat.stat.exists
+    - garage_revoke_key_id.stdout | default('') | trim | length > 0

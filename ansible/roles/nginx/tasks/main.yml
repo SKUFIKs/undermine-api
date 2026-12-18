@@ -64,7 +64,7 @@
       Set Vault tokens.staging_basic_auth to the staging basic-auth password
       and set staging_basic_auth_enabled=true, or leave basic auth disabled.
       Without basic auth the staging vhost denies /api/ and /admin/
-      (only /health and /builds/ stay public).
+      (only /health, /builds/ and /downloads/ stay public).
   when: inventory_hostname in groups['prod_standby']
 
 - name: Generate the staging basic auth hash

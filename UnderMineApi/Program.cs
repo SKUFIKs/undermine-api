@@ -183,8 +183,22 @@ try
     // Telegram verification: deep links, one-time codes and the private bot API. The Go bot
     // has no database access; every decision is made here.
     builder.Services.AddScoped<ITelegramVerificationService, TelegramVerificationService>();
+    builder.Services.AddScoped<TelegramSupportService>();
+    builder.Services.AddScoped<TelegramNotificationService>();
+    builder.Services.AddScoped<TelegramAdminAccessService>();
+    builder.Services.AddScoped<TelegramBotCommandPolicyService>();
+    builder.Services.AddScoped<MaintenanceService>();
+    builder.Services.AddSingleton<ServerAlertState>();
     builder.Services.AddScoped<InternalBotAuthFilter>();
     builder.Services.AddHostedService<TelegramVerificationCleanupService>();
+
+    // Client downloads (/download): cached catalog, admin CRUD, S3 uploads and GitHub Releases sync.
+    builder.Services.AddScoped<ClientDownloadService>();
+    builder.Services.AddHttpClient(ClientDownloadService.GitHubHttpClientName, client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(15);
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("UnderMineApi/1.0");
+    });
 
     // Fresh installs have no admin to sign in with. Creates one with a random login/password on
     // startup and prints the credentials, so the admin panel is reachable without touching the DB.
@@ -265,6 +279,17 @@ try
             };
             options.Events = new JwtBearerEvents
             {
+                OnTokenValidated = context =>
+                {
+                    var tokenType = context.Principal?.FindFirst("typ")?.Value;
+                    if (!string.IsNullOrEmpty(tokenType) &&
+                        !string.Equals(tokenType, "user", StringComparison.Ordinal))
+                    {
+                        context.Fail("Unexpected token type.");
+                    }
+
+                    return Task.CompletedTask;
+                },
                 OnChallenge = async context =>
                 {
                     context.HandleResponse();
@@ -353,6 +378,12 @@ try
 
     // Links a server to the build whose client manifest it serves.
     builder.Services.AddScoped<BuildLinkService>();
+    builder.Services.AddScoped<CleanBuildArchiveService>();
+    builder.Services.AddScoped<ServerAuthKeyService>();
+    builder.Services.AddScoped<ServerAuthRegistrationAuthFilter>();
+    builder.Services.AddScoped<ServerProofTokenService>();
+    builder.Services.AddScoped<ServerAssertionService>();
+    builder.Services.AddHostedService<ServerProofRetentionService>();
     builder.Services.AddHttpClient();
 
     // Server metrics endpoints are admin-configured; do not follow redirects so a public URL

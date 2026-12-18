@@ -29,6 +29,9 @@ namespace UnderMineApi.Services
         private readonly ILogger<BuildManifestService> _logger;
 
         // Policy classification rules
+        /// <summary>Current manifest policy schema. Legacy manifests (0) are normalized on read.</summary>
+        public const int CurrentPolicyVersion = 2;
+
         /// <summary>Concurrent SHA-256 hashing lanes (disk + CPU bound).</summary>
         private const int MaxHashInParallel = 8;
 
@@ -211,6 +214,7 @@ namespace UnderMineApi.Services
                 JvmArgs = launchInfo.JvmArgs,
                 GameArgs = launchInfo.GameArgs,
                 BaseUrl = baseUrl,
+                PolicyVersion = CurrentPolicyVersion,
                 Files = manifestFiles
             };
 
@@ -370,6 +374,9 @@ namespace UnderMineApi.Services
         /// </summary>
         public static BuildManifestDto NormalizeClientPolicies(BuildManifestDto manifest)
         {
+            if (manifest.PolicyVersion >= CurrentPolicyVersion)
+                return manifest;
+
             List<ManifestFileDto>? normalized = null;
 
             for (var i = 0; i < manifest.Files.Count; i++)
@@ -382,18 +389,23 @@ namespace UnderMineApi.Services
                 normalized[i] = file with { Policy = SyncPolicy.DownloadOnce };
             }
 
-            return normalized is null ? manifest : manifest with { Files = normalized };
+            var updated = normalized is null ? manifest : manifest with { Files = normalized };
+            return updated with { PolicyVersion = CurrentPolicyVersion };
         }
 
         /// <summary>Same normalization for the legacy build-manifest response shape.</summary>
         public static ClientManifestResponse NormalizeClientPolicies(ClientManifestResponse manifest)
         {
+            if (manifest.PolicyVersion >= CurrentPolicyVersion)
+                return manifest;
+
             foreach (var file in manifest.Files)
             {
                 if (file.Policy == SyncPolicy.ForceSync && IsUserConfigPath(file.Path))
                     file.Policy = SyncPolicy.DownloadOnce;
             }
 
+            manifest.PolicyVersion = CurrentPolicyVersion;
             return manifest;
         }
 

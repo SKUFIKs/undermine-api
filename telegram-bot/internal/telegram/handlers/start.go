@@ -31,6 +31,9 @@ func (h *Handler) Start(ctx context.Context, _ *bot.Bot, update *models.Update) 
 		h.Default(ctx, nil, update)
 		return
 	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
 
 	if payload == "" {
 		h.startGreeting(ctx, message)
@@ -47,7 +50,8 @@ func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
 
 		switch {
 		case isAPIErrorCode(err, "USER_NOT_FOUND"):
-			h.send(ctx, message.Chat.ID, startUnlinkedMessage, commandStart, "user_error")
+			h.sendWithKeyboard(ctx, message.Chat.ID, startUnlinkedMessage,
+				h.startKeyboard(false), commandStart, "user_error")
 		case isMaintenance(err):
 			h.send(ctx, message.Chat.ID, maintenanceMessage, commandStart, "api_error")
 		default:
@@ -65,12 +69,16 @@ func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
 	text := fmt.Sprintf(
 		"Telegram привязан к аккаунту %s.\n\n"+
 			"Команды:\n"+
+			"/download — скачать клиент\n"+
+			"/servers — статус серверов\n"+
 			"/profile — профиль\n"+
+			"/settings — настройка уведомлений\n"+
+			"/unlink — отвязать Telegram\n"+
 			"/help — справка",
 		escapedName(profile.RealName, profile.Username),
 	)
 
-	h.send(ctx, message.Chat.ID, text, commandStart, "success")
+	h.sendWithKeyboard(ctx, message.Chat.ID, text, h.startKeyboard(true), commandStart, "success")
 }
 
 func (h *Handler) startLink(ctx context.Context, message *models.Message, payload string) {

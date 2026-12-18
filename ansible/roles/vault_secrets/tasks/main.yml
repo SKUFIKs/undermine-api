@@ -7,6 +7,15 @@
       Vault token is empty. Export VAULT_TOKEN=... before running Ansible,
       or pass -e hashicorp_vault_token=... (not recommended: shell history).
 
+- name: Guard staging Vault app path
+  ansible.builtin.assert:
+    that:
+      - hashicorp_vault_app_path | default('') == 'undermine-api/app-staging'
+    fail_msg: >-
+      Staging hosts must read their environment bundle from
+      undermine-api/app-staging, not the production undermine-api/app path.
+  when: inventory_hostname in (groups['staging'] | default([]))
+
 - name: Read the non-secret configuration bundle from HashiCorp Vault
   ansible.builtin.set_fact:
     hashicorp_vault_bundle: >-

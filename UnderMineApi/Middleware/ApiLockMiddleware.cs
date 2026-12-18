@@ -33,9 +33,46 @@ namespace UnderMineApi.Middleware
                 return;
             }
 
-            // Authenticated admins bypass the lock. Without this the admin panel could not
-            // be used to switch maintenance off again.
-            if (context.User?.Identity?.IsAuthenticated == true && context.User.IsInRole("admin"))
+            // Support intake can stay reachable during maintenance when the global switch is on.
+            if (context.Request.Path.StartsWithSegments("/api/internal/v1/telegram/support") &&
+                cache.SupportAllowDuringMaintenance)
+            {
+                await _next(context);
+                return;
+            }
+
+            // The notification worker must keep draining server/build alerts during maintenance.
+            var requestPath = context.Request.Path.Value;
+            if (string.Equals(requestPath, "/api/internal/v1/telegram/notifications/lease", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(requestPath, "/api/internal/v1/telegram/notifications/ack", StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context);
+                return;
+            }
+
+            // Admins must be able to open the bot admin menu and switch maintenance off while
+            // the public API is locked. Non-admin access to /admin/me is rejected by the controller.
+            if (string.Equals(requestPath, "/api/internal/v1/telegram/admin/me", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(requestPath, "/api/internal/v1/telegram/admin/maintenance", StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context);
+                return;
+            }
+
+            // Command availability lookup is read-only and must keep working while the bot
+            // admin/support flows are allowed during maintenance.
+            if (string.Equals(requestPath, "/api/internal/v1/telegram/commands/access", StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context);
+                return;
+            }
+
+            // Authenticated admins bypass the lock for the admin panel and public API routes.
+            // Internal bot routes stay strictly behind the explicit allow-list above even when
+            // the caller happens to carry an admin JWT.
+            if (!context.Request.Path.StartsWithSegments("/api/internal") &&
+                context.User?.Identity?.IsAuthenticated == true &&
+                context.User.IsInRole("admin"))
             {
                 await _next(context);
                 return;

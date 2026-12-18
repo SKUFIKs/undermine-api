@@ -13,6 +13,9 @@ PostgreSQL** и не хранит игровые данные. Все решен
 - Выдача одноразового 6-значного кода для подтверждения регистрации/входа в лаунчере.
 - `/profile` — карточка игрока: ник, роль, время в игре, убийства, смерти, дата привязки,
   статус аккаунта и бан.
+- Фото-капча для входящих заявок в защищённые группы обсуждения (`chat_join_request`):
+  случайная картинка из `Imagenette2-320` в личном сообщении, проверка ответа и
+  автоматический approve/decline.
 - `/help` и понятный ответ на неизвестные команды.
 - Работа только в личных сообщениях: коды никогда не отправляются в группы и каналы.
 - In-memory rate limit по `telegram_id`, защита от паник, структурные логи без секретов.
@@ -74,13 +77,60 @@ Telegram ──long polling──▶ undermine-tg-bot
 | `API_BASE_URL` | да | — | Базовый URL API без `/api` и без дополнительного path: `http://127.0.0.1:5000` локально или `http://api:8080` в Docker |
 | `API_INTERNAL_TOKEN` | да | — | Секрет для `X-Internal-Token`, минимум 32 символа. Должен совпадать с `TelegramBot__InternalToken` в API |
 | `API_TIMEOUT` | нет | `10s` | Таймаут HTTP-запросов к API |
+| `API_UPLOAD_TIMEOUT` | нет | `60s` | Таймаут потоковой multipart-загрузки доказательств бана |
+| `FSM_TTL` | нет | `10m` | TTL in-memory admin FSM (бан/заметка) |
 | `METRICS_ENABLED` | нет | `true` | Поднимать HTTP-сервер `/healthz` и `/metrics` |
 | `METRICS_ADDR` | нет | `127.0.0.1:9091` | Адрес HTTP-сервера метрик |
 | `LOG_LEVEL` | нет | `info` | `debug`, `info`, `warn`, `error` |
 | `LOG_FORMAT` | нет | `text` | `text` или `json` |
 | `RATE_LIMIT_PER_MINUTE` | нет | `20` | Лимит обращений одного `telegram_id` в минуту |
+| `SUPPORT_GROUP_ID`, `SUPPORT_THREAD_ID` | нет | `0`, `0` | Closed support-группа/topic; `0` отключает поддержку |
+| `SUPPORT_FSM_TTL` | нет | `10m` | TTL ввода обращения/ответа в поддержку |
+| `SERVERS_REFRESH_COOLDOWN` | нет | `5s` | Cooldown кнопки обновления `/servers` |
+| `NOTIFICATIONS_ENABLED` | нет | `true` | Включить pull-воркер уведомлений |
+| `NOTIFICATIONS_POLL_INTERVAL` | нет | `3s` | Интервал опроса outbox |
+| `NOTIFICATIONS_BATCH_SIZE` | нет | `20` | Размер пачки lease (1–50) |
+| `NOTIFICATIONS_GLOBAL_RPS` | нет | `20` | Глобальный лимит отправки уведомлений |
+| `CAPTCHA_ENABLED` | нет | `false` | Включить фото-капчу для заявок в группы |
+| `CAPTCHA_PROTECTED_CHAT_IDS` | при `CAPTCHA_ENABLED=true` | — | Список `chat.id` защищённых супергрупп через запятую, например `-1001234567890,-1009876543210` |
+| `CAPTCHA_DATASET_DIR` | нет | `./data/captcha` | Каталог с извлечённым срезом `val/` из `Imagenette2-320`; рядом хранится `captcha_sessions.sqlite` |
+| `CAPTCHA_DATASET_URL` | нет | URL `imagenette2-320.tgz` | URL архива датасета для автозагрузки |
+| `CAPTCHA_AUTO_DOWNLOAD` | нет | `true` | Потоково скачать и извлечь `val/` при старте, если датасет не готов |
+| `CAPTCHA_SAMPLES_PER_CLASS` | нет | `25` | Сколько JPEG извлекать для каждого из 10 классов |
+| `CAPTCHA_TIMEOUT_SEC` | нет | `180` | Время на прохождение капчи в секундах |
+| `CAPTCHA_MAX_ATTEMPTS` | нет | `2` | Максимальное число попыток ответа |
+| `CAPTCHA_OPTIONS_COUNT` | нет | `6` | Количество вариантов ответа (2–10) |
 
 При невалидной конфигурации процесс завершается сразу с понятной ошибкой.
+
+## Фото-капча для заявок в группу
+
+Капча срабатывает только на новые `chat_join_request` для чатов из
+`CAPTCHA_PROTECTED_CHAT_IDS`; уже состоящие в группе пользователи проверку не проходят.
+Нужно включить у бота право администратора «Пригласительные ссылки» (approve/decline
+join requests).
+
+1. При старте с `CAPTCHA_ENABLED=true` бот проверяет `CAPTCHA_DATASET_DIR`. Если данных
+   нет и `CAPTCHA_AUTO_DOWNLOAD=true`, он потоково читает `.tgz` из `CAPTCHA_DATASET_URL`
+   и сохраняет только JPEG из `imagenette2-320/val/<wordnet_id>/` — до
+   `CAPTCHA_SAMPLES_PER_CLASS` на каждый из 10 классов. Полный архив на диск не пишется.
+2. На заявку бот отправляет фото в личный чат (`user_chat_id`) с уникальными вариантами
+   классов и кнопками `cap:<session_id>:<option_idx>`. Telegram `file_id` фотографий
+   кешируется в памяти; при ошибке невалидного `file_id` бот сбрасывает кеш и загружает
+   файл с диска повторно.
+3. Верный ответ одобряет заявку и помечает сессию `passed`. Неверный ответ увеличивает
+   `attempts` и заменяет фото задачей другого класса; после исчерпания попыток заявка
+   отклоняется (`failed`). Просроченные сессии отклоняются фоновым воркером (`expired`).
+4. Сессии хранятся в локальной встроенной SQLite-базе `captcha_sessions.sqlite` рядом с
+   `CAPTCHA_DATASET_DIR`; бот по-прежнему не подключается к PostgreSQL API и не хранит
+   игровые данные. Повторный `chat_join_request` для активной пары `(chat_id, user_id)`
+   не создаёт дубликат.
+5. Обновления обрабатываются асинхронно; ответы Telegram `429 Too Many Requests`
+   повторяются с учётом `retry_after` и отменой по контексту остановки.
+
+Если `CAPTCHA_AUTO_DOWNLOAD=false`, каталог `CAPTCHA_DATASET_DIR` должен заранее
+содержать минимум `CAPTCHA_OPTIONS_COUNT` непустых каталогов известных WordNet-классов
+с JPEG-файлами, иначе бот завершится с понятной ошибкой старта.
 
 ## Подготовка бота
 
@@ -154,7 +204,10 @@ docker run --rm --env-file .env \
 
 Образ собирается multi-stage, работает от непривилегированного `appuser` и содержит
 `wget` для `HEALTHCHECK` на `http://127.0.0.1:9091/healthz`. Если меняете `METRICS_ADDR`,
-задайте соответствующий `HEALTHCHECK_URL` в окружении контейнера.
+задайте соответствующий `HEALTHCHECK_URL` в окружении контейнера. Runtime-каталог
+`/app/data/captcha` создаётся в образе с владельцем `appuser`; при необходимости
+сохранения датасета и SQLite между пересозданиями контейнера смонтируйте туда
+доступный на запись volume (владелец внутри контейнера — UID `10001`).
 
 ### Docker Compose рядом с UnderMineApi
 
@@ -233,13 +286,27 @@ Telegram ещё не привязан к игровому аккаунту.
 
 | Метрика | Тип | Labels |
 |---|---|---|
-| `undermine_tg_bot_commands_total` | counter | `command`, `result` (`success`, `user_error`, `api_error`, `rate_limited`) |
-| `undermine_tg_bot_api_requests_total` | counter | `endpoint` (`issue_code`, `get_user`), `status` |
+| `undermine_tg_bot_commands_total` | counter | `command`, `result` (`success`, `user_error`, `api_error`, `rate_limited`, `cooldown`) |
+| `undermine_tg_bot_callbacks_total` | counter | `module`, `action`, `result` |
+| `undermine_tg_bot_downloads_views_total` | counter | `platform` (`menu`, `closed`, `windows`, `macos_arm64`, `macos_x64`, `linux`, `manual`) |
+| `undermine_tg_bot_support_events_total` | counter | `action`, `result` |
+| `undermine_tg_bot_notifications_total` | counter | `event_type`, `result` (`sent`, `retry`, `blocked`, `failed`) |
+| `undermine_tg_bot_notification_lag_seconds` | histogram | — |
+| `undermine_tg_bot_admin_actions_total` | counter | `action`, `result` |
+| `undermine_tg_bot_fsm_active` | gauge | — |
+| `undermine_tg_bot_notifications_worker_enabled` | gauge | — (`0`/`1`) |
+| `undermine_tg_bot_notifications_worker_last_heartbeat_timestamp_seconds` | gauge | — (Unix-время последней завершённой итерации воркера, включая ошибку `lease`) |
+| `undermine_tg_bot_api_requests_total` | counter | `endpoint`, `status` |
 | `undermine_tg_bot_api_duration_seconds` | histogram | `endpoint` |
 | `undermine_tg_bot_panics_total` | counter | — |
 
-`GET /healthz` возвращает `200 OK`, `GET /metrics` — стандартный Prometheus exposition.
-HTTP-сервер корректно вызывает `Shutdown` при отмене корневого контекста.
+Все значения labels ограничены allowlist'ами; неизвестные значения преобразуются в `unknown`.
+`GET /healthz` — liveness HTTP-процесса и возвращает `200 OK`, пока жив сервер метрик
+(в том числе при включённом pull-воркере). Состояние воркера наблюдайте по паре gauge-метрик выше
+и алерту `TelegramBotWorkerStalled` из `deploy/monitoring/telegram-bot-alerts.yml`; при
+`METRICS_ENABLED=false` HTTP-сервер `/healthz`/`/metrics` не поднимается. `GET /metrics` —
+стандартный Prometheus exposition. HTTP-сервер корректно вызывает `Shutdown` при отмене
+корневого контекста. Эксплуатационный чек-лист: [`docs/BOT_OPERATIONS.md`](../docs/BOT_OPERATIONS.md).
 
 ## Безопасность
 
