@@ -108,3 +108,49 @@ Status: implemented in `telegram-bot/`; `UnderMineApi/` unchanged after R1.1.
 - `cd telegram-bot && go vet ./...` — passed.
 - `cd telegram-bot && go test -v -race ./...` — all packages passed.
 - `.\run-tests.ps1 -NoRestore` — API contract suite unchanged/passed after R1.1.
+
+## 2026-12-18 — R3: polish pass (bot UX, announcements and admin builder)
+
+### Delivered
+
+- Bot UX and texts:
+  - removed «кампания» from user-facing bot messages and notification templates; concise
+    statuses (`На рассмотрении`, `Заявка одобрена`, `Заявка отклонена`) and closed intake
+    wording (`Приём заявок сейчас закрыт`);
+  - fixed number hint spacing and text range wording (`до N символов` / `от X до Y символов` /
+    `Напиши ответ`);
+  - added deep link `/start apply_<slug>` that opens the matching open campaign card (or a
+    concise closed/unknown message) while respecting the `apply` command policy.
+- Telegram announcement chats:
+  - added migration `AddTelegramKnownChatsAndAnnouncements` with `telegram_known_chats` and
+    campaign announcement settings (`announce_on_open`, `announcement_chat_ids_json`,
+    `announcement_text`);
+  - added internal `POST /api/internal/v1/telegram/chats/sync` endpoint (allowed during
+    maintenance) and admin endpoints under `/api/v1.0/admin/applications` for listing/upserting/
+    removing known chats and sending campaign announcements (`applications.manage`);
+  - bot listens to `my_chat_member`, syncs membership/title/username/status and keeps
+    `ChatScopeGuard` behavior unchanged for regular group commands;
+  - campaign announcements are queued through the transactional outbox as
+    `application.campaign_announced` (manual and optional `announceOnOpen`), with deduplication,
+    privacy-safe audit rows, API/bot metric allowlists, and optional topic `threadId`;
+  - `TelegramSender` now passes `message_thread_id` for supergroup topics, and the notification
+    renderer builds the apply deep-link URL button using the bot username loaded via `GetMe` at
+    startup (no new env variable).
+- Admin SPA (Applications / Наборы):
+  - translated the section, statuses, modals and question types to Russian, replacing campaign
+    wording with «набор»;
+  - campaign modal now auto-transliterates the technical identifier from the title (editable),
+    uses Russian status/date labels and includes the Telegram announcement section (chat
+    checkboxes, quick chat/thread add, text, send button and `announceOnOpen`);
+  - question builder no longer asks for manual sort order (new questions append automatically,
+    arrows reorder), uses an interactive option list with auto-generated values, shows multi-choice
+    min/max fields, defaults text max length to 500 with required checked, and adds quick templates
+    plus a live Telegram preview.
+
+### Verification
+
+- `.\run-tests.ps1 -NoRestore` — passed (386 API tests).
+- `dotnet ef migrations has-pending-model-changes --project UnderMineApi --startup-project UnderMineApi --no-build` — no pending model changes.
+- `node --check UnderMineApi/wwwroot/admin/app.js` — passed.
+- `cd telegram-bot && go vet ./...` — passed.
+- `cd telegram-bot && go test -race ./...` — all packages passed.

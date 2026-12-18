@@ -54,6 +54,29 @@ type BotConfig struct {
 	TimeZone string `json:"timeZone"`
 }
 
+// TelegramKnownChatSyncRequest reports a group/channel membership change for the bot.
+type TelegramKnownChatSyncRequest struct {
+	ChatID                int64   `json:"chatId"`
+	ChatType              string  `json:"chatType"`
+	Title                 string  `json:"title"`
+	Username              *string `json:"username,omitempty"`
+	BotStatus             string  `json:"botStatus"`
+	DefaultThreadID       *int    `json:"defaultThreadId,omitempty"`
+	IsAnnouncementEnabled *bool   `json:"isAnnouncementEnabled,omitempty"`
+}
+
+// TelegramKnownChat is the stored representation of a known bot chat.
+type TelegramKnownChat struct {
+	ChatID                int64   `json:"chatId"`
+	ChatType              string  `json:"chatType"`
+	Title                 string  `json:"title"`
+	Username              *string `json:"username,omitempty"`
+	BotStatus             string  `json:"botStatus"`
+	DefaultThreadID       *int    `json:"defaultThreadId,omitempty"`
+	IsAnnouncementEnabled bool    `json:"isAnnouncementEnabled"`
+	UpdatedAt             int64   `json:"updatedAt"`
+}
+
 // errorEnvelope mirrors the unified error contract of UnderMineApi.
 type errorEnvelope struct {
 	Status    int    `json:"status"`

@@ -426,6 +426,7 @@ public sealed class AccessGateTests
         Assert.Contains(TelegramNotificationEventTypes.ApplicationSubmitted, TelegramNotificationEventTypes.All);
         Assert.Contains(TelegramNotificationEventTypes.ApplicationApproved, TelegramNotificationEventTypes.All);
         Assert.Contains(TelegramNotificationEventTypes.ApplicationRejected, TelegramNotificationEventTypes.All);
+        Assert.Contains(TelegramNotificationEventTypes.ApplicationCampaignAnnounced, TelegramNotificationEventTypes.All);
 
         AssertPolicy<AdminAccessGateController>(
             nameof(AdminAccessGateController.UpdateSettings), Permissions.SettingsManagePolicy);
@@ -450,6 +451,14 @@ public sealed class AccessGateTests
             nameof(AdminApplicationsController.ListApplications), Permissions.ApplicationsView);
         AssertPolicy<AdminApplicationsController>(
             nameof(AdminApplicationsController.ExportApplications), Permissions.ApplicationsView);
+        AssertPolicy<AdminApplicationsController>(
+            nameof(AdminApplicationsController.ListAnnouncementChats), Permissions.ApplicationsManage);
+        AssertPolicy<AdminApplicationsController>(
+            nameof(AdminApplicationsController.UpsertAnnouncementChat), Permissions.ApplicationsManage);
+        AssertPolicy<AdminApplicationsController>(
+            nameof(AdminApplicationsController.DeleteAnnouncementChat), Permissions.ApplicationsManage);
+        AssertPolicy<AdminApplicationsController>(
+            nameof(AdminApplicationsController.AnnounceCampaign), Permissions.ApplicationsManage);
     }
 
     private static void AssertPolicy<T>(string methodName, string expectedPolicy)

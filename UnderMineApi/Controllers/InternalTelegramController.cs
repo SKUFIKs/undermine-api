@@ -31,6 +31,7 @@ public class InternalTelegramController : ControllerBase
     private readonly IUserAccessService _access;
     private readonly TelegramAdminAccessService? _adminAccess;
     private readonly TelegramBotCommandPolicyService? _commandPolicy;
+    private readonly ApplicationAnnouncementService? _announcements;
     private readonly ILogger<InternalTelegramController> _logger;
 
     public InternalTelegramController(
@@ -40,7 +41,8 @@ public class InternalTelegramController : ControllerBase
         IUserAccessService access,
         ILogger<InternalTelegramController> logger,
         TelegramAdminAccessService? adminAccess = null,
-        TelegramBotCommandPolicyService? commandPolicy = null)
+        TelegramBotCommandPolicyService? commandPolicy = null,
+        ApplicationAnnouncementService? announcements = null)
     {
         _telegram = telegram;
         _downloads = downloads;
@@ -48,6 +50,7 @@ public class InternalTelegramController : ControllerBase
         _access = access;
         _adminAccess = adminAccess;
         _commandPolicy = commandPolicy;
+        _announcements = announcements;
         _logger = logger;
     }
 
@@ -267,6 +270,30 @@ public class InternalTelegramController : ControllerBase
                      ?? new TelegramBotCommandPolicyService(
                          _context, NullLogger<TelegramBotCommandPolicyService>.Instance);
         return Ok(await policy.ResolveAccessAsync(telegramId, cancellationToken));
+    }
+
+    /// <summary>
+    /// Stores a group/channel where the bot was added or whose membership status changed.
+    /// Called by the Go bot for my_chat_member updates so admins can target announcements.
+    /// </summary>
+    [HttpPost("chats/sync")]
+    public async Task<IActionResult> SyncChat(
+        [FromBody] TelegramKnownChatSyncDto request,
+        CancellationToken cancellationToken)
+    {
+        if (_announcements == null)
+            return Error(
+                StatusCodes.Status503ServiceUnavailable,
+                "TELEGRAM_DISABLED",
+                "Announcement chats are not configured.");
+        try
+        {
+            return Ok(await _announcements.SyncChatAsync(request, cancellationToken));
+        }
+        catch (ApplicationOperationException ex)
+        {
+            return Error(ex.StatusCode, ex.ErrorCode, ex.Message);
+        }
     }
 
     /// <summary>

@@ -104,7 +104,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		limiter := notifications.NewLimiter(cfg.NotificationsGlobalRPS)
 		notificationWorker = notifications.NewWorker(
 			apiClient,
-			notifications.NewHTMLRenderer(timeZone),
+			notifications.NewHTMLRenderer(timeZone, botService.BotUsername()),
 			limiter,
 			sender,
 			collector,

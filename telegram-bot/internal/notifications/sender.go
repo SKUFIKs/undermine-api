@@ -22,6 +22,7 @@ type Sender interface {
 	Send(
 		ctx context.Context,
 		chatID int64,
+		threadID int,
 		text string,
 		replyMarkup *models.InlineKeyboardMarkup,
 	) SendOutcome
@@ -46,6 +47,7 @@ func NewTelegramSender(token string, options ...bot.Option) (*TelegramSender, er
 func (s *TelegramSender) Send(
 	ctx context.Context,
 	chatID int64,
+	threadID int,
 	text string,
 	replyMarkup *models.InlineKeyboardMarkup,
 ) SendOutcome {
@@ -60,6 +62,9 @@ func (s *TelegramSender) Send(
 	}
 	if replyMarkup != nil {
 		params.ReplyMarkup = replyMarkup
+	}
+	if threadID > 0 {
+		params.MessageThreadID = threadID
 	}
 	_, err := s.bot.SendMessage(ctx, params)
 	if err == nil {

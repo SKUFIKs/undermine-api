@@ -149,7 +149,7 @@ func TestTelegramSenderIncludesReplyMarkup(t *testing.T) {
 			{Text: "Скачать клиент", CallbackData: "dl:open"},
 		}},
 	}
-	outcome := sender.Send(context.Background(), 42, "hello", markup)
+	outcome := sender.Send(context.Background(), 42, 0, "hello", markup)
 	if outcome.Outcome != "sent" {
 		t.Fatalf("outcome = %+v", outcome)
 	}
@@ -190,5 +190,111 @@ func TestWorkerPassesApprovedReplyMarkup(t *testing.T) {
 		len(sender.markups[0].InlineKeyboard) != 1 ||
 		sender.markups[0].InlineKeyboard[0][0].CallbackData != "dl:open" {
 		t.Fatalf("worker markups = %+v", sender.markups)
+	}
+}
+
+func TestCampaignAnnouncedRendererRendersThreadAndApplyButton(t *testing.T) {
+	t.Parallel()
+
+	const xss = "<script>alert(1)</script>"
+	rendered, err := NewHTMLRenderer(nil, "@UnderMineBot").Render(
+		"application.campaign_announced",
+		json.RawMessage(`{
+			"campaignId":7,"campaignSlug":"beta-wave","campaignTitle":"Beta `+xss+`",
+			"messageText":"Открыт набор `+xss+`","threadId":42
+		}`),
+	)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if strings.Contains(rendered.Text, "<script>") || !strings.Contains(rendered.Text, "&lt;script&gt;") {
+		t.Fatalf("unsafe announcement text: %s", rendered.Text)
+	}
+	if rendered.ThreadID != 42 {
+		t.Fatalf("thread id = %d, want 42", rendered.ThreadID)
+	}
+	if rendered.ReplyMarkup == nil ||
+		len(rendered.ReplyMarkup.InlineKeyboard) != 1 ||
+		len(rendered.ReplyMarkup.InlineKeyboard[0]) != 1 {
+		t.Fatalf("apply keyboard = %+v", rendered.ReplyMarkup)
+	}
+	button := rendered.ReplyMarkup.InlineKeyboard[0][0]
+	if button.Text != "Подать заявку" ||
+		button.URL != "https://t.me/UnderMineBot?start=apply_beta-wave" {
+		t.Fatalf("apply button = %+v", button)
+	}
+}
+
+func TestCampaignAnnouncedRendererTruncatesLongText(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("<", 10000)
+	payload, _ := json.Marshal(map[string]any{
+		"campaignId": 7, "campaignSlug": "beta", "campaignTitle": long, "messageText": long,
+	})
+	rendered, err := NewHTMLRenderer(nil, "UnderMineBot").Render("application.campaign_announced", payload)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if utf8.RuneCountInString(rendered.Text) > maxTelegramMessageRunes {
+		t.Fatalf("announcement exceeds Telegram limit: %d", utf8.RuneCountInString(rendered.Text))
+	}
+}
+
+func TestTelegramSenderIncludesMessageThreadID(t *testing.T) {
+	t.Parallel()
+
+	var body string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload, _ := io.ReadAll(r.Body)
+		body = string(payload)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1,"date":0,"chat":{"id":1,"type":"supergroup"},"text":"hi"}}`))
+	}))
+	defer server.Close()
+
+	sender, err := NewTelegramSender("123:test", bot.WithServerURL(server.URL))
+	if err != nil {
+		t.Fatalf("NewTelegramSender: %v", err)
+	}
+	outcome := sender.Send(context.Background(), -100500, 42, "hello", nil)
+	if outcome.Outcome != "sent" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if !strings.Contains(body, "message_thread_id") || !strings.Contains(body, "42") {
+		t.Fatalf("message_thread_id missing from request: %s", body)
+	}
+}
+
+func TestWorkerPassesCampaignAnnouncementThreadID(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	apiClient := &fakeWorkerAPI{
+		responses: []*api.LeaseNotificationsResponse{{
+			Items: []api.NotificationItem{{
+				ID: 1, ChatID: -100500, EventType: "application.campaign_announced",
+				Payload: json.RawMessage(`{
+					"campaignId":7,"campaignSlug":"beta","campaignTitle":"Beta",
+					"messageText":"Открыт набор","threadId":42
+				}`),
+				CreatedAt: now,
+			}},
+		}},
+	}
+	sender := &fakeWorkerSender{}
+	worker := NewWorker(
+		apiClient,
+		NewHTMLRenderer(nil, "UnderMineBot"),
+		&fakeWorkerLimiter{},
+		sender,
+		nil,
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		time.Second,
+		20,
+	)
+	worker.processBatch(context.Background(), apiClient.responses[0].Items)
+	if len(sender.threads) != 1 || sender.threads[0] != 42 {
+		t.Fatalf("worker thread ids = %+v, want [42]", sender.threads)
 	}
 }

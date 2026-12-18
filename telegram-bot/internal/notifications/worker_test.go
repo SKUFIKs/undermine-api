@@ -96,6 +96,7 @@ func (f *fakeWorkerLimiter) Wait(_ context.Context, chatID int64) error {
 type fakeWorkerSender struct {
 	outcomes []SendOutcome
 	calls    []int64
+	threads  []int
 	markups  []*models.InlineKeyboardMarkup
 	cancel   context.CancelFunc
 }
@@ -103,10 +104,12 @@ type fakeWorkerSender struct {
 func (f *fakeWorkerSender) Send(
 	_ context.Context,
 	chatID int64,
+	threadID int,
 	_ string,
 	replyMarkup *models.InlineKeyboardMarkup,
 ) SendOutcome {
 	f.calls = append(f.calls, chatID)
+	f.threads = append(f.threads, threadID)
 	f.markups = append(f.markups, replyMarkup)
 	outcome := SendOutcome{Outcome: "sent"}
 	if len(f.outcomes) > 0 {

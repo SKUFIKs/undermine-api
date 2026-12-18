@@ -19,15 +19,18 @@ public sealed class ApplicationCampaignService
     private readonly AppDbContext _context;
     private readonly AdminAuditService _audit;
     private readonly ILogger<ApplicationCampaignService> _logger;
+    private readonly ApplicationAnnouncementService? _announcements;
 
     public ApplicationCampaignService(
         AppDbContext context,
         AdminAuditService audit,
-        ILogger<ApplicationCampaignService> logger)
+        ILogger<ApplicationCampaignService> logger,
+        ApplicationAnnouncementService? announcements = null)
     {
         _context = context;
         _audit = audit;
         _logger = logger;
+        _announcements = announcements;
     }
 
     public async Task<List<ApplicationCampaignDto>> ListCampaignsAsync(
@@ -176,6 +179,7 @@ public sealed class ApplicationCampaignService
             return null;
 
         EnsureNotArchived(campaign);
+        var previousStatus = campaign.Status;
 
         var slug = NormalizeSlug(request.Slug);
         await EnsureSlugAvailableAsync(slug, id, cancellationToken);
@@ -199,6 +203,13 @@ public sealed class ApplicationCampaignService
             campaign.Id,
             $"status={campaign.Status}; grantsAccess={(campaign.GrantsAccess ? "true" : "false")}; requireLinked={(campaign.RequireLinkedAccount ? "true" : "false")}",
             cancellationToken);
+
+        if (!string.Equals(previousStatus, ApplicationCampaignStatuses.Open, StringComparison.Ordinal) &&
+            string.Equals(campaign.Status, ApplicationCampaignStatuses.Open, StringComparison.Ordinal) &&
+            _announcements != null)
+        {
+            await _announcements.EnqueueOnOpenAsync(campaign, actorText, cancellationToken);
+        }
 
         var total = await _context.RecruitmentApplications
             .AsNoTracking()
@@ -337,6 +348,7 @@ public sealed class ApplicationCampaignService
             return null;
 
         EnsureNotArchived(campaign);
+        var previousStatus = campaign.Status;
         var normalized = NormalizeStatus(status);
         if (normalized == ApplicationCampaignStatuses.Open &&
             !campaign.Questions.Any(q => q.IsActive))
@@ -355,6 +367,13 @@ public sealed class ApplicationCampaignService
             campaign.Id,
             $"status={normalized}",
             cancellationToken);
+
+        if (!string.Equals(previousStatus, ApplicationCampaignStatuses.Open, StringComparison.Ordinal) &&
+            string.Equals(normalized, ApplicationCampaignStatuses.Open, StringComparison.Ordinal) &&
+            _announcements != null)
+        {
+            await _announcements.EnqueueOnOpenAsync(campaign, actorText, cancellationToken);
+        }
 
         var total = await _context.RecruitmentApplications
             .AsNoTracking()
@@ -659,6 +678,8 @@ public sealed class ApplicationCampaignService
         var welcome = NormalizeOptionalText(request.WelcomeMessage, 4000, "Welcome message");
         var approvedMessage = NormalizeOptionalText(request.ApprovedMessage, 4000, "Approved message");
         var rejectedMessage = NormalizeOptionalText(request.RejectedMessage, 4000, "Rejected message");
+        var announcementText = ApplicationAnnouncementService.NormalizeAnnouncementText(request.AnnouncementText);
+        var announcementChatIdsJson = ApplicationAnnouncementService.SerializeChatIds(request.AnnouncementChatIds);
 
         if (request.MaxApproved is <= 0)
             throw Invalid("maxApproved must be positive or omitted.");
@@ -684,6 +705,9 @@ public sealed class ApplicationCampaignService
         campaign.WelcomeMessage = welcome;
         campaign.ApprovedMessage = approvedMessage;
         campaign.RejectedMessage = rejectedMessage;
+        campaign.AnnounceOnOpen = request.AnnounceOnOpen;
+        campaign.AnnouncementChatIdsJson = announcementChatIdsJson;
+        campaign.AnnouncementText = announcementText;
         campaign.StartsAt = startsAt;
         campaign.EndsAt = endsAt;
         campaign.UpdatedAt = now;
@@ -834,6 +858,9 @@ public sealed class ApplicationCampaignService
         WelcomeMessage = campaign.WelcomeMessage,
         ApprovedMessage = campaign.ApprovedMessage,
         RejectedMessage = campaign.RejectedMessage,
+        AnnounceOnOpen = campaign.AnnounceOnOpen,
+        AnnouncementChatIds = ApplicationAnnouncementService.ParseChatIds(campaign.AnnouncementChatIdsJson),
+        AnnouncementText = campaign.AnnouncementText,
         StartsAt = campaign.StartsAt,
         EndsAt = campaign.EndsAt,
         CreatedAt = campaign.CreatedAt,

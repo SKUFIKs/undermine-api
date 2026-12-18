@@ -75,6 +75,14 @@ namespace UnderMineApi.Middleware
                 return;
             }
 
+            // Chat membership sync is metadata-only and may happen whenever the bot is added
+            // or removed from a group/channel, including while the public API is in maintenance.
+            if (string.Equals(requestPath, "/api/internal/v1/telegram/chats/sync", StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context);
+                return;
+            }
+
             // Authenticated admins bypass the lock for the admin panel and public API routes.
             // Internal bot routes stay strictly behind the explicit allow-list above even when
             // the caller happens to carry an admin JWT.

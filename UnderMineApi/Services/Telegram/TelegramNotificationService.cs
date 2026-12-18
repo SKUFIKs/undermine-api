@@ -422,6 +422,54 @@ public sealed class TelegramNotificationService
             cancellationToken);
     }
 
+    /// <summary>
+    /// Queues one campaign announcement for a known group/channel through the outbox. The
+    /// optional topic thread id travels in the payload so the bot worker can pass it as
+    /// message_thread_id without a dedicated outbox column.
+    /// </summary>
+    public async Task<bool> NotifyCampaignAnnouncedAsync(
+        ApplicationCampaign campaign,
+        TelegramKnownChat chat,
+        string messageText,
+        string dedupKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Enabled || campaign == null || chat == null)
+            return false;
+
+        try
+        {
+            var text = Truncate(messageText, ApplicationAnnouncementDefaults.MaxTextLength);
+            if (string.IsNullOrWhiteSpace(text))
+                text = ApplicationAnnouncementDefaults.DefaultText(campaign.Title);
+
+            var notification = CreateNotification(
+                TelegramNotificationEventTypes.ApplicationCampaignAnnounced,
+                userId: null,
+                chatId: chat.ChatId,
+                payload: new
+                {
+                    campaignId = campaign.Id,
+                    campaignSlug = campaign.Slug,
+                    campaignTitle = campaign.Title,
+                    messageText = text,
+                    threadId = chat.DefaultThreadId
+                },
+                dedupKey: NormalizeDedupKey(dedupKey));
+
+            return await InsertNotificationAsync(notification, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to enqueue campaign announcement");
+            return false;
+        }
+    }
+
     private async Task<TelegramUserNotificationResult> EnqueueApplicationUserNotificationAsync(
         RecruitmentApplication application,
         string eventType,

@@ -52,6 +52,15 @@ public class ApplicationCampaign
     [Column("rejected_message")]
     public string? RejectedMessage { get; set; }
 
+    [Column("announce_on_open")]
+    public bool AnnounceOnOpen { get; set; }
+
+    [Column("announcement_chat_ids_json")]
+    public string? AnnouncementChatIdsJson { get; set; }
+
+    [Column("announcement_text")]
+    public string? AnnouncementText { get; set; }
+
     [Column("starts_at")]
     public DateTimeOffset? StartsAt { get; set; }
 

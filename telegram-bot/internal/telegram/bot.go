@@ -14,6 +14,7 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	botapi "github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/captcha"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/telegram/handlers"
@@ -25,8 +26,16 @@ type Service struct {
 	bot            *bot.Bot
 	logger         *slog.Logger
 	token          string
+	botUsername    string
 	supportGroupID int64
 	handler        *handlers.Handler
+}
+
+type chatSyncClient interface {
+	SyncChat(
+		ctx context.Context,
+		request botapi.TelegramKnownChatSyncRequest,
+	) (*botapi.TelegramKnownChat, error)
 }
 
 // SetTimeZoneProvider injects the shared runtime time zone provider used to format dates.
@@ -365,8 +374,16 @@ func New(
 	handler.ConfigureApplications(applicationFSMTTL)
 	limiter := NewRateLimiter(rateLimitPerMinute, time.Minute)
 	callbackRouter := newCallbackRouter(handler, messenger, metric, logger, captchaService)
+	var syncClient chatSyncClient
+	if client, ok := api.(chatSyncClient); ok {
+		syncClient = client
+	}
 
 	defaultHandler := func(ctx context.Context, b *bot.Bot, update *models.Update) {
+		if update != nil && update.MyChatMember != nil {
+			syncMyChatMember(ctx, syncClient, update.MyChatMember, logger)
+			return
+		}
 		if update != nil && update.ChatJoinRequest != nil {
 			if captchaService != nil {
 				if err := captchaService.HandleJoinRequest(ctx, update.ChatJoinRequest); err != nil {
@@ -383,6 +400,7 @@ func New(
 
 	sdkBot, err := bot.New(
 		token,
+		bot.WithSkipGetMe(),
 		bot.WithDefaultHandler(defaultHandler),
 		bot.WithMiddlewares(
 			Recovery(logger, metric),
@@ -391,7 +409,12 @@ func New(
 			UserRateLimit(limiter, logger, metric),
 			CommandAccessGuard(api, logger, 30*time.Second),
 		),
-		bot.WithAllowedUpdates(bot.AllowedUpdates{"message", "callback_query", "chat_join_request"}),
+		bot.WithAllowedUpdates(bot.AllowedUpdates{
+			models.AllowedUpdateMessage,
+			models.AllowedUpdateCallbackQuery,
+			models.AllowedUpdateChatJoinRequest,
+			models.AllowedUpdateMyChatMember,
+		}),
 		bot.WithErrorsHandler(func(err error) {
 			if err == nil {
 				return
@@ -401,6 +424,16 @@ func New(
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create telegram bot: %s", redactToken(err.Error(), token))
+	}
+	getMeCtx, cancelGetMe := context.WithTimeout(context.Background(), 10*time.Second)
+	me, err := sdkBot.GetMe(getMeCtx)
+	cancelGetMe()
+	if err != nil {
+		return nil, fmt.Errorf("create telegram bot: %s", redactToken(err.Error(), token))
+	}
+	botUsername := ""
+	if me != nil {
+		botUsername = strings.TrimPrefix(strings.TrimSpace(me.Username), "@")
 	}
 
 	messenger.bot = sdkBot
@@ -433,9 +466,86 @@ func New(
 		bot:            sdkBot,
 		logger:         logger,
 		token:          token,
+		botUsername:    botUsername,
 		supportGroupID: supportGroupID,
 		handler:        handler,
 	}, nil
+}
+
+// BotUsername returns the username fetched from Telegram GetMe at startup.
+func (s *Service) BotUsername() string {
+	if s == nil {
+		return ""
+	}
+	return s.botUsername
+}
+
+func syncRequestFromChatMember(
+	update *models.ChatMemberUpdated,
+) (botapi.TelegramKnownChatSyncRequest, bool) {
+	if update == nil {
+		return botapi.TelegramKnownChatSyncRequest{}, false
+	}
+	switch update.Chat.Type {
+	case models.ChatTypeGroup, models.ChatTypeSupergroup, models.ChatTypeChannel:
+	default:
+		return botapi.TelegramKnownChatSyncRequest{}, false
+	}
+	status := mapTelegramBotStatus(update.NewChatMember.Type)
+	if status == "" {
+		return botapi.TelegramKnownChatSyncRequest{}, false
+	}
+	var username *string
+	if cleaned := strings.TrimPrefix(strings.TrimSpace(update.Chat.Username), "@"); cleaned != "" {
+		username = &cleaned
+	}
+	return botapi.TelegramKnownChatSyncRequest{
+		ChatID:    update.Chat.ID,
+		ChatType:  string(update.Chat.Type),
+		Title:     strings.TrimSpace(update.Chat.Title),
+		Username:  username,
+		BotStatus: status,
+	}, true
+}
+
+func mapTelegramBotStatus(status models.ChatMemberType) string {
+	switch status {
+	case models.ChatMemberTypeOwner, models.ChatMemberTypeAdministrator:
+		return "administrator"
+	case models.ChatMemberTypeMember, models.ChatMemberTypeRestricted:
+		return "member"
+	case models.ChatMemberTypeLeft:
+		return "left"
+	case models.ChatMemberTypeBanned:
+		return "kicked"
+	default:
+		return ""
+	}
+}
+
+func syncMyChatMember(
+	ctx context.Context,
+	client chatSyncClient,
+	update *models.ChatMemberUpdated,
+	logger *slog.Logger,
+) {
+	if client == nil || update == nil {
+		return
+	}
+	request, ok := syncRequestFromChatMember(update)
+	if !ok {
+		return
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := client.SyncChat(syncCtx, request); err != nil {
+		if logger != nil {
+			logger.WarnContext(ctx, "failed to sync telegram chat membership",
+				"chat_id", request.ChatID,
+				"error", err,
+			)
+		}
+	}
 }
 
 // Start runs long polling until ctx is canceled.

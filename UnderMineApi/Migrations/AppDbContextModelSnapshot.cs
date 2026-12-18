@@ -825,6 +825,20 @@ namespace UnderMineApi.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("allow_resubmit_after_reject");
 
+                    b.Property<bool>("AnnounceOnOpen")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("announce_on_open");
+
+                    b.Property<string>("AnnouncementChatIdsJson")
+                        .HasColumnType("text")
+                        .HasColumnName("announcement_chat_ids_json");
+
+                    b.Property<string>("AnnouncementText")
+                        .HasColumnType("text")
+                        .HasColumnName("announcement_text");
+
                     b.Property<string>("ApprovedMessage")
                         .HasColumnType("text")
                         .HasColumnName("approved_message");
@@ -1991,6 +2005,61 @@ namespace UnderMineApi.Migrations
                     b.HasIndex("TicketId", "CreatedAt");
 
                     b.ToTable("support_ticket_messages", (string)null);
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.TelegramKnownChat", b =>
+                {
+                    b.Property<long>("ChatId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("chat_id");
+
+                    b.Property<string>("BotStatus")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("bot_status");
+
+                    b.Property<string>("ChatType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("chat_type");
+
+                    b.Property<int?>("DefaultThreadId")
+                        .HasColumnType("integer")
+                        .HasColumnName("default_thread_id");
+
+                    b.Property<bool>("IsAnnouncementEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_announcement_enabled");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("title");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("Username")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("username");
+
+                    b.HasKey("ChatId");
+
+                    b.HasIndex("IsAnnouncementEnabled", "BotStatus");
+
+                    b.ToTable("telegram_known_chats", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_telegram_known_chats_bot_status", "bot_status IN ('member', 'administrator', 'left', 'kicked')");
+
+                            t.HasCheckConstraint("CK_telegram_known_chats_type", "chat_type IN ('group', 'supergroup', 'channel')");
+                        });
                 });
 
             modelBuilder.Entity("UnderMineApi.Models.TelegramNotification", b =>

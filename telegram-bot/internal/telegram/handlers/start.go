@@ -40,6 +40,12 @@ func (h *Handler) Start(ctx context.Context, _ *bot.Bot, update *models.Update) 
 		h.startGreeting(ctx, message)
 		return
 	}
+	if strings.HasPrefix(payload, "apply_") {
+		result := h.startApplyDeepLinkResult(ctx, message.From.ID, payload)
+		h.observeApplication("open", result.Result)
+		h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandStart, result.Result)
+		return
+	}
 
 	h.startLink(ctx, message, payload)
 }

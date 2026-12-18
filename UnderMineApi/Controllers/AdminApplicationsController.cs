@@ -19,16 +19,19 @@ public sealed class AdminApplicationsController : ControllerBase
 {
     private readonly ApplicationCampaignService _campaigns;
     private readonly ApplicationService _applications;
+    private readonly ApplicationAnnouncementService? _announcements;
     private readonly ILogger<AdminApplicationsController> _logger;
 
     public AdminApplicationsController(
         ApplicationCampaignService campaigns,
         ApplicationService applications,
-        ILogger<AdminApplicationsController> logger)
+        ILogger<AdminApplicationsController> logger,
+        ApplicationAnnouncementService? announcements = null)
     {
         _campaigns = campaigns;
         _applications = applications;
         _logger = logger;
+        _announcements = announcements;
     }
 
     private string Actor =>
@@ -244,6 +247,78 @@ public sealed class AdminApplicationsController : ControllerBase
         try
         {
             return Ok(await _campaigns.ReorderQuestionsAsync(id, request, Actor, cancellationToken));
+        }
+        catch (ApplicationOperationException ex)
+        {
+            return Error(ex);
+        }
+    }
+
+    [HttpGet("announcement-chats")]
+    [Authorize(Policy = Permissions.ApplicationsManage)]
+    public async Task<IActionResult> ListAnnouncementChats(CancellationToken cancellationToken = default)
+    {
+        if (_announcements == null)
+            return Error(new ApplicationOperationException(
+                StatusCodes.Status503ServiceUnavailable,
+                "TELEGRAM_DISABLED",
+                "Announcement chats are not configured."));
+        return Ok(await _announcements.ListChatsAsync(cancellationToken));
+    }
+
+    [HttpPost("announcement-chats")]
+    [Authorize(Policy = Permissions.ApplicationsManage)]
+    public async Task<IActionResult> UpsertAnnouncementChat(
+        [FromBody] AnnouncementChatWriteDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (_announcements == null)
+            return Error(new ApplicationOperationException(
+                StatusCodes.Status503ServiceUnavailable,
+                "TELEGRAM_DISABLED",
+                "Announcement chats are not configured."));
+        try
+        {
+            return Ok(await _announcements.UpsertChatAsync(request, Actor, cancellationToken));
+        }
+        catch (ApplicationOperationException ex)
+        {
+            return Error(ex);
+        }
+    }
+
+    [HttpDelete("announcement-chats/{chatId:long}")]
+    [Authorize(Policy = Permissions.ApplicationsManage)]
+    public async Task<IActionResult> DeleteAnnouncementChat(
+        long chatId,
+        CancellationToken cancellationToken = default)
+    {
+        if (_announcements == null)
+            return Error(new ApplicationOperationException(
+                StatusCodes.Status503ServiceUnavailable,
+                "TELEGRAM_DISABLED",
+                "Announcement chats are not configured."));
+        var deleted = await _announcements.RemoveChatAsync(chatId, Actor, cancellationToken);
+        return deleted
+            ? Ok(new { message = "Announcement chat removed." })
+            : NotFoundError("CHAT_NOT_FOUND", "Telegram chat not found.");
+    }
+
+    [HttpPost("campaigns/{id:long}/announce")]
+    [Authorize(Policy = Permissions.ApplicationsManage)]
+    public async Task<IActionResult> AnnounceCampaign(
+        long id,
+        [FromBody] ApplicationCampaignAnnounceRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (_announcements == null)
+            return Error(new ApplicationOperationException(
+                StatusCodes.Status503ServiceUnavailable,
+                "TELEGRAM_DISABLED",
+                "Announcement chats are not configured."));
+        try
+        {
+            return Ok(await _announcements.AnnounceCampaignAsync(id, request, Actor, cancellationToken));
         }
         catch (ApplicationOperationException ex)
         {
