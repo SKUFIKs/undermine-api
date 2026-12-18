@@ -188,6 +188,18 @@ public sealed class TelegramOpenCampaignDto
     public long? ActiveApplicationId { get; set; }
     public string? ActiveApplicationStatus { get; set; }
     public DateTimeOffset? CooldownEndsAt { get; set; }
+    public bool GrantsAccess { get; set; }
+    public int? MaxApproved { get; set; }
+    public int ApprovedCount { get; set; }
+    public TelegramCurrentApplicationDto? CurrentApplication { get; set; }
+}
+
+public sealed class TelegramCurrentApplicationDto
+{
+    public long Id { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public string? DecisionComment { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
 }
 
 public sealed class TelegramApplicationCampaignDto

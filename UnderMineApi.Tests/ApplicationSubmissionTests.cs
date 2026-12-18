@@ -405,4 +405,92 @@ public sealed class ApplicationSubmissionTests
             Assert.IsType<OkObjectResult>(withdrawnResult).Value);
         Assert.Equal(ApplicationStatuses.Withdrawn, withdrawn.Status);
     }
+
+    [Fact]
+    public async Task InternalCampaignDtos_ExposeAccessMetadataAndCurrentApplication()
+    {
+        using var env = new ApplicationTestEnvironment();
+        var campaign = await env.SeedCampaignAsync(
+            slug: "contract-v11",
+            grantsAccess: true,
+            maxApproved: 5,
+            allowResubmitAfterReject: true);
+        await env.SeedQuestionAsync(campaign, "Q", ApplicationQuestionTypes.Text, "{}");
+        var reviewedAt = DateTimeOffset.UtcNow.AddHours(-2);
+
+        env.Context.RecruitmentApplications.AddRange(
+            new RecruitmentApplication
+            {
+                CampaignId = campaign.Id,
+                TelegramId = 9001,
+                Status = ApplicationStatuses.Approved,
+                CreatedAt = reviewedAt,
+                ReviewedAt = reviewedAt,
+                DecisionComment = "approved-comment"
+            },
+            new RecruitmentApplication
+            {
+                CampaignId = campaign.Id,
+                TelegramId = 9002,
+                Status = ApplicationStatuses.Approved,
+                CreatedAt = reviewedAt,
+                ReviewedAt = reviewedAt
+            },
+            new RecruitmentApplication
+            {
+                CampaignId = campaign.Id,
+                TelegramId = 123,
+                Status = ApplicationStatuses.Rejected,
+                CreatedAt = reviewedAt.AddHours(-1),
+                ReviewedAt = reviewedAt,
+                DecisionComment = "needs detail"
+            });
+        await env.Context.SaveChangesAsync();
+
+        var open = await env.Applications.GetOpenCampaignsAsync(123);
+        var item = Assert.Single(open.Campaigns);
+        Assert.True(item.GrantsAccess);
+        Assert.Equal(5, item.MaxApproved);
+        Assert.Equal(2, item.ApprovedCount);
+        Assert.True(item.CanApply);
+        Assert.Null(item.ActiveApplicationId);
+        Assert.Null(item.ActiveApplicationStatus);
+        Assert.Null(item.CooldownEndsAt);
+        Assert.NotNull(item.CurrentApplication);
+        Assert.Equal(ApplicationStatuses.Rejected, item.CurrentApplication!.Status);
+        Assert.Equal("needs detail", item.CurrentApplication.DecisionComment);
+        Assert.Equal(reviewedAt, item.CurrentApplication.ReviewedAt);
+
+        var details = await env.Applications.GetCampaignForTelegramAsync(campaign.Id, 123);
+        Assert.NotNull(details);
+        Assert.True(details!.Availability.GrantsAccess);
+        Assert.Equal(5, details.Availability.MaxApproved);
+        Assert.Equal(2, details.Availability.ApprovedCount);
+        Assert.Equal("needs detail", details.Availability.CurrentApplication!.DecisionComment);
+
+        var approved = await env.Applications.GetOpenCampaignsAsync(9001);
+        var approvedItem = Assert.Single(approved.Campaigns);
+        Assert.False(approvedItem.CanApply);
+        Assert.Equal("APPLICATION_ALREADY_APPROVED", approvedItem.BlockedReason);
+        Assert.Equal("approved-comment", approvedItem.CurrentApplication!.DecisionComment);
+
+        var active = new RecruitmentApplication
+        {
+            CampaignId = campaign.Id,
+            TelegramId = 124,
+            Status = ApplicationStatuses.InReview,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        env.Context.RecruitmentApplications.Add(active);
+        await env.Context.SaveChangesAsync();
+
+        var activeOpen = await env.Applications.GetOpenCampaignsAsync(124);
+        var activeItem = Assert.Single(activeOpen.Campaigns);
+        Assert.False(activeItem.CanApply);
+        Assert.Equal("APPLICATION_ALREADY_ACTIVE", activeItem.BlockedReason);
+        Assert.Equal(active.Id, activeItem.ActiveApplicationId);
+        Assert.Equal(ApplicationStatuses.InReview, activeItem.ActiveApplicationStatus);
+        Assert.Equal(active.Id, activeItem.CurrentApplication!.Id);
+        Assert.Equal(ApplicationStatuses.InReview, activeItem.CurrentApplication.Status);
+    }
 }

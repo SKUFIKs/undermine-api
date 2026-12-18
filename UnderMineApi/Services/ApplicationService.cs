@@ -765,7 +765,7 @@ public sealed class ApplicationService
         var applications = await _context.RecruitmentApplications
             .AsNoTracking()
             .Where(a => a.CampaignId == campaign.Id && a.TelegramId == telegramId)
-            .Select(a => new { a.Id, a.Status, a.CreatedAt, a.ReviewedAt })
+            .Select(a => new { a.Id, a.Status, a.CreatedAt, a.ReviewedAt, a.DecisionComment })
             .ToListAsync(cancellationToken);
         applications = applications
             .OrderByDescending(a => a.CreatedAt)
@@ -775,60 +775,84 @@ public sealed class ApplicationService
         var active = applications.FirstOrDefault(a => ApplicationStatuses.Active.Contains(a.Status));
         var approved = applications.Any(a => a.Status == ApplicationStatuses.Approved);
         var latest = applications.FirstOrDefault();
+        var approvedCount = await _context.RecruitmentApplications
+            .AsNoTracking()
+            .CountAsync(
+                a => a.CampaignId == campaign.Id && a.Status == ApplicationStatuses.Approved,
+                cancellationToken);
+        var currentApplication = latest == null
+            ? null
+            : new TelegramCurrentApplicationDto
+            {
+                Id = latest.Id,
+                Status = latest.Status,
+                DecisionComment = latest.DecisionComment,
+                ReviewedAt = latest.ReviewedAt
+            };
         var now = DateTimeOffset.UtcNow;
 
+        CampaignAvailability Deny(
+            string reason,
+            long? activeId = null,
+            string? activeStatus = null,
+            DateTimeOffset? cooldownEndsAt = null) =>
+            new(
+                false,
+                reason,
+                activeId,
+                activeStatus,
+                cooldownEndsAt,
+                campaign.GrantsAccess,
+                campaign.MaxApproved,
+                approvedCount,
+                currentApplication);
+
         if (banned)
-            return Blocked("ACCOUNT_BANNED", active?.Id, active?.Status);
+            return Deny("ACCOUNT_BANNED", active?.Id, active?.Status);
 
         if (!string.Equals(campaign.Status, ApplicationCampaignStatuses.Open, StringComparison.Ordinal) ||
             campaign.StartsAt.HasValue && campaign.StartsAt.Value > now ||
             campaign.EndsAt.HasValue && campaign.EndsAt.Value <= now)
         {
-            return Blocked("CAMPAIGN_NOT_OPEN", active?.Id, active?.Status);
+            return Deny("CAMPAIGN_NOT_OPEN", active?.Id, active?.Status);
         }
 
         if (approved)
-            return Blocked("APPLICATION_ALREADY_APPROVED", active?.Id, active?.Status);
+            return Deny("APPLICATION_ALREADY_APPROVED", active?.Id, active?.Status);
 
         if (active != null)
-            return Blocked("APPLICATION_ALREADY_ACTIVE", active.Id, active.Status);
+            return Deny("APPLICATION_ALREADY_ACTIVE", active.Id, active.Status);
 
-        if (campaign.MaxApproved.HasValue)
-        {
-            var approvedCount = await _context.RecruitmentApplications
-                .AsNoTracking()
-                .CountAsync(
-                    a => a.CampaignId == campaign.Id && a.Status == ApplicationStatuses.Approved,
-                    cancellationToken);
-            if (approvedCount >= campaign.MaxApproved.Value)
-                return Blocked("APPLICATION_LIMIT_REACHED", null, null);
-        }
+        if (campaign.MaxApproved.HasValue && approvedCount >= campaign.MaxApproved.Value)
+            return Deny("APPLICATION_LIMIT_REACHED");
 
         if (campaign.RequireLinkedAccount && linked == null)
-            return Blocked("ACCOUNT_NOT_LINKED", null, null);
+            return Deny("ACCOUNT_NOT_LINKED");
 
         if (latest != null && latest.Status == ApplicationStatuses.Rejected)
         {
             if (!campaign.AllowResubmitAfterReject)
-                return Blocked("RESUBMIT_NOT_ALLOWED", null, null);
+                return Deny("RESUBMIT_NOT_ALLOWED");
 
             if (campaign.ResubmitCooldownHours > 0)
             {
                 var reference = latest.ReviewedAt ?? latest.CreatedAt;
                 var cooldownEnds = reference.AddHours(campaign.ResubmitCooldownHours);
                 if (now < cooldownEnds)
-                {
-                    return new CampaignAvailability(
-                        false,
-                        "RESUBMIT_COOLDOWN",
-                        null,
-                        null,
-                        cooldownEnds);
-                }
+                    return Deny("RESUBMIT_COOLDOWN", cooldownEndsAt: cooldownEnds);
             }
         }
 
-        return new CampaignAvailability(true, null, null, null, null);
+        return new CampaignAvailability(
+            true,
+            null,
+            null,
+            null,
+            null,
+            campaign.GrantsAccess,
+            campaign.MaxApproved,
+            approvedCount,
+            currentApplication);
     }
 
     private async Task<UserAccount?> FindLinkedAccountAsync(
@@ -894,7 +918,11 @@ public sealed class ApplicationService
         BlockedReason = availability.BlockedReason,
         ActiveApplicationId = availability.ActiveApplicationId,
         ActiveApplicationStatus = availability.ActiveApplicationStatus,
-        CooldownEndsAt = availability.CooldownEndsAt
+        CooldownEndsAt = availability.CooldownEndsAt,
+        GrantsAccess = campaign.GrantsAccess,
+        MaxApproved = campaign.MaxApproved,
+        ApprovedCount = availability.ApprovedCount,
+        CurrentApplication = availability.CurrentApplication
     };
 
     private static ApplicationQuestionDto ToQuestionDto(ApplicationQuestion question) => new()
@@ -970,12 +998,6 @@ public sealed class ApplicationService
             throw Invalid("telegramId must be positive.");
     }
 
-    private static CampaignAvailability Blocked(
-        string reason,
-        long? activeId,
-        string? activeStatus) =>
-        new(false, reason, activeId, activeStatus, null);
-
     private static ApplicationOperationException AvailabilityException(CampaignAvailability availability)
     {
         var (status, message) = availability.BlockedReason switch
@@ -1049,5 +1071,9 @@ public sealed class ApplicationService
         string? BlockedReason,
         long? ActiveApplicationId,
         string? ActiveApplicationStatus,
-        DateTimeOffset? CooldownEndsAt);
+        DateTimeOffset? CooldownEndsAt,
+        bool GrantsAccess,
+        int? MaxApproved,
+        int ApprovedCount,
+        TelegramCurrentApplicationDto? CurrentApplication);
 }
