@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using UnderMineApi.Models;
 
 namespace UnderMineApi.DTOs;
 
@@ -19,6 +20,8 @@ public sealed class ApplicationQuestionConfigDto
     public int? MinSelected { get; set; }
     public int? MaxSelected { get; set; }
     public List<ApplicationQuestionOptionDto>? Options { get; set; }
+    public string? MinLabel { get; set; }
+    public string? MaxLabel { get; set; }
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }
@@ -71,6 +74,7 @@ public sealed class ApplicationCampaignDto
     public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
     public string Status { get; set; } = string.Empty;
+    public string Kind { get; set; } = ApplicationCampaignKinds.Recruitment;
     public bool GrantsAccess { get; set; }
     public bool RequireLinkedAccount { get; set; }
     public int? MaxApproved { get; set; }
@@ -79,9 +83,11 @@ public sealed class ApplicationCampaignDto
     public string? WelcomeMessage { get; set; }
     public string? ApprovedMessage { get; set; }
     public string? RejectedMessage { get; set; }
+    public string? CompletionMessage { get; set; }
     public bool AnnounceOnOpen { get; set; }
     public List<long> AnnouncementChatIds { get; set; } = new();
     public string? AnnouncementText { get; set; }
+    public DateTimeOffset? AnnouncedAt { get; set; }
     public DateTimeOffset? StartsAt { get; set; }
     public DateTimeOffset? EndsAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -99,6 +105,7 @@ public sealed class ApplicationCampaignWriteDto
     public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
     public string? Status { get; set; }
+    public string? Kind { get; set; }
     public bool GrantsAccess { get; set; }
     public bool RequireLinkedAccount { get; set; }
     public int? MaxApproved { get; set; }
@@ -107,6 +114,7 @@ public sealed class ApplicationCampaignWriteDto
     public string? WelcomeMessage { get; set; }
     public string? ApprovedMessage { get; set; }
     public string? RejectedMessage { get; set; }
+    public string? CompletionMessage { get; set; }
     public bool AnnounceOnOpen { get; set; }
     public List<long>? AnnouncementChatIds { get; set; }
     public string? AnnouncementText { get; set; }
@@ -198,6 +206,8 @@ public sealed class TelegramOpenCampaignDto
     public string Slug { get; set; } = string.Empty;
     public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
+    public string Kind { get; set; } = ApplicationCampaignKinds.Recruitment;
+    public string? CompletionMessage { get; set; }
     public string? WelcomeMessage { get; set; }
     public bool RequireLinkedAccount { get; set; }
     public bool CanApply { get; set; }
@@ -225,6 +235,8 @@ public sealed class TelegramApplicationCampaignDto
     public string Slug { get; set; } = string.Empty;
     public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
+    public string Kind { get; set; } = ApplicationCampaignKinds.Recruitment;
+    public string? CompletionMessage { get; set; }
     public string? WelcomeMessage { get; set; }
     public string Status { get; set; } = string.Empty;
     public bool RequireLinkedAccount { get; set; }
@@ -257,5 +269,71 @@ public sealed class TelegramApplicationSubmitResponseDto
 {
     public long ApplicationId { get; set; }
     public string Status { get; set; } = string.Empty;
+    public string Kind { get; set; } = ApplicationCampaignKinds.Recruitment;
+    public string? CompletionMessage { get; set; }
+}
+
+public sealed class ApplicationCampaignSummaryDto
+{
+    public long CampaignId { get; set; }
+    public string Kind { get; set; } = ApplicationCampaignKinds.Recruitment;
+    public string Title { get; set; } = string.Empty;
+    public int TotalResponses { get; set; }
+    public int PendingCount { get; set; }
+    public int InReviewCount { get; set; }
+    public int ApprovedCount { get; set; }
+    public int RejectedCount { get; set; }
+    public int CompletedCount { get; set; }
+    public int WithdrawnCount { get; set; }
+    public DateTimeOffset? LastResponseAt { get; set; }
+    public List<ApplicationQuestionSummaryDto> Questions { get; set; } = new();
+}
+
+public sealed class ApplicationQuestionSummaryDto
+{
+    public long QuestionId { get; set; }
+    public int SortOrder { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string QuestionType { get; set; } = string.Empty;
+    public bool IsActive { get; set; }
+    public int AnsweredCount { get; set; }
+    public List<ApplicationAnswerDistributionItemDto> Distribution { get; set; } = new();
+    public decimal? Average { get; set; }
+    public ApplicationNumberSummaryDto? Number { get; set; }
+    public ApplicationTextSummaryDto? Text { get; set; }
+}
+
+public sealed class ApplicationAnswerDistributionItemDto
+{
+    public string Value { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public int Count { get; set; }
+    public decimal Percent { get; set; }
+}
+
+public sealed class ApplicationNumberSummaryDto
+{
+    public int Count { get; set; }
+    public decimal? Min { get; set; }
+    public decimal? Max { get; set; }
+    public decimal? Average { get; set; }
+    public decimal? Median { get; set; }
+}
+
+public sealed class ApplicationTextSummaryDto
+{
+    public int Count { get; set; }
+    public List<ApplicationTextResponseDto> Responses { get; set; } = new();
+}
+
+public sealed class ApplicationTextResponseDto
+{
+    public long ApplicationId { get; set; }
+    public long TelegramId { get; set; }
+    public string? TelegramUsername { get; set; }
+    public long? UserId { get; set; }
+    public string? Username { get; set; }
+    public string Value { get; set; } = string.Empty;
+    public DateTimeOffset SubmittedAt { get; set; }
 }
 

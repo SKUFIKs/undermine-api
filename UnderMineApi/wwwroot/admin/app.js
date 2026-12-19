@@ -49,6 +49,7 @@ let applicationAnnouncementChats = [];
 let questionOptionDraft = [];
 let campaignModalIsNew = false;
 let campaignSlugTouched = false;
+let applicationEditor = null;
 let accessGrantsPage = 1;
 let accessGrantsTotalPages = 0;
 const accessGrantsPageSize = 20;
@@ -578,6 +579,7 @@ function applyAccess() {
     toggle('downloads-settings-group', isAdmin);
     toggle('add-preset-btn', can('presets.create'));
     toggle('add-application-campaign-btn', can('applications.manage'));
+    toggle('add-application-survey-btn', can('applications.manage'));
     toggle('add-access-grant-btn', can('applications.manage'));
     toggle('access-gate-save-btn', isAdmin);
 
@@ -4278,6 +4280,7 @@ const APPLICATION_STATUS_LABELS = {
     approved: 'Заявка одобрена',
     rejected: 'Заявка отклонена',
     withdrawn: 'Заявка отозвана',
+    completed: 'Опрос пройден',
     active: 'Активен',
     expired: 'Истёк',
     revoked: 'Отозван'
@@ -4287,7 +4290,8 @@ const QUESTION_TYPE_LABELS = {
     number: 'Число',
     single_choice: 'Один вариант',
     multi_choice: 'Несколько вариантов',
-    confirm: 'Да / Нет'
+    confirm: 'Да / Нет',
+    rating: 'Оценка (1–5 / 1–10)'
 };
 const CAMPAIGN_STATUSES = ['draft', 'open', 'paused', 'closed', 'archived'];
 const QUESTION_TEMPLATES = {
@@ -4309,8 +4313,25 @@ const QUESTION_TEMPLATES = {
     },
     confirm: {
         title: 'Согласен с правилами', help: '', type: 'confirm', required: true, config: {}
+    },
+    rating5: {
+        title: 'Оцени сборку', help: 'Насколько тебе понравилась сборка?', type: 'rating', required: true,
+        config: { min: 1, max: 5, minLabel: 'Плохо', maxLabel: 'Отлично' }
+    },
+    rating10: {
+        title: 'Оцени проект', help: 'По общей шкале от 1 до 10', type: 'rating', required: true,
+        config: { min: 1, max: 10, minLabel: 'Очень плохо', maxLabel: 'Отлично' }
     }
 };
+
+function applicationKindLabel(kind) {
+    return String(kind || '').toLowerCase() === 'survey' ? 'Опрос' : 'Набор';
+}
+
+function applicationKindBadge(kind) {
+    const key = String(kind || '').toLowerCase() === 'survey' ? 'survey' : 'recruitment';
+    return `<span class="question-badge ${key === 'survey' ? 'question-badge-survey' : 'question-badge-active'}">${applicationKindLabel(key)}</span>`;
+}
 
 function applicationStatusLabel(status) {
     const key = String(status || '').toLowerCase();
@@ -4407,7 +4428,7 @@ async function switchApplicationsTab(tab) {
 
 async function loadApplicationCampaigns() {
     const tbody = document.querySelector('#application-campaigns-table tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="muted">Загрузка…</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="9" class="muted">Загрузка…</td></tr>';
 
     try {
         const campaigns = await api('/admin/applications/campaigns');
@@ -4415,7 +4436,7 @@ async function loadApplicationCampaigns() {
         renderApplicationCampaigns();
         renderApplicationsCampaignFilter();
     } catch (e) {
-        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="muted">${esc(e.message)}</td></tr>`;
+        if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="muted">${esc(e.message)}</td></tr>`;
         toast('error', e.message);
     }
 }
@@ -4424,7 +4445,7 @@ function renderApplicationsCampaignFilter() {
     const select = document.getElementById('applications-campaign-filter');
     if (!select) return;
     const current = applicationsCampaignId;
-    select.innerHTML = '<option value="">Все наборы</option>' +
+    select.innerHTML = '<option value="">Все наборы и опросы</option>' +
         applicationCampaigns.map(c =>
             `<option value="${c.id}">${esc(c.title)}</option>`).join('');
     select.value = current;
@@ -4434,28 +4455,28 @@ function renderApplicationCampaigns() {
     const tbody = document.querySelector('#application-campaigns-table tbody');
     if (!tbody) return;
     if (!applicationCampaigns.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="muted">Наборов пока нет.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="muted">Наборов и опросов пока нет.</td></tr>';
         return;
     }
 
     const manage = can('applications.manage');
     tbody.innerHTML = applicationCampaigns.map(c => {
         const actions = [
-            `<button class="btn btn-sm" data-action="edit-application-campaign" data-id="${c.id}">Подробнее</button>`,
-            `<button class="btn btn-sm" data-action="manage-application-questions" data-id="${c.id}">Вопросы</button>`
+            `<button class="btn btn-sm btn-primary" data-action="edit-application-campaign" data-id="${c.id}">Открыть</button>`
         ];
         if (manage) {
-            actions.push(`<button class="btn btn-sm" data-action="campaign-status-modal" data-id="${c.id}">Статус</button>`);
             actions.push(`<button class="btn btn-sm" data-action="clone-application-campaign" data-id="${c.id}">Клонировать</button>`);
             actions.push(`<button class="btn btn-sm btn-danger" data-action="delete-application-campaign" data-id="${c.id}">Удалить</button>`);
         }
+        const isSurvey = String(c.kind || '').toLowerCase() === 'survey';
         return `<tr>
             <td>${c.id}</td>
             <td><strong>${esc(c.title)}</strong></td>
+            <td>${applicationKindBadge(c.kind)}</td>
             <td>${applicationStatusBadge(c.status)}</td>
             <td>${c.questionCount || 0}</td>
-            <td>${c.applicationCount || 0}${c.maxApproved ? ` / ${c.maxApproved}` : ''}</td>
-            <td>${c.grantsAccess ? 'Да' : 'Нет'}</td>
+            <td>${c.applicationCount || 0}${!isSurvey && c.maxApproved ? ` / ${c.maxApproved}` : ''}</td>
+            <td>${isSurvey ? '—' : (c.grantsAccess ? 'Да' : 'Нет')}</td>
             <td>${fmtTimestamp(c.updatedAt)}</td>
             <td><div class="btn-group">${actions.join('')}</div></td>
         </tr>`;
@@ -4517,9 +4538,14 @@ async function addCampaignAnnouncementChat() {
         const existingIndex = applicationAnnouncementChats.findIndex(item => Number(item.chatId) === Number(chat.chatId));
         if (existingIndex >= 0) applicationAnnouncementChats[existingIndex] = chat;
         else applicationAnnouncementChats.push(chat);
+        if (applicationEditor) applicationEditor.chats = applicationAnnouncementChats;
         const selected = new Set(selectedCampaignAnnouncementChatIds());
         selected.add(Number(chat.chatId));
+        if (applicationEditor) {
+            applicationEditor.selectedChatIds = new Set(selected);
+        }
         renderCampaignAnnouncementChats(Array.from(selected));
+        renderCampaignAnnouncementPreview();
         const chatInput = document.getElementById('campaign-announcement-chat-id');
         const threadInput = document.getElementById('campaign-announcement-thread-id');
         if (chatInput) chatInput.value = '';
@@ -4536,9 +4562,14 @@ async function removeCampaignAnnouncementChat(chatId) {
         await api(`/admin/applications/announcement-chats/${encodeURIComponent(chatId)}`, { method: 'DELETE' });
         applicationAnnouncementChats = applicationAnnouncementChats
             .filter(chat => Number(chat.chatId) !== Number(chatId));
+        if (applicationEditor) applicationEditor.chats = applicationAnnouncementChats;
         const selected = selectedCampaignAnnouncementChatIds()
             .filter(id => Number(id) !== Number(chatId));
+        if (applicationEditor) {
+            applicationEditor.selectedChatIds = new Set(selected);
+        }
         renderCampaignAnnouncementChats(selected);
+        renderCampaignAnnouncementPreview();
         toast('success', 'Чат убран.');
     } catch (e) {
         toast('error', e.message);
@@ -4566,6 +4597,703 @@ async function sendCampaignAnnouncement(campaignId) {
         toast('success', result?.message || `Анонс поставлен в очередь: ${result?.queued ?? 0}`);
     } catch (e) {
         toast('error', e.message);
+    }
+}
+
+function defaultApplicationCampaign(kind = 'recruitment') {
+    return {
+        slug: '', title: '', description: '', status: 'draft',
+        kind: kind === 'survey' ? 'survey' : 'recruitment',
+        grantsAccess: false, requireLinkedAccount: false, maxApproved: null,
+        allowResubmitAfterReject: false, resubmitCooldownHours: 0,
+        welcomeMessage: '', approvedMessage: '', rejectedMessage: '', completionMessage: '',
+        announceOnOpen: false, announcementChatIds: [], announcementText: '',
+        startsAt: null, endsAt: null
+    };
+}
+
+function syncApplicationEditorLegacyState() {
+    if (!applicationEditor) return;
+    currentQuestionsCampaign = applicationEditor.campaign;
+    currentQuestions = applicationEditor.questions;
+    editingQuestionId = applicationEditor.editingQuestionId;
+    questionsModalNotice = applicationEditor.notice;
+    applicationAnnouncementChats = applicationEditor.chats || [];
+    campaignModalIsNew = !!applicationEditor.isNew;
+    campaignSlugTouched = !applicationEditor.isNew;
+}
+
+async function openApplicationEditor(
+    id = null,
+    kind = 'recruitment',
+    initialTab = 'settings',
+    notice = null
+) {
+    try {
+        let campaign = id
+            ? await api(`/admin/applications/campaigns/${id}`)
+            : defaultApplicationCampaign(kind);
+        let chats = [];
+        if (can('applications.manage')) {
+            try {
+                const loaded = await api('/admin/applications/announcement-chats');
+                chats = Array.isArray(loaded) ? loaded : [];
+            } catch (e) {
+                console.warn('Failed to load announcement chats:', e);
+            }
+        }
+        applicationEditor = {
+            id: id ? Number(id) : null,
+            isNew: !id,
+            campaign,
+            questions: campaign.questions || [],
+            activeTab: initialTab || 'settings',
+            notice,
+            editingQuestionId: null,
+            chats,
+            selectedChatIds: new Set((campaign.announcementChatIds || []).map(Number)),
+            responseView: 'summary',
+            summary: null,
+            summaryLoading: false,
+            responses: null,
+            responsesPage: 1,
+            responsesTotalPages: 0,
+            responsesStatus: '',
+            responsesQuery: '',
+            selectedApplication: null
+        };
+        syncApplicationEditorLegacyState();
+        renderApplicationEditor();
+        if (applicationEditor.activeTab === 'responses' && !applicationEditor.isNew) {
+            await refreshApplicationEditorResponses();
+        }
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+function applicationEditorNoticeMarkup() {
+    const notice = applicationEditor?.notice;
+    if (!notice) return '';
+    const type = notice.type || 'info';
+    return `<div id="application-editor-notice" class="modal-notice modal-notice-${esc(type)}" role="alert">${esc(notice.text)}</div>`;
+}
+
+function setApplicationEditorNotice(type, text) {
+    if (!applicationEditor) return;
+    applicationEditor.notice = text ? { type, text } : null;
+    const host = document.querySelector('.application-editor-dialog .application-editor-notice-host');
+    if (!host) return;
+    host.innerHTML = applicationEditorNoticeMarkup();
+}
+
+function collectApplicationEditorSettings() {
+    if (!applicationEditor) return;
+    const c = applicationEditor.campaign;
+    const has = id => !!document.getElementById(id);
+    const text = id => document.getElementById(id)?.value ?? '';
+    if (has('campaign-title')) c.title = text('campaign-title');
+    if (has('campaign-slug')) c.slug = text('campaign-slug');
+    if (has('campaign-description')) c.description = text('campaign-description');
+    if (has('campaign-status')) c.status = text('campaign-status');
+    if (has('campaign-starts')) c.startsAt = parseDateTimeInput('campaign-starts');
+    if (has('campaign-ends')) c.endsAt = parseDateTimeInput('campaign-ends');
+    if (has('campaign-linked')) c.requireLinkedAccount = !!document.getElementById('campaign-linked')?.checked;
+    if (has('campaign-grants')) c.grantsAccess = !!document.getElementById('campaign-grants')?.checked;
+    if (has('campaign-max-approved')) c.maxApproved = optionalNumber('campaign-max-approved');
+    if (has('campaign-resubmit')) c.allowResubmitAfterReject = !!document.getElementById('campaign-resubmit')?.checked;
+    if (has('campaign-cooldown')) c.resubmitCooldownHours = optionalNumber('campaign-cooldown') ?? 0;
+    if (has('campaign-welcome')) c.welcomeMessage = text('campaign-welcome');
+    if (has('campaign-approved-message')) c.approvedMessage = text('campaign-approved-message');
+    if (has('campaign-rejected-message')) c.rejectedMessage = text('campaign-rejected-message');
+    if (has('campaign-completion-message')) c.completionMessage = text('campaign-completion-message');
+    if (has('campaign-announcement-text')) c.announcementText = text('campaign-announcement-text');
+    if (has('campaign-announce-on-open')) c.announceOnOpen = !!document.getElementById('campaign-announce-on-open')?.checked;
+    if (document.querySelector('.campaign-announcement-chat')) {
+        applicationEditor.selectedChatIds = new Set(selectedCampaignAnnouncementChatIds());
+    }
+}
+
+function renderApplicationEditorSettingsTab(c) {
+    const isSurvey = String(c.kind || '').toLowerCase() === 'survey';
+    const manage = can('applications.manage');
+    const disabled = manage ? '' : 'disabled';
+    return `
+        <div class="application-editor-section">
+            <div class="settings-checks">
+                <span>${applicationKindBadge(c.kind)}</span>
+                <span class="muted">${isSurvey
+                    ? 'Опрос: без модерации, один ответ на Telegram-аккаунт.'
+                    : 'Набор: заявки проходят ручную модерацию и могут выдавать доступ.'}</span>
+            </div>
+            <div class="question-editor-grid">
+                <div class="form-group full"><label for="campaign-title">Название</label><input id="campaign-title" value="${esc(c.title || '')}" maxlength="200" placeholder="${isSurvey ? 'Опрос после ЗБТ' : 'Бета-набор'}" ${disabled}></div>
+                <div class="form-group full compact-field"><label for="campaign-slug">Технический идентификатор</label><input id="campaign-slug" value="${esc(c.slug || '')}" maxlength="80" placeholder="${isSurvey ? 'survey-season-1' : 'beta-2026'}" ${disabled}><small class="hint">Генерируется из названия при создании, можно поправить вручную.</small></div>
+                <div class="form-group"><label for="campaign-status">Статус</label><select id="campaign-status" ${disabled}>${campaignStatusOptions(c.status)}</select></div>
+                <div class="form-group"><label for="campaign-starts">Начало приёма</label><input id="campaign-starts" type="datetime-local" value="${toDateTimeLocal(c.startsAt)}" ${disabled}></div>
+                <div class="form-group"><label for="campaign-ends">Конец приёма</label><input id="campaign-ends" type="datetime-local" value="${toDateTimeLocal(c.endsAt)}" ${disabled}></div>
+                <div class="form-group full"><label for="campaign-description">Описание</label><textarea id="campaign-description" rows="3" ${disabled}>${esc(c.description || '')}</textarea></div>
+            </div>
+            <div class="settings-checks">
+                <label class="check-inline"><input type="checkbox" id="campaign-linked" ${c.requireLinkedAccount ? 'checked' : ''} ${disabled}> Только с привязанным игровым аккаунтом</label>
+                ${isSurvey ? '' : `<label class="check-inline"><input type="checkbox" id="campaign-grants" ${c.grantsAccess ? 'checked' : ''} ${disabled}> Выдаёт доступ</label>`}
+            </div>
+            ${isSurvey ? `
+                <div class="question-editor">
+                    <div class="form-group full"><label for="campaign-completion-message">Сообщение после прохождения</label><textarea id="campaign-completion-message" rows="3" maxlength="4000" placeholder="Спасибо! Твои ответы записаны." ${disabled}>${esc(c.completionMessage || '')}</textarea><small class="hint">Показывается игроку сразу после отправки опроса. Пусто = стандартное сообщение.</small></div>
+                </div>` : `
+                <div class="question-editor-grid">
+                    <div class="form-group"><label for="campaign-max-approved">Макс. одобренных (пусто = без ограничений)</label><input id="campaign-max-approved" type="number" min="1" value="${c.maxApproved ?? ''}" ${disabled}></div>
+                    <div class="form-group"><label for="campaign-cooldown">Пауза повторной подачи (часы)</label><input id="campaign-cooldown" type="number" min="0" value="${c.resubmitCooldownHours ?? 0}" ${disabled}></div>
+                </div>
+                <div class="settings-checks">
+                    <label class="check-inline"><input type="checkbox" id="campaign-resubmit" ${c.allowResubmitAfterReject ? 'checked' : ''} ${disabled}> Разрешить подать заново после отказа</label>
+                </div>
+                <div class="question-editor">
+                    <div class="question-editor-grid">
+                        <div class="form-group full"><label for="campaign-welcome">Приветственное сообщение</label><textarea id="campaign-welcome" rows="2" ${disabled}>${esc(c.welcomeMessage || '')}</textarea></div>
+                        <div class="form-group"><label for="campaign-approved-message">Сообщение при одобрении</label><textarea id="campaign-approved-message" rows="2" ${disabled}>${esc(c.approvedMessage || '')}</textarea></div>
+                        <div class="form-group"><label for="campaign-rejected-message">Сообщение при отказе</label><textarea id="campaign-rejected-message" rows="2" ${disabled}>${esc(c.rejectedMessage || '')}</textarea></div>
+                    </div>
+                </div>`}
+            ${manage ? `<div class="btn-group application-editor-footer">
+                <button type="button" class="btn btn-primary" data-action="save-application-campaign-editor">Сохранить настройки</button>
+            </div>` : ''}
+        </div>`;
+}
+
+function renderApplicationEditorQuestionsTab() {
+    const c = applicationEditor.campaign;
+    const questions = applicationEditor.questions || [];
+    const q = editingQuestionId
+        ? questions.find(item => Number(item.id) === Number(editingQuestionId))
+        : null;
+    const type = q?.questionType || 'text';
+    const cfg = q?.config || {};
+    questionOptionDraft = (cfg.options || []).map(option => ({
+        value: String(option.value ?? ''),
+        label: String(option.label ?? option.value ?? '')
+    }));
+    const canManage = can('applications.manage');
+    const list = questions.length
+        ? questions.map((item, index) => {
+            const hasAnswers = !!item.hasAnswers || Number(item.answerCount || 0) > 0;
+            const badge = item.isActive
+                ? '<span class="question-badge question-badge-active">Активен</span>'
+                : `<span class="question-badge question-badge-hidden">${hasAnswers ? 'Скрыт (есть ответы)' : 'Скрыт'}</span>`;
+            return `<div class="question-card${item.isActive ? '' : ' is-hidden'}">
+                <div class="question-card-main">
+                    <strong>${index + 1}. ${esc(item.title)} ${badge}</strong>
+                    <small>${esc(questionTypeLabel(item.questionType))} · ${item.isRequired ? 'обязательный' : 'необязательный'}${hasAnswers ? ` · ответов: ${Number(item.answerCount || 0) || 'есть'}` : ''}</small>
+                </div>
+                ${canManage ? `<div class="question-card-actions">
+                    <button class="btn btn-sm" data-action="question-move-up" data-index="${index}" ${index === 0 ? 'disabled' : ''}>↑</button>
+                    <button class="btn btn-sm" data-action="question-move-down" data-index="${index}" ${index === questions.length - 1 ? 'disabled' : ''}>↓</button>
+                    <button class="btn btn-sm" data-action="edit-application-question" data-id="${item.id}">Редактировать</button>
+                    ${item.isActive
+                        ? `<button class="btn btn-sm btn-danger" data-action="delete-application-question" data-id="${item.id}" title="${hasAnswers ? 'Будет скрыт: на вопрос уже есть ответы' : ''}">Удалить</button>`
+                        : `<button class="btn btn-sm" data-action="restore-application-question" data-id="${item.id}">Вернуть</button>`}
+                </div>` : ''}
+            </div>`;
+        }).join('')
+        : '<p class="muted">Вопросов пока нет.</p>';
+
+    const editor = canManage ? `
+        <div class="question-editor">
+            <h4>${q ? `Редактировать вопрос #${q.id}` : 'Новый вопрос'}</h4>
+            <div class="question-templates">
+                <span class="muted">Быстрые шаблоны:</span>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="nick">Текст / Ник</button>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="age">Число / Возраст</button>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="single">Один вариант</button>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="multi">Несколько вариантов</button>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="confirm">Да / Нет</button>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="rating5">Оценка 1–5</button>
+                <button type="button" class="btn btn-sm" data-action="question-template" data-template="rating10">Оценка 1–10</button>
+            </div>
+            <div class="question-editor-grid">
+                <div class="form-group full"><label for="question-title">Текст вопроса</label><input id="question-title" maxlength="300" value="${esc(q?.title || '')}" placeholder="Например, Оцени сборку"></div>
+                <div class="form-group full"><label for="question-help">Подсказка (необязательно)</label><input id="question-help" maxlength="2000" value="${esc(q?.helpText || '')}" placeholder="Короткое пояснение для игрока"></div>
+                <div class="form-group"><label for="question-type">Тип вопроса</label>
+                    <select id="question-type">
+                        ${['text', 'number', 'single_choice', 'multi_choice', 'confirm', 'rating'].map(t =>
+                            `<option value="${t}" ${type === t ? 'selected' : ''}>${esc(questionTypeLabel(t))}</option>`).join('')}
+                    </select>
+                </div>
+                <div class="form-group check-row"><input type="checkbox" id="question-required" ${q ? (q.isRequired ? 'checked' : '') : 'checked'}><label class="inline" for="question-required">Обязательный вопрос</label></div>
+                <div class="form-group check-row"><input type="checkbox" id="question-active" ${q ? (q.isActive ? 'checked' : '') : 'checked'}><label class="inline" for="question-active">Активен</label></div>
+
+                <div class="form-group" data-question-config="text"><label for="question-min-length">Мин. длина</label><input id="question-min-length" type="number" min="0" value="${cfg.minLength ?? 0}"></div>
+                <div class="form-group" data-question-config="text"><label for="question-max-length">Макс. длина</label><input id="question-max-length" type="number" min="1" value="${cfg.maxLength ?? 500}"></div>
+
+                <div class="form-group" data-question-config="number"><label for="question-min">Минимум</label><input id="question-min" type="number" step="any" value="${cfg.min ?? ''}"></div>
+                <div class="form-group" data-question-config="number"><label for="question-max">Максимум</label><input id="question-max" type="number" step="any" value="${cfg.max ?? ''}"></div>
+                <div class="form-group check-row" data-question-config="number"><input type="checkbox" id="question-integer" ${cfg.integerOnly ? 'checked' : ''}><label class="inline" for="question-integer">Только целое число</label></div>
+
+                <div class="form-group" data-question-config="rating"><label for="question-rating-max">Шкала оценки</label>
+                    <select id="question-rating-max">
+                        <option value="5" ${Number(cfg.max || 5) === 5 ? 'selected' : ''}>1–5</option>
+                        <option value="10" ${Number(cfg.max || 5) === 10 ? 'selected' : ''}>1–10</option>
+                    </select>
+                </div>
+                <div class="form-group" data-question-config="rating"><label for="question-rating-min-label">Подпись «1»</label><input id="question-rating-min-label" maxlength="80" value="${esc(cfg.minLabel || 'Плохо')}"></div>
+                <div class="form-group" data-question-config="rating"><label for="question-rating-max-label">Подпись максимума</label><input id="question-rating-max-label" maxlength="80" value="${esc(cfg.maxLabel || 'Отлично')}"></div>
+
+                <div class="form-group full" data-question-config="choice">
+                    <div class="question-options-head">
+                        <label>Варианты ответа</label>
+                        <button type="button" class="btn btn-sm" data-action="add-question-option">+ Добавить вариант</button>
+                    </div>
+                    <div id="question-options-list" class="question-options-list"></div>
+                </div>
+                <div class="form-group" data-question-config="multi_choice"><label for="question-min-selected">Минимум выбрать</label><input id="question-min-selected" type="number" min="0" value="${cfg.minSelected ?? 0}"></div>
+                <div class="form-group" data-question-config="multi_choice"><label for="question-max-selected">Максимум выбрать</label><input id="question-max-selected" type="number" min="1" value="${cfg.maxSelected ?? ''}"></div>
+                <div class="form-group full">
+                    <label>Предпросмотр в Telegram</label>
+                    <div id="question-preview" class="tg-preview"></div>
+                </div>
+            </div>
+            <div class="btn-group">
+                <button class="btn btn-primary" data-action="save-application-question" data-id="${q?.id || ''}">${q ? 'Сохранить вопрос' : 'Добавить вопрос'}</button>
+                ${q ? '<button class="btn" data-action="cancel-edit-question">Отменить редактирование</button>' : ''}
+            </div>
+        </div>` : '';
+
+    return `<div class="application-editor-section">
+        <div class="application-modal-actions"><span class="muted">Вопросов: ${questions.length}${String(c.kind).toLowerCase() === 'survey' ? ' · опрос' : ''}</span></div>
+        ${list}
+        ${editor}
+    </div>`;
+}
+
+function renderApplicationEditorAnnouncementsTab(c) {
+    const manage = can('applications.manage');
+    const isSurvey = String(c.kind || '').toLowerCase() === 'survey';
+    const defaultAnnouncement = isSurvey
+        ? `Открыт опрос «${c.title || '...'}». Пройди опрос и поделись мнением!`
+        : `Открыт набор «${c.title || '...'}». Подавай заявку!`;
+    if (!manage) {
+        return '<div class="application-editor-section"><p class="muted">Для управления анонсами нужно право applications.manage.</p></div>';
+    }
+    return `<div class="application-editor-section">
+        <h4>Анонс в Telegram-чаты</h4>
+        <p class="hint">Выберите чаты для анонса. Если при открытии чаты не выбраны, анонс уйдёт во все доступные чаты бота.</p>
+        <div id="campaign-announcement-chats" class="announcement-chat-list"></div>
+        <div class="announcement-chat-add">
+            <div class="form-group"><label for="campaign-announcement-chat-id">ID чата</label><input id="campaign-announcement-chat-id" type="text" placeholder="-1001234567890"></div>
+            <div class="form-group"><label for="campaign-announcement-thread-id">Тема (thread ID, необязательно)</label><input id="campaign-announcement-thread-id" type="number" min="1" placeholder="42"></div>
+            <button type="button" class="btn" data-action="add-announcement-chat">Добавить чат</button>
+        </div>
+        <div class="form-group"><label for="campaign-announcement-text">Текст анонса (до 3500 символов)</label><textarea id="campaign-announcement-text" rows="3" maxlength="3500" placeholder="${esc(defaultAnnouncement)}">${esc(c.announcementText || '')}</textarea></div>
+        <div class="settings-checks">
+            <label class="check-inline"><input type="checkbox" id="campaign-announce-on-open" ${c.announceOnOpen ? 'checked' : ''}> Отправлять автоматически при старте</label>
+        </div>
+        <p class="hint">Если указано время начала приёма в будущем, автоанонс уйдёт только после его наступления. Повторное открытие после паузы не дублирует уже отправленный автоанонс; ручная отправка ниже остаётся доступной.</p>
+        <div class="form-group">
+            <label>Предпросмотр сообщения</label>
+            <div id="campaign-announcement-preview" class="tg-preview"></div>
+        </div>
+        <div class="downloads-settings-actions">
+            <button type="button" class="btn btn-primary" data-action="save-application-campaign-editor">Сохранить настройки</button>
+            <button type="button" class="btn" data-action="send-campaign-announcement" data-id="${applicationEditor.id || ''}" ${applicationEditor.id ? '' : 'disabled title="Сначала сохраните набор или опрос"'}>Отправить анонс сейчас</button>
+        </div>
+    </div>`;
+}
+
+function renderCampaignAnnouncementPreview() {
+    const host = document.getElementById('campaign-announcement-preview');
+    if (!host || !applicationEditor) return;
+    const c = applicationEditor.campaign;
+    const isSurvey = String(c.kind || '').toLowerCase() === 'survey';
+    const body = val('campaign-announcement-text') || (isSurvey
+        ? `Открыт опрос «${c.title || '...'}». Пройди опрос и поделись мнением!`
+        : `Открыт набор «${c.title || '...'}». Подавай заявку!`);
+    host.innerHTML = `<div class="tg-preview-bubble">
+        <strong>${isSurvey ? 'Опрос' : 'Набор'} «${esc(c.title || '...')}»</strong>
+        <p>${esc(body)}</p>
+        <div class="tg-preview-buttons"><span class="tg-preview-btn">${isSurvey ? 'Пройти опрос' : 'Подать заявку'}</span></div>
+    </div>`;
+}
+
+function renderApplicationEditorSummaryTab() {
+    const e = applicationEditor;
+    if (!e || e.isNew) {
+        return '<div class="application-editor-section"><p class="muted">Сначала сохраните опрос или набор, затем здесь появится сводка ответов.</p></div>';
+    }
+    if (e.summaryLoading) {
+        return '<div class="application-editor-section"><p class="muted">Загрузка сводки…</p></div>';
+    }
+    const s = e.summary;
+    if (!s) return '<div class="application-editor-section"><p class="muted">Сводка пока не загружена.</p></div>';
+
+    const stat = (label, value) => `<div class="summary-stat"><span>${esc(label)}</span><strong>${esc(String(value ?? 0))}</strong></div>`;
+    const questionCards = (s.questions || []).map(q => {
+        const type = String(q.questionType || '').toLowerCase();
+        let body = '';
+        if (Array.isArray(q.distribution) && q.distribution.length) {
+            body += q.distribution.map(item => {
+                const width = Math.max(0, Math.min(100, Number(item.percent || 0)));
+                return `<div class="summary-bar-row">
+                    <div class="summary-bar-label"><span>${esc(item.label || item.value)}</span><strong>${item.count} · ${Number(item.percent || 0).toFixed(1)}%</strong></div>
+                    <div class="summary-bar"><i style="width:${width}%"></i></div>
+                </div>`;
+            }).join('');
+        }
+        if (q.average !== null && q.average !== undefined) {
+            body += `<p class="summary-average">Средняя оценка: <strong>${Number(q.average).toFixed(2)}</strong></p>`;
+        }
+        if (q.number) {
+            const n = q.number;
+            body += `<div class="summary-stats">
+                ${stat('Ответов', n.count)}
+                ${stat('Минимум', n.min ?? '—')}
+                ${stat('Максимум', n.max ?? '—')}
+                ${stat('Среднее', n.average !== null && n.average !== undefined ? Number(n.average).toFixed(2) : '—')}
+                ${stat('Медиана', n.median !== null && n.median !== undefined ? Number(n.median).toFixed(2) : '—')}
+            </div>`;
+        }
+        if (q.text) {
+            body += `<p class="hint">Всего текстовых ответов: ${q.text.count}. Показаны последние ${Math.min(50, (q.text.responses || []).length)}.</p>`;
+            body += (q.text.responses || []).length
+                ? `<div class="summary-text-feed">${q.text.responses.map(item => `<div class="application-answer">
+                    <strong>${esc(item.telegramUsername || item.username || `TG ${item.telegramId}`)} · ${fmtTimestamp(item.submittedAt)}</strong>
+                    <span>${esc(item.value)}</span>
+                </div>`).join('')}</div>`
+                : '<p class="muted">Текстовых ответов пока нет.</p>';
+        }
+        if (!body) body = '<p class="muted">Ответов на этот вопрос пока нет.</p>';
+        return `<div class="summary-question-card">
+            <h4>${esc(q.title)} <span class="muted">· ${esc(questionTypeLabel(type))}${q.isActive ? '' : ' · скрыт'}</span></h4>
+            ${body}
+        </div>`;
+    }).join('') || '<p class="muted">В опросе или наборе нет вопросов.</p>';
+
+    return `<div class="application-editor-section">
+        <div class="summary-stats summary-stats-main">
+            ${stat('Всего ответов', s.totalResponses)}
+            ${stat('На рассмотрении', s.pendingCount)}
+            ${stat('На проверке', s.inReviewCount)}
+            ${stat('Одобрено', s.approvedCount)}
+            ${stat('Отклонено', s.rejectedCount)}
+            ${stat('Пройдено', s.completedCount)}
+            ${stat('Отозвано', s.withdrawnCount)}
+        </div>
+        <p class="hint">Последний ответ: ${s.lastResponseAt ? fmtTimestamp(s.lastResponseAt) : '—'}. Отозванные заявки исключены из расчётов по вопросам.</p>
+        ${questionCards}
+    </div>`;
+}
+
+function renderApplicationEditorResponsesTab() {
+    const e = applicationEditor;
+    if (!e || e.isNew) {
+        return '<div class="application-editor-section"><p class="muted">Сначала сохраните опрос или набор, затем здесь появятся ответы.</p></div>';
+    }
+    if (e.selectedApplication) {
+        return renderEditorApplicationDetails(e.selectedApplication);
+    }
+    const isSummary = e.responseView !== 'table';
+    const toolbar = `<div class="application-modal-actions">
+        <button type="button" class="btn ${isSummary ? 'btn-primary' : ''}" data-action="application-response-view" data-view="summary">Сводка</button>
+        <button type="button" class="btn ${isSummary ? '' : 'btn-primary'}" data-action="application-response-view" data-view="table">Таблица ответов</button>
+        <button type="button" class="btn" data-action="export-editor-csv">Экспорт CSV</button>
+    </div>`;
+    if (isSummary) return `${toolbar}${renderApplicationEditorSummaryTab()}`;
+
+    const data = e.responses;
+    if (!data) return `${toolbar}<div class="application-editor-section"><p class="muted">Загрузка ответов…</p></div>`;
+    const items = data.items || [];
+    const rows = items.length ? items.map(a => `<tr>
+        <td>${a.id}</td>
+        <td><strong>${esc(a.telegramUsername || a.username || `TG ${a.telegramId}`)}</strong>
+            <div class="muted">TG ${esc(a.telegramId)}${a.userId ? ` · игрок #${esc(a.userId)} ${esc(a.username || '')}` : ''}</div></td>
+        <td>${applicationStatusBadge(a.status)}</td>
+        <td>${fmtTimestamp(a.createdAt)}</td>
+        <td>${a.reviewedAt ? fmtTimestamp(a.reviewedAt) : '—'}</td>
+        <td><button class="btn btn-sm" data-action="editor-open-application" data-id="${a.id}">Открыть</button></td>
+    </tr>`).join('') : '<tr><td colspan="6" class="muted">Ответов не найдено.</td></tr>';
+    return `<div class="application-editor-section">
+        ${toolbar}
+        <div class="section-toolbar">
+            <div class="filter-group">
+                <input id="editor-responses-query" type="search" value="${esc(e.responsesQuery || '')}" placeholder="Поиск по Telegram, игроку или названию">
+                <select id="editor-responses-status">
+                    <option value="">Все статусы</option>
+                    ${['pending', 'in_review', 'approved', 'rejected', 'completed', 'withdrawn'].map(st =>
+                        `<option value="${st}" ${e.responsesStatus === st ? 'selected' : ''}>${esc(applicationStatusLabel(st))}</option>`).join('')}
+                </select>
+                <button class="btn" data-action="editor-apply-response-filter">Применить</button>
+            </div>
+            <span class="muted">Страница ${e.responsesPage || 1} из ${Math.max(e.responsesTotalPages || 0, 1)}</span>
+        </div>
+        <div class="table-card">
+            <table>
+                <thead><tr><th>ID</th><th>Игрок / Telegram</th><th>Статус</th><th>Создан</th><th>Проверен</th><th></th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        </div>
+        <div class="btn-group">
+            <button class="btn btn-sm" data-action="editor-responses-page" data-page="${(e.responsesPage || 1) - 1}" ${(e.responsesPage || 1) <= 1 ? 'disabled' : ''}>← Назад</button>
+            <button class="btn btn-sm" data-action="editor-responses-page" data-page="${(e.responsesPage || 1) + 1}" ${(e.responsesTotalPages || 0) === 0 || (e.responsesPage || 1) >= e.responsesTotalPages ? 'disabled' : ''}>Вперёд →</button>
+        </div>
+    </div>`;
+}
+
+function renderEditorApplicationDetails(a) {
+    const answers = (a.answers || []).map(ans => `<div class="application-answer">
+        <strong>${esc(ans.questionTitle)}</strong>
+        <span>${esc(ans.answerText || '—')}</span>
+    </div>`).join('') || '<p class="muted">Ответов нет.</p>';
+    const isSurvey = String(applicationEditor?.campaign?.kind || '').toLowerCase() === 'survey';
+    const active = !isSurvey && (a.status === 'pending' || a.status === 'in_review');
+    const manage = can('applications.manage');
+    return `<div class="application-editor-section">
+        <div class="application-modal-actions">
+            <button class="btn" data-action="editor-close-application">← К ответам</button>
+        </div>
+        <h3>${isSurvey ? 'Ответ' : 'Заявка'} #${a.id}</h3>
+        <div class="detail-grid">
+            <div><span class="detail-label">${isSurvey ? 'Опрос' : 'Набор'}</span>${esc(a.campaignTitle)}</div>
+            <div><span class="detail-label">Статус</span>${applicationStatusBadge(a.status)}</div>
+            <div><span class="detail-label">Telegram</span>${esc(a.telegramUsername || '—')} · ${esc(a.telegramId)}</div>
+            <div><span class="detail-label">Привязанный аккаунт</span>${a.userId ? `#${esc(a.userId)} ${esc(a.username || '')}` : '—'}</div>
+            <div><span class="detail-label">Создан</span>${fmtTimestamp(a.createdAt)}</div>
+            <div><span class="detail-label">Проверен</span>${a.reviewedAt ? `${fmtTimestamp(a.reviewedAt)} · ${esc(a.reviewedBy || '—')}` : '—'}</div>
+        </div>
+        <h4>${isSurvey ? 'Ответы на вопросы' : 'Ответы'}</h4>
+        <div class="application-answers">${answers}</div>
+        <div class="form-group"><label for="application-admin-note">Заметка админа (внутренняя, до 4000 символов)</label>
+            <textarea id="application-admin-note" rows="3" maxlength="4000">${esc(a.adminNote || '')}</textarea>
+        </div>
+        ${active ? `<div class="form-group"><label for="application-decision-comment">Комментарий к решению (придёт игроку)</label>
+            <textarea id="application-decision-comment" rows="3" maxlength="4000">${esc(a.decisionComment || '')}</textarea>
+        </div>` : `<p class="hint">${isSurvey ? 'Опросы не модерируются.' : `Комментарий к решению: ${esc(a.decisionComment || '—')}`}</p>`}
+        <div class="application-modal-actions">
+            ${manage ? `<button class="btn" data-action="save-application-note" data-id="${a.id}">Сохранить заметку</button>` : ''}
+            ${manage && active ? `<button class="btn" data-action="review-application" data-id="${a.id}">Взять на проверку</button>` : ''}
+            ${manage && active ? `<button class="btn btn-primary" data-action="decide-application" data-id="${a.id}" data-decision="approved">Одобрить</button>` : ''}
+            ${manage && active ? `<button class="btn btn-danger" data-action="decide-application" data-id="${a.id}" data-decision="rejected">Отклонить</button>` : ''}
+        </div>
+    </div>`;
+}
+
+function renderApplicationEditor() {
+    const e = applicationEditor;
+    if (!e) return;
+    syncApplicationEditorLegacyState();
+    const c = e.campaign;
+    const tabs = [
+        ['settings', 'Настройки'],
+        ['questions', 'Вопросы'],
+        ['announcements', 'Анонсы'],
+        ['responses', 'Ответы и сводка']
+    ];
+    const tabsHtml = tabs.map(([id, label]) =>
+        `<button type="button" class="editor-tab ${e.activeTab === id ? 'active' : ''}" data-action="application-editor-tab" data-tab="${id}">${label}</button>`
+    ).join('');
+    let content = '';
+    if (e.activeTab === 'questions') {
+        content = renderApplicationEditorQuestionsTab();
+    } else if (e.activeTab === 'announcements') {
+        content = renderApplicationEditorAnnouncementsTab(c);
+    } else if (e.activeTab === 'responses') {
+        content = renderApplicationEditorResponsesTab();
+    } else {
+        content = renderApplicationEditorSettingsTab(c);
+    }
+    showModal(`<div class="wide-dialog application-editor-dialog">
+        <div class="application-editor-header">
+            <div>
+                <h3>${e.isNew ? (String(c.kind).toLowerCase() === 'survey' ? 'Новый опрос' : 'Новый набор') : `${applicationKindLabel(c.kind)} #${e.id}`} ${applicationKindBadge(c.kind)}</h3>
+                <p class="muted">${esc(c.title || 'Без названия')}</p>
+            </div>
+            <button type="button" class="btn btn-sm" data-action="close-modal">Закрыть</button>
+        </div>
+        <div class="editor-tabs application-editor-tabs">${tabsHtml}</div>
+        <div class="application-editor-notice-host">${applicationEditorNoticeMarkup()}</div>
+        <div id="application-editor-content">${content}</div>
+    </div>`);
+    if (e.activeTab === 'questions') {
+        renderQuestionOptionsList();
+        updateQuestionConfigFields();
+    }
+    if (e.activeTab === 'announcements') {
+        renderCampaignAnnouncementChats(Array.from(e.selectedChatIds));
+        renderCampaignAnnouncementPreview();
+    }
+}
+
+async function switchApplicationEditorTab(tab) {
+    if (!applicationEditor || !['settings', 'questions', 'announcements', 'responses'].includes(tab)) return;
+    try {
+        collectApplicationEditorSettings();
+    } catch (e) {
+        toast('error', e.message);
+        return;
+    }
+    applicationEditor.activeTab = tab;
+    applicationEditor.selectedApplication = null;
+    renderApplicationEditor();
+    if (tab === 'responses' && !applicationEditor.isNew) {
+        await refreshApplicationEditorResponses();
+    }
+}
+
+async function saveApplicationCampaignEditor() {
+    if (!applicationEditor || !can('applications.manage')) return;
+    try {
+        collectApplicationEditorSettings();
+        const e = applicationEditor;
+        const wasNew = e.isNew;
+        const c = e.campaign;
+        const isSurvey = String(c.kind || '').toLowerCase() === 'survey';
+        const title = String(c.title || '').trim();
+        const body = {
+            slug: String(c.slug || '').trim() || transliterateSlug(title),
+            title,
+            description: c.description || null,
+            status: c.status || 'draft',
+            kind: c.kind || 'recruitment',
+            grantsAccess: isSurvey ? false : !!c.grantsAccess,
+            requireLinkedAccount: !!c.requireLinkedAccount,
+            maxApproved: isSurvey ? null : c.maxApproved,
+            allowResubmitAfterReject: isSurvey ? false : !!c.allowResubmitAfterReject,
+            resubmitCooldownHours: isSurvey ? 0 : (Number(c.resubmitCooldownHours) || 0),
+            welcomeMessage: c.welcomeMessage || null,
+            approvedMessage: isSurvey ? null : (c.approvedMessage || null),
+            rejectedMessage: isSurvey ? null : (c.rejectedMessage || null),
+            completionMessage: c.completionMessage || null,
+            announceOnOpen: !!c.announceOnOpen,
+            announcementChatIds: Array.from(e.selectedChatIds || []),
+            announcementText: c.announcementText || null,
+            startsAt: c.startsAt || null,
+            endsAt: c.endsAt || null
+        };
+        const saved = await api(`/admin/applications/campaigns${e.id ? `/${e.id}` : ''}`, {
+            method: e.id ? 'PUT' : 'POST',
+            body: JSON.stringify(body)
+        });
+        e.id = saved.id;
+        e.isNew = false;
+        e.campaign = saved;
+        e.questions = saved.questions || e.questions || [];
+        e.selectedChatIds = new Set((saved.announcementChatIds || []).map(Number));
+        e.summary = null;
+        e.responses = null;
+        e.notice = { type: 'success', text: wasNew ? 'Создано.' : 'Настройки сохранены.' };
+        syncApplicationEditorLegacyState();
+        renderApplicationEditor();
+        await loadApplicationCampaigns();
+    } catch (err) {
+        setApplicationEditorNotice('error', err.message);
+    }
+}
+
+async function switchApplicationResponseView(view) {
+    if (!applicationEditor || !['summary', 'table'].includes(view)) return;
+    applicationEditor.responseView = view;
+    applicationEditor.selectedApplication = null;
+    if (view === 'summary') applicationEditor.summary = null;
+    else applicationEditor.responses = null;
+    renderApplicationEditor();
+    await refreshApplicationEditorResponses();
+}
+
+async function refreshApplicationEditorResponses() {
+    const e = applicationEditor;
+    if (!e || e.isNew) return;
+    if (e.responseView === 'summary') {
+        e.summaryLoading = true;
+        renderApplicationEditor();
+        try {
+            const summary = await api(`/admin/applications/campaigns/${e.id}/summary?textLimit=50`);
+            if (applicationEditor !== e) return;
+            e.summary = summary;
+        } catch (err) {
+            setApplicationEditorNotice('error', err.message);
+        } finally {
+            e.summaryLoading = false;
+            if (applicationEditor === e) renderApplicationEditor();
+        }
+        return;
+    }
+    await loadEditorResponses();
+}
+
+async function loadEditorResponses() {
+    const e = applicationEditor;
+    if (!e || e.isNew || e.responseView !== 'table') return;
+    const params = new URLSearchParams({
+        campaignId: String(e.id),
+        page: String(e.responsesPage || 1),
+        pageSize: String(applicationsPageSize)
+    });
+    if (e.responsesStatus) params.set('status', e.responsesStatus);
+    if (e.responsesQuery) params.set('query', e.responsesQuery);
+    try {
+        const data = await api(`/admin/applications/applications?${params}`);
+        if (applicationEditor !== e) return;
+        e.responses = data;
+        e.responsesPage = data?.page || 1;
+        e.responsesTotalPages = data?.totalPages || 0;
+        renderApplicationEditor();
+    } catch (err) {
+        setApplicationEditorNotice('error', err.message);
+    }
+}
+
+async function applyEditorResponseFilter() {
+    if (!applicationEditor) return;
+    applicationEditor.responsesQuery = document.getElementById('editor-responses-query')?.value.trim() || '';
+    applicationEditor.responsesStatus = document.getElementById('editor-responses-status')?.value || '';
+    applicationEditor.responsesPage = 1;
+    await loadEditorResponses();
+}
+
+async function openEditorApplication(id) {
+    if (!applicationEditor) return;
+    try {
+        const details = await api(`/admin/applications/applications/${id}`);
+        if (!applicationEditor) return;
+        applicationEditor.selectedApplication = details;
+        renderApplicationEditor();
+    } catch (e) {
+        setApplicationEditorNotice('error', e.message);
+    }
+}
+
+function closeEditorApplication() {
+    if (!applicationEditor) return;
+    applicationEditor.selectedApplication = null;
+    renderApplicationEditor();
+}
+
+async function reloadApplicationEditorCampaign(notice = null) {
+    if (!applicationEditor?.id) return;
+    const campaign = await api(`/admin/applications/campaigns/${applicationEditor.id}`);
+    applicationEditor.campaign = campaign;
+    applicationEditor.questions = campaign.questions || [];
+    applicationEditor.editingQuestionId = null;
+    if (notice) applicationEditor.notice = notice;
+    renderApplicationEditor();
+}
+
+async function exportEditorCampaignCsv() {
+    if (!applicationEditor?.id) return;
+    const params = new URLSearchParams({ campaignId: String(applicationEditor.id) });
+    if (applicationEditor.responsesStatus) params.set('status', applicationEditor.responsesStatus);
+    if (applicationEditor.responsesQuery) params.set('query', applicationEditor.responsesQuery);
+    try {
+        const blob = await apiBlob(`/admin/applications/applications/export?${params}`);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `responses-${applicationEditor.id}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+        setApplicationEditorNotice('error', e.message);
     }
 }
 
@@ -4898,8 +5626,15 @@ function updateQuestionConfigFields() {
 }
 
 function editApplicationQuestion(id) {
+    if (applicationEditor) {
+        applicationEditor.editingQuestionId = Number(id);
+        applicationEditor.notice = null;
+        renderApplicationEditor();
+        return;
+    }
     editingQuestionId = Number(id);
     questionsModalNotice = null;
+    applicationEditor = null;
     renderQuestionsModal();
 }
 
@@ -5005,6 +5740,12 @@ function questionPreviewHint(type, cfg, required, optionCount) {
     if (type === 'confirm') {
         return required ? 'Выбери «Да», чтобы подтвердить.' : 'Выбери «Да» или «Нет».';
     }
+    if (type === 'rating') {
+        const max = Number(cfg.ratingMax || 5) === 10 ? 10 : 5;
+        const minLabel = String(cfg.minLabel || 'Плохо').trim() || 'Плохо';
+        const maxLabel = String(cfg.maxLabel || 'Отлично').trim() || 'Отлично';
+        return `${minLabel} (1) — ${maxLabel} (${max}). Выбери оценку кнопками ниже.`;
+    }
     return 'Напиши ответ.';
 }
 
@@ -5022,7 +5763,10 @@ function renderQuestionPreview() {
         max: nullableNumberValue('question-max'),
         integerOnly: !!document.getElementById('question-integer')?.checked,
         minSelected: nullableNumberValue('question-min-selected') ?? 0,
-        maxSelected: nullableNumberValue('question-max-selected')
+        maxSelected: nullableNumberValue('question-max-selected'),
+        ratingMax: Number(val('question-rating-max') || 5),
+        minLabel: val('question-rating-min-label') || 'Плохо',
+        maxLabel: val('question-rating-max-label') || 'Отлично'
     };
     const labels = (questionOptionDraft || []).map((option, index) =>
         String(option.label || '').trim() || `Вариант ${index + 1}`);
@@ -5039,6 +5783,10 @@ function renderQuestionPreview() {
             '<span class="tg-preview-btn">Готово</span>';
     } else if (type === 'confirm') {
         buttons = '<span class="tg-preview-btn">Да</span><span class="tg-preview-btn">Нет</span>';
+    } else if (type === 'rating') {
+        const max = Number(cfg.ratingMax || 5) === 10 ? 10 : 5;
+        buttons = Array.from({ length: max }, (_, index) =>
+            `<span class="tg-preview-btn">${index + 1}</span>`).join('');
     }
     if (!required) buttons += '<span class="tg-preview-btn">Пропустить</span>';
     host.innerHTML = `<div class="tg-preview-bubble">
@@ -5072,6 +5820,9 @@ function applyQuestionTemplate(name) {
     setChecked('question-integer', !!config.integerOnly);
     setValue('question-min-selected', config.minSelected ?? 0);
     setValue('question-max-selected', config.maxSelected ?? '');
+    setValue('question-rating-max', config.max ?? 5);
+    setValue('question-rating-min-label', config.minLabel ?? 'Плохо');
+    setValue('question-rating-max-label', config.maxLabel ?? 'Отлично');
     questionOptionDraft = (config.options || []).map(option => ({
         value: String(option.value ?? ''),
         label: String(option.label ?? option.value ?? '')
@@ -5109,6 +5860,13 @@ async function saveApplicationQuestion(campaignId, questionId) {
                 config.minSelected = optionalNumber('question-min-selected') ?? 0;
                 config.maxSelected = optionalNumber('question-max-selected');
             }
+        } else if (type === 'rating') {
+            config.min = 1;
+            config.max = Number(val('question-rating-max') || 5) === 10 ? 10 : 5;
+            const minLabel = val('question-rating-min-label').trim();
+            const maxLabel = val('question-rating-max-label').trim();
+            if (minLabel) config.minLabel = minLabel;
+            if (maxLabel) config.maxLabel = maxLabel;
         }
 
         const body = {
@@ -5123,12 +5881,26 @@ async function saveApplicationQuestion(campaignId, questionId) {
             ? `/admin/applications/campaigns/${campaignId}/questions/${questionId}`
             : `/admin/applications/campaigns/${campaignId}/questions`;
         await api(url, { method: questionId ? 'PUT' : 'POST', body: JSON.stringify(body) });
-        await manageApplicationQuestions(campaignId, {
-            type: 'success',
-            text: questionId ? 'Вопрос обновлён.' : 'Вопрос добавлен.'
-        });
+        if (applicationEditor) {
+            if (applicationEditor.activeTab !== 'questions') {
+                applicationEditor.campaign = await api(`/admin/applications/campaigns/${campaignId}`);
+                applicationEditor.questions = applicationEditor.campaign.questions || [];
+            } else {
+                await reloadApplicationEditorCampaign({
+                    type: 'success',
+                    text: questionId ? 'Вопрос обновлён.' : 'Вопрос добавлен.'
+                });
+                return;
+            }
+        } else {
+            await manageApplicationQuestions(campaignId, {
+                type: 'success',
+                text: questionId ? 'Вопрос обновлён.' : 'Вопрос добавлен.'
+            });
+        }
     } catch (e) {
-        setQuestionsModalNotice('error', e.message);
+        if (applicationEditor) setApplicationEditorNotice('error', e.message);
+        else setQuestionsModalNotice('error', e.message);
     }
 }
 
@@ -5137,37 +5909,39 @@ async function deleteApplicationQuestion(campaignId, questionId) {
     try {
         const result = await api(`/admin/applications/campaigns/${campaignId}/questions/${questionId}`, { method: 'DELETE' });
         const deactivated = !!(result && (result.deactivated || result.hasAnswers));
-        if (deactivated) {
-            const question = currentQuestions.find(item => Number(item.id) === Number(questionId));
-            if (question) {
-                question.isActive = false;
-                question.hasAnswers = true;
-                question.answerCount = Math.max(1, Number(question.answerCount || 0));
-            }
-        } else {
-            currentQuestions = currentQuestions.filter(item => Number(item.id) !== Number(questionId));
-            if (Number(editingQuestionId) === Number(questionId)) editingQuestionId = null;
-        }
         const notice = deactivated
             ? { type: 'info', text: 'На вопрос уже есть ответы в заявках — вопрос скрыт и больше не показывается игрокам. Ответы сохранены.' }
             : { type: 'success', text: 'Вопрос удалён.' };
-        questionsModalNotice = notice;
-        renderQuestionsModal();
-        await manageApplicationQuestions(campaignId, notice);
+        if (applicationEditor) {
+            await reloadApplicationEditorCampaign(notice);
+        } else {
+            questionsModalNotice = notice;
+            renderQuestionsModal();
+            await manageApplicationQuestions(campaignId, notice);
+        }
     } catch (e) {
-        setQuestionsModalNotice('error', e.message);
+        if (applicationEditor) setApplicationEditorNotice('error', e.message);
+        else setQuestionsModalNotice('error', e.message);
     }
 }
 
 async function restoreApplicationQuestion(campaignId, questionId) {
     try {
         await api(`/admin/applications/campaigns/${campaignId}/questions/${questionId}/restore`, { method: 'POST' });
-        await manageApplicationQuestions(campaignId, {
-            type: 'success',
-            text: 'Вопрос снова активен.'
-        });
+        if (applicationEditor) {
+            await reloadApplicationEditorCampaign({
+                type: 'success',
+                text: 'Вопрос снова активен.'
+            });
+        } else {
+            await manageApplicationQuestions(campaignId, {
+                type: 'success',
+                text: 'Вопрос снова активен.'
+            });
+        }
     } catch (e) {
-        setQuestionsModalNotice('error', e.message);
+        if (applicationEditor) setApplicationEditorNotice('error', e.message);
+        else setQuestionsModalNotice('error', e.message);
     }
 }
 
@@ -5182,9 +5956,14 @@ async function moveApplicationQuestion(campaignId, index, delta) {
             method: 'POST',
             body: JSON.stringify({ questionIds: reordered.map(q => q.id) })
         });
-        await manageApplicationQuestions(campaignId);
+        if (applicationEditor) {
+            await reloadApplicationEditorCampaign();
+        } else {
+            await manageApplicationQuestions(campaignId);
+        }
     } catch (e) {
-        setQuestionsModalNotice('error', e.message);
+        if (applicationEditor) setApplicationEditorNotice('error', e.message);
+        else setQuestionsModalNotice('error', e.message);
     }
 }
 
@@ -5292,7 +6071,12 @@ async function saveApplicationNote(id) {
             body: JSON.stringify({ adminNote: document.getElementById('application-admin-note')?.value ?? null })
         });
         toast('success', 'Заметка сохранена.');
-        await viewApplication(id);
+        if (applicationEditor?.selectedApplication &&
+            Number(applicationEditor.selectedApplication.id) === Number(id)) {
+            await openEditorApplication(id);
+        } else {
+            await viewApplication(id);
+        }
     } catch (e) {
         toast('error', e.message);
     }
@@ -5305,8 +6089,14 @@ async function reviewApplication(id) {
             body: JSON.stringify({ adminNote: document.getElementById('application-admin-note')?.value ?? null })
         });
         toast('success', 'Заявка взята на проверку.');
-        await viewApplication(id);
-        await loadApplicationSubmissions();
+        if (applicationEditor) {
+            applicationEditor.summary = null;
+            applicationEditor.responses = null;
+            await openEditorApplication(id);
+        } else {
+            await viewApplication(id);
+        }
+        if (applicationsTab === 'submissions') await loadApplicationSubmissions();
     } catch (e) {
         toast('error', e.message);
     }
@@ -5325,8 +6115,14 @@ async function decideApplication(id, decision) {
             })
         });
         toast('success', `${decision === 'approved' ? 'Заявка одобрена' : 'Заявка отклонена'}${result.grantId ? ` · доступ #${result.grantId}` : ''}`);
-        await viewApplication(id);
-        await loadApplicationSubmissions();
+        if (applicationEditor) {
+            applicationEditor.summary = null;
+            applicationEditor.responses = null;
+            await openEditorApplication(id);
+        } else {
+            await viewApplication(id);
+        }
+        if (applicationsTab === 'submissions') await loadApplicationSubmissions();
         if (applicationsTab === 'access') await loadAccessGate();
     } catch (e) {
         toast('error', e.message);
@@ -6206,8 +7002,22 @@ document.addEventListener('click', (event) => {
         case 'delete-report': deleteReport(Number(button.dataset.id)); break;
         case 'save-report': saveReport(Number(button.dataset.id)); break;
         case 'applications-tab': switchApplicationsTab(button.dataset.tab); break;
-        case 'edit-application-campaign': showApplicationCampaignModal(Number(button.dataset.id)); break;
+        case 'edit-application-campaign': openApplicationEditor(Number(button.dataset.id)); break;
         case 'save-application-campaign': saveApplicationCampaign(button.dataset.id ? Number(button.dataset.id) : null); break;
+        case 'save-application-campaign-editor': saveApplicationCampaignEditor(); break;
+        case 'application-editor-tab': switchApplicationEditorTab(button.dataset.tab); break;
+        case 'application-response-view': switchApplicationResponseView(button.dataset.view); break;
+        case 'editor-apply-response-filter': applyEditorResponseFilter(); break;
+        case 'editor-responses-page': {
+            if (applicationEditor && !button.disabled) {
+                applicationEditor.responsesPage = Number(button.dataset.page) || 1;
+                loadEditorResponses();
+            }
+            break;
+        }
+        case 'editor-open-application': openEditorApplication(Number(button.dataset.id)); break;
+        case 'editor-close-application': closeEditorApplication(); break;
+        case 'export-editor-csv': exportEditorCampaignCsv(); break;
         case 'delete-application-campaign': deleteApplicationCampaign(Number(button.dataset.id)); break;
         case 'clone-application-campaign': cloneApplicationCampaign(Number(button.dataset.id)); break;
         case 'campaign-status-modal': showCampaignStatusModal(Number(button.dataset.id)); break;
@@ -6217,7 +7027,15 @@ document.addEventListener('click', (event) => {
             currentQuestionsCampaign.id,
             button.dataset.id ? Number(button.dataset.id) : null); break;
         case 'edit-application-question': editApplicationQuestion(Number(button.dataset.id)); break;
-        case 'cancel-edit-question': editingQuestionId = null; renderQuestionsModal(); break;
+        case 'cancel-edit-question':
+            if (applicationEditor) {
+                applicationEditor.editingQuestionId = null;
+                renderApplicationEditor();
+            } else {
+                editingQuestionId = null;
+                renderQuestionsModal();
+            }
+            break;
         case 'delete-application-question': deleteApplicationQuestion(
             currentQuestionsCampaign.id,
             Number(button.dataset.id)); break;
@@ -6415,7 +7233,8 @@ document.getElementById('reports-next')?.addEventListener('click', () => {
 
 // Applications / Access Gate controls.
 document.getElementById('applications-refresh-btn')?.addEventListener('click', () => loadApplications());
-document.getElementById('add-application-campaign-btn')?.addEventListener('click', () => showApplicationCampaignModal(null));
+document.getElementById('add-application-campaign-btn')?.addEventListener('click', () => openApplicationEditor(null, 'recruitment'));
+document.getElementById('add-application-survey-btn')?.addEventListener('click', () => openApplicationEditor(null, 'survey'));
 document.getElementById('add-access-grant-btn')?.addEventListener('click', () => showAccessGrantModal(null));
 document.getElementById('access-gate-save-btn')?.addEventListener('click', saveAccessGateSettings);
 document.getElementById('applications-export-btn')?.addEventListener('click', exportApplications);
@@ -6509,8 +7328,12 @@ document.addEventListener('input', (e) => {
     }
     if (['question-title', 'question-help', 'question-min-length', 'question-max-length',
         'question-min', 'question-max', 'question-min-selected', 'question-max-selected',
-        'question-required', 'question-integer'].includes(e.target.id)) {
+        'question-required', 'question-integer', 'question-rating-min-label',
+        'question-rating-max-label'].includes(e.target.id)) {
         renderQuestionPreview();
+    }
+    if (e.target.id === 'campaign-announcement-text') {
+        renderCampaignAnnouncementPreview();
     }
     if (e.target.id === 'campaign-title' && campaignModalIsNew && !campaignSlugTouched) {
         const slugInput = document.getElementById('campaign-slug');
@@ -6533,8 +7356,12 @@ document.addEventListener('change', (e) => {
     if (e.target.id === 'question-type') {
         updateQuestionConfigFields();
     }
-    if (['question-required', 'question-integer'].includes(e.target.id)) {
+    if (['question-required', 'question-integer', 'question-rating-max'].includes(e.target.id)) {
         renderQuestionPreview();
+    }
+    if (e.target.classList?.contains('campaign-announcement-chat') && applicationEditor) {
+        applicationEditor.selectedChatIds = new Set(selectedCampaignAnnouncementChatIds());
+        renderCampaignAnnouncementPreview();
     }
 });
 

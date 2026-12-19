@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	applicationEmptyListText = "Сейчас нет открытых наборов."
-	applicationStaleToast    = "Этот шаг уже неактуален"
-	applicationSubmitting    = "Заявка уже отправляется."
-	applicationCancelText    = "Заявка отменена."
+	applicationEmptyListText   = "Сейчас нет открытых наборов и опросов."
+	applicationEmptySurveyText = "Сейчас нет открытых опросов."
+	applicationStaleToast      = "Этот шаг уже неактуален"
+	applicationSubmitting      = "Заявка уже отправляется."
+	applicationCancelText      = "Заявка отменена."
 )
 
 func (h *Handler) clearApplicationFSMForUser(userID int64) {
@@ -68,14 +69,6 @@ func (h *Handler) startApplyDeepLinkResult(ctx context.Context, userID int64, pa
 			Result:   "user_error",
 		}
 	}
-	if !h.commandAllowed(ctx, userID, commandApply) {
-		return CallbackResult{
-			Text:     "Подача заявок недоступна для твоей роли.",
-			Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
-			Result:   "user_error",
-		}
-	}
-
 	campaigns, err := h.api.GetOpenCampaigns(ctx, userID)
 	if err != nil {
 		return h.applicationFetchError(ctx, err)
@@ -93,6 +86,17 @@ func (h *Handler) startApplyDeepLinkResult(ctx context.Context, userID int64, pa
 		return CallbackResult{
 			Text:     "Набор не найден или приём заявок сейчас закрыт.",
 			Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
+			Result:   "user_error",
+		}
+	}
+	requiredCommand := commandApply
+	if strings.EqualFold(strings.TrimSpace(target.Kind), "survey") {
+		requiredCommand = commandSurvey
+	}
+	if !h.commandAllowed(ctx, userID, requiredCommand) {
+		return CallbackResult{
+			Text:     "Эта форма недоступна для твоей роли.",
+			Keyboard: singleCallbackKeyboard("К списку", "app:list"),
 			Result:   "user_error",
 		}
 	}
@@ -130,9 +134,34 @@ func (h *Handler) Apply(ctx context.Context, _ *bot.Bot, update *models.Update) 
 		return
 	}
 	h.clearSupportAdminAndApplicationFSMs(message.From.ID)
-	result := h.applicationListScreen(ctx, message.From.ID)
+	result := h.applicationListScreen(ctx, message.From.ID, "")
 	h.observeApplication("list", result.Result)
 	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandApply, result.Result)
+}
+
+// Survey handles the private /survey command and shows only open surveys.
+func (h *Handler) Survey(ctx context.Context, _ *bot.Bot, update *models.Update) {
+	message, ok := userMessage(update)
+	if !ok {
+		return
+	}
+	command, _ := parseCommand(message.Text)
+	if command != "/survey" {
+		h.Default(ctx, nil, update)
+		return
+	}
+	if message.Chat.Type != models.ChatTypePrivate {
+		return
+	}
+
+	if h.applicationSubmitting(message.From.ID) {
+		h.send(ctx, message.Chat.ID, applicationSubmitting, commandSurvey, "user_error")
+		return
+	}
+	h.clearSupportAdminAndApplicationFSMs(message.From.ID)
+	result := h.applicationListScreen(ctx, message.From.ID, "survey")
+	h.observeApplication("list", result.Result)
+	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandSurvey, result.Result)
 }
 
 // HandleApplicationCallback serves all app:* callback routes.
@@ -148,7 +177,7 @@ func (h *Handler) HandleApplicationCallback(
 			return CallbackResult{SkipEdit: true, AnswerText: applicationSubmitting, Result: "user_error"}
 		}
 		h.clearSupportAdminAndApplicationFSMs(userID)
-		result := h.applicationListScreen(ctx, userID)
+		result := h.applicationListScreen(ctx, userID, "")
 		h.observeApplication("list", result.Result)
 		return result
 
@@ -197,6 +226,13 @@ func (h *Handler) HandleApplicationCallback(
 			return h.staleApplicationCallback("toggle", "user_error")
 		}
 		return h.applicationToggleCallback(ctx, userID, qIdx, optIdx)
+
+	case "rat":
+		qIdx, rating, ok := parseIndexPair(arg)
+		if !ok {
+			return h.staleApplicationCallback("answer", "user_error")
+		}
+		return h.applicationRatingCallback(ctx, userID, qIdx, rating)
 
 	case "done":
 		qIdx, ok := parseApplicationIndex(arg)
@@ -280,6 +316,7 @@ func (h *Handler) startApplicationFlow(
 	state := applicationFSMState{
 		CampaignID:    campaign.ID,
 		CampaignTitle: campaign.Title,
+		CampaignKind:  campaign.Kind,
 		Questions:     questions,
 		CurrentIndex:  0,
 		Stage:         applicationStageQuestions,
@@ -296,20 +333,40 @@ func (h *Handler) startApplicationFlow(
 	return h.renderApplicationState(state)
 }
 
-func (h *Handler) applicationListScreen(ctx context.Context, userID int64) CallbackResult {
+func (h *Handler) applicationListScreen(
+	ctx context.Context,
+	userID int64,
+	kindFilter string,
+) CallbackResult {
 	campaigns, err := h.api.GetOpenCampaigns(ctx, userID)
 	if err != nil {
 		return h.applicationFetchError(ctx, err)
 	}
-	if campaigns == nil || len(campaigns.Campaigns) == 0 {
+	if kindFilter == "" && !h.commandAllowed(ctx, userID, commandApply) &&
+		h.commandAllowed(ctx, userID, commandSurvey) {
+		kindFilter = "survey"
+	}
+	var items []api.TelegramOpenCampaign
+	if campaigns != nil {
+		for _, campaign := range campaigns.Campaigns {
+			if kindFilter == "" || strings.EqualFold(applicationCampaignKind(campaign.Kind), kindFilter) {
+				items = append(items, campaign)
+			}
+		}
+	}
+	if len(items) == 0 {
+		emptyText := applicationEmptyListText
+		if kindFilter == "survey" {
+			emptyText = applicationEmptySurveyText
+		}
 		return CallbackResult{
-			Text:     applicationEmptyListText,
+			Text:     emptyText,
 			Keyboard: emptyInlineKeyboard(),
 			Result:   "success",
 		}
 	}
-	if len(campaigns.Campaigns) == 1 {
-		campaign := campaigns.Campaigns[0]
+	if len(items) == 1 {
+		campaign := items[0]
 		details, detailErr := h.api.GetCampaignDetails(ctx, campaign.ID, userID)
 		if detailErr != nil {
 			return h.applicationFetchError(ctx, detailErr)
@@ -322,9 +379,18 @@ func (h *Handler) applicationListScreen(ctx context.Context, userID int64) Callb
 
 	var rows [][]models.InlineKeyboardButton
 	var b strings.Builder
-	b.WriteString("Открытые наборы UnderMine\n\nВыбери набор:")
-	for _, campaign := range campaigns.Campaigns {
-		fmt.Fprintf(&b, "\n\n• %s", escapeAdminText(campaign.Title, 100))
+	if kindFilter == "survey" {
+		b.WriteString("Открытые опросы UnderMine\n\nВыбери опрос:")
+	} else {
+		b.WriteString("Открытые наборы и опросы UnderMine\n\nВыбери:")
+	}
+	for _, campaign := range items {
+		fmt.Fprintf(
+			&b,
+			"\n\n• [%s] %s",
+			escapeAdminText(applicationKindLabel(campaign.Kind), 20),
+			escapeAdminText(campaign.Title, 100),
+		)
 		if campaign.MaxApproved != nil {
 			remaining := *campaign.MaxApproved - campaign.ApprovedCount
 			if remaining < 0 {
@@ -363,6 +429,7 @@ func (h *Handler) applicationCampaignCard(
 		"<b>%s</b>",
 		safeHTMLTruncate(escapeAdminText(campaign.Title, 300), 240),
 	)
+	fmt.Fprintf(&b, "\nТип: <b>%s</b>", escapeAdminText(applicationKindLabel(campaign.Kind), 20))
 	if description := strings.TrimSpace(derefString(campaign.Description)); description != "" {
 		b.WriteString("\n\n")
 		b.WriteString(safeHTMLTruncate(escapeAdminText(description, 500), 900))
@@ -417,8 +484,12 @@ func (h *Handler) applicationCampaignCard(
 	}
 	if availability.CanApply {
 		label := "Подать заявку"
+		if strings.EqualFold(applicationCampaignKind(campaign.Kind), "survey") {
+			label = "Пройти опрос"
+		}
 		if availability.CurrentApplication != nil &&
-			availability.CurrentApplication.Status == "rejected" {
+			availability.CurrentApplication.Status == "rejected" &&
+			!strings.EqualFold(applicationCampaignKind(campaign.Kind), "survey") {
 			label = "Подать заявку заново"
 		}
 		rows = append(rows, []models.InlineKeyboardButton{
@@ -474,6 +545,8 @@ func applicationStatusLabel(status string) string {
 		return "Заявка отклонена"
 	case "withdrawn":
 		return "Заявка отозвана"
+	case "completed":
+		return "Опрос пройден"
 	default:
 		return escapeAdminText(status, 40)
 	}
@@ -490,6 +563,8 @@ func applicationBlockedMessage(availability api.TelegramOpenCampaign) string {
 		return "Заявка по этому набору уже одобрена."
 	case "APPLICATION_ALREADY_ACTIVE":
 		return "У тебя уже есть активная заявка на этот набор."
+	case "APPLICATION_ALREADY_COMPLETED":
+		return "Ты уже прошёл этот опрос, спасибо!"
 	case "APPLICATION_LIMIT_REACHED", "CAMPAIGN_FULL":
 		return "Свободные места в наборе закончились."
 	case "ACCOUNT_NOT_LINKED":
@@ -514,6 +589,8 @@ func applicationBlockedResult(availability api.TelegramOpenCampaign) string {
 		return "already_approved"
 	case "APPLICATION_ALREADY_ACTIVE":
 		return "already_active"
+	case "APPLICATION_ALREADY_COMPLETED":
+		return "already_completed"
 	case "RESUBMIT_COOLDOWN", "COOLDOWN":
 		return "cooldown"
 	case "":
@@ -521,6 +598,21 @@ func applicationBlockedResult(availability api.TelegramOpenCampaign) string {
 	default:
 		return "user_error"
 	}
+}
+
+func applicationCampaignKind(kind string) string {
+	value := strings.ToLower(strings.TrimSpace(kind))
+	if value == "" {
+		return "recruitment"
+	}
+	return value
+}
+
+func applicationKindLabel(kind string) string {
+	if applicationCampaignKind(kind) == "survey" {
+		return "Опрос"
+	}
+	return "Набор"
 }
 
 func (h *Handler) applicationWithdrawAsk(

@@ -41,6 +41,7 @@ func (a applicationAnswerState) clone() applicationAnswerState {
 type applicationFSMState struct {
 	CampaignID    int64
 	CampaignTitle string
+	CampaignKind  string
 	Questions     []api.TelegramApplicationQuestion
 	CurrentIndex  int
 	Stage         applicationFSMStage

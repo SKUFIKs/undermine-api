@@ -63,6 +63,7 @@ type TelegramKnownChatSyncRequest struct {
 	BotStatus             string  `json:"botStatus"`
 	DefaultThreadID       *int    `json:"defaultThreadId,omitempty"`
 	IsAnnouncementEnabled *bool   `json:"isAnnouncementEnabled,omitempty"`
+	IsSupportGroup        bool    `json:"isSupportGroup"`
 }
 
 // TelegramKnownChat is the stored representation of a known bot chat.
@@ -131,6 +132,8 @@ type TelegramOpenCampaign struct {
 	Slug                    string                      `json:"slug"`
 	Title                   string                      `json:"title"`
 	Description             *string                     `json:"description"`
+	Kind                    string                      `json:"kind"`
+	CompletionMessage       *string                     `json:"completionMessage"`
 	WelcomeMessage          *string                     `json:"welcomeMessage"`
 	RequireLinkedAccount    bool                        `json:"requireLinkedAccount"`
 	CanApply                bool                        `json:"canApply"`
@@ -160,6 +163,8 @@ type TelegramApplicationQuestionConfig struct {
 	MinSelected *int                                `json:"minSelected"`
 	MaxSelected *int                                `json:"maxSelected"`
 	Options     []TelegramApplicationQuestionOption `json:"options"`
+	MinLabel    *string                             `json:"minLabel"`
+	MaxLabel    *string                             `json:"maxLabel"`
 }
 
 // TelegramApplicationQuestion is one question in a campaign.
@@ -181,6 +186,8 @@ type TelegramApplicationCampaignResponse struct {
 	Slug                 string                        `json:"slug"`
 	Title                string                        `json:"title"`
 	Description          *string                       `json:"description"`
+	Kind                 string                        `json:"kind"`
+	CompletionMessage    *string                       `json:"completionMessage"`
 	WelcomeMessage       *string                       `json:"welcomeMessage"`
 	Status               string                        `json:"status"`
 	RequireLinkedAccount bool                          `json:"requireLinkedAccount"`
@@ -211,8 +218,10 @@ type TelegramApplicationWithdrawRequest struct {
 
 // TelegramApplicationSubmitResponse confirms submission or withdrawal.
 type TelegramApplicationSubmitResponse struct {
-	ApplicationID int64  `json:"applicationId"`
-	Status        string `json:"status"`
+	ApplicationID     int64   `json:"applicationId"`
+	Status            string  `json:"status"`
+	Kind              string  `json:"kind"`
+	CompletionMessage *string `json:"completionMessage"`
 }
 
 // AdminDownloadsStatus is the compact status shown by the /admin screen.

@@ -28,6 +28,7 @@ const (
 	commandChat        = "chat"
 	commandMaintenance = "maintenance"
 	commandApply       = "apply"
+	commandSurvey      = "survey"
 	commandUnknown     = "unknown"
 )
 

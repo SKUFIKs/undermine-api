@@ -82,6 +82,7 @@ func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
 			"/profile — профиль\n"+
 			"/settings — настройка уведомлений\n"+
 			"/apply — подать заявку на участие\n"+
+			"/survey — пройти опрос\n"+
 			"/unlink — отвязать Telegram\n"+
 			"/help — справка",
 		escapedName(profile.RealName, profile.Username),

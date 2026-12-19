@@ -175,7 +175,7 @@ var (
 	allowedCommandLabels = map[string]struct{}{
 		"start": {}, "download": {}, "servers": {}, "support": {}, "profile": {},
 		"settings": {}, "unlink": {}, "admin": {}, "user": {}, "reports": {},
-		"chat": {}, "maintenance": {}, "cancel": {}, "help": {}, "apply": {},
+		"chat": {}, "maintenance": {}, "cancel": {}, "help": {}, "apply": {}, "survey": {},
 		"unknown": {},
 	}
 	allowedCommandResults = map[string]struct{}{
@@ -192,7 +192,7 @@ var (
 		"set_on": {}, "set_off": {}, "start": {}, "append": {}, "cancel": {},
 		"reply": {}, "close": {}, "refresh": {}, "stub": {}, "ask": {},
 		"confirm": {}, "toggle": {}, "menu": {}, "rep": {}, "usr": {}, "ban": {},
-		"fsm": {}, "chat": {}, "mnt": {}, "list": {}, "ans": {}, "tog": {},
+		"fsm": {}, "chat": {}, "mnt": {}, "list": {}, "ans": {}, "tog": {}, "rat": {},
 		"done": {}, "back": {}, "skip": {}, "submit": {}, "restart": {},
 		"wd_ask": {}, "wd_ok": {}, "unknown": {},
 	}
@@ -217,7 +217,7 @@ var (
 		"report.status_changed": {}, "report.reply": {},
 		"application.submitted": {}, "application.approved": {}, "application.rejected": {},
 		"application.campaign_announced": {},
-		"unknown": {},
+		"unknown":                        {},
 	}
 	allowedApplicationActions = map[string]struct{}{
 		"list": {}, "open": {}, "start": {}, "answer": {}, "toggle": {}, "skip": {},
@@ -228,6 +228,7 @@ var (
 		"success": {}, "user_error": {}, "api_error": {}, "validation_error": {},
 		"cooldown": {}, "already_active": {}, "already_approved": {},
 		"campaign_full": {}, "campaign_closed": {}, "unknown": {},
+		"already_completed": {},
 	}
 	allowedNotificationResults = map[string]struct{}{
 		"sent": {}, "retry": {}, "blocked": {}, "failed": {}, "unknown": {},

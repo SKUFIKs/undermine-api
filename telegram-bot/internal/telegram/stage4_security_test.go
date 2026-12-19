@@ -98,7 +98,7 @@ func TestChatScopeGuardMatrixForCommandsAndCallbacks(t *testing.T) {
 		"unlink:ask", "unlink:confirm", "unlink:cancel",
 		"adm:menu", "adm:rep:list:new:1", "adm:usr:search", "adm:ban:dur:1h",
 		"adm:fsm:cancel", "adm:chat:srv:7:1", "adm:mnt:view", "adm:dl:view",
-		"app:list", "app:open:2", "app:start:2", "app:ans:0:1", "app:tog:0:1",
+		"app:list", "app:open:2", "app:start:2", "app:ans:0:1", "app:tog:0:1", "app:rat:0:5",
 		"app:done:0", "app:back", "app:skip", "app:cancel", "app:submit",
 		"app:restart", "app:wd_ask:7", "app:wd_ok:7",
 	}

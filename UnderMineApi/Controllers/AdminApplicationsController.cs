@@ -161,6 +161,26 @@ public sealed class AdminApplicationsController : ControllerBase
         }
     }
 
+    [HttpGet("campaigns/{id:long}/summary")]
+    [Authorize(Policy = Permissions.ApplicationsView)]
+    public async Task<IActionResult> GetCampaignSummary(
+        long id,
+        [FromQuery] int textLimit = 50,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return Ok(await _applications.GetCampaignSummaryAsync(
+                id,
+                textLimit,
+                cancellationToken));
+        }
+        catch (ApplicationOperationException ex)
+        {
+            return Error(ex);
+        }
+    }
+
     [HttpPost("campaigns/{id:long}/questions")]
     [Authorize(Policy = Permissions.ApplicationsManage)]
     public async Task<IActionResult> CreateQuestion(

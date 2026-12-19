@@ -109,7 +109,7 @@ func TestCommandAccessGuardMapsApplicationCommandAndCallbacksToApply(t *testing.
 	provider := &fakeCommandAccessProvider{
 		access: &api.TelegramCommandAccess{
 			Role:             "user",
-			DisabledCommands: []string{"apply"},
+			DisabledCommands: []string{"apply", "survey"},
 		},
 	}
 	called := 0
@@ -124,7 +124,35 @@ func TestCommandAccessGuardMapsApplicationCommandAndCallbacksToApply(t *testing.
 	wrapped(context.Background(), nil, callbackUpdate("app:start:7"))
 	wrapped(context.Background(), nil, callbackUpdate("app:submit"))
 	if called != 0 {
-		t.Fatalf("disabled apply command must block command and app callbacks, called=%d", called)
+		t.Fatalf("disabled apply and survey commands must block commands and app callbacks, called=%d", called)
+	}
+}
+
+func TestCommandAccessGuardAllowsAppCallbacksWhenSurveyRemainsEnabled(t *testing.T) {
+	t.Parallel()
+
+	provider := &fakeCommandAccessProvider{
+		access: &api.TelegramCommandAccess{
+			Role:             "user",
+			DisabledCommands: []string{"apply"},
+		},
+	}
+	called := 0
+	wrapped := CommandAccessGuard(provider, discardLogger(), 30*time.Second)(func(
+		context.Context, *bot.Bot, *models.Update,
+	) {
+		called++
+	})
+
+	wrapped(context.Background(), nil, privateUpdate("/apply"))
+	if called != 0 {
+		t.Fatal("disabled /apply command must still be blocked")
+	}
+	wrapped(context.Background(), nil, privateUpdate("/survey"))
+	wrapped(context.Background(), nil, callbackUpdate("app:list"))
+	wrapped(context.Background(), nil, callbackUpdate("app:rat:0:5"))
+	if called != 3 {
+		t.Fatalf("survey and app callbacks must pass while survey is enabled, called=%d", called)
 	}
 }
 

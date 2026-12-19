@@ -241,6 +241,29 @@ func TestCampaignAnnouncedRendererTruncatesLongText(t *testing.T) {
 	}
 }
 
+func TestCampaignAnnouncedRendererUsesSurveyTitleAndButton(t *testing.T) {
+	t.Parallel()
+
+	rendered, err := NewHTMLRenderer(nil, "@UnderMineBot").Render(
+		"application.campaign_announced",
+		json.RawMessage(`{
+			"campaignId":9,"campaignSlug":"survey-season","campaignTitle":"Сезон",
+			"campaignKind":"survey","messageText":"Расскажи, как прошёл сезон","threadId":7
+		}`),
+	)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if !strings.Contains(rendered.Text, "Опрос") {
+		t.Fatalf("survey heading missing: %s", rendered.Text)
+	}
+	if rendered.ReplyMarkup == nil ||
+		rendered.ReplyMarkup.InlineKeyboard[0][0].Text != "Пройти опрос" ||
+		rendered.ReplyMarkup.InlineKeyboard[0][0].URL != "https://t.me/UnderMineBot?start=apply_survey-season" {
+		t.Fatalf("survey announcement keyboard = %+v", rendered.ReplyMarkup)
+	}
+}
+
 func TestTelegramSenderIncludesMessageThreadID(t *testing.T) {
 	t.Parallel()
 

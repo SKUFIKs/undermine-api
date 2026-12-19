@@ -450,8 +450,8 @@
                 <section id="page-applications" class="page">
                     <div class="page-head">
                         <div>
-                            <h2>Наборы</h2>
-                            <p class="page-sub">Наборы игроков, заявки и допуски Access Gate</p>
+                            <h2>Наборы и опросы</h2>
+                            <p class="page-sub">Наборы игроков, опросы, заявки и допуски Access Gate</p>
                         </div>
                         <div class="page-actions">
                             <button id="applications-refresh-btn" class="btn">Обновить</button>
@@ -459,22 +459,26 @@
                     </div>
 
                     <div class="mp-tabs applications-tabs" role="tablist">
-                        <button type="button" class="mp-tab active" data-action="applications-tab" data-tab="campaigns">Наборы и вопросы</button>
+                        <button type="button" class="mp-tab active" data-action="applications-tab" data-tab="campaigns">Наборы и опросы</button>
                         <button type="button" class="mp-tab" data-action="applications-tab" data-tab="submissions">Заявки</button>
                         <button type="button" class="mp-tab" data-action="applications-tab" data-tab="access">Доступ / белый список</button>
                     </div>
 
                     <div id="applications-panel-campaigns" class="mp-panel">
                         <div class="section-toolbar">
-                            <span class="muted">Наборы определяют, когда и как игроки могут подать заявку на доступ.</span>
-                            <button id="add-application-campaign-btn" class="btn btn-primary">+ Создать набор</button>
+                            <span class="muted">Наборы проводят отбор с модерацией, опросы собирают оценки и ответы без модерации.</span>
+                            <div class="btn-group">
+                                <button id="add-application-campaign-btn" class="btn btn-primary">+ Создать набор</button>
+                                <button id="add-application-survey-btn" class="btn">+ Создать опрос</button>
+                            </div>
                         </div>
                         <div class="table-card">
                             <table id="application-campaigns-table">
                                 <thead>
                                     <tr>
                                         <th>ID</th>
-                                        <th>Набор</th>
+                                        <th>Название</th>
+                                        <th>Тип</th>
                                         <th>Статус</th>
                                         <th>Вопросы</th>
                                         <th>Заявки</th>
@@ -495,7 +499,7 @@
                                     <input type="text" id="applications-search" placeholder="Поиск по игроку, набору или Telegram ID...">
                                 </div>
                                 <select id="applications-campaign-filter" class="activity-select">
-                                    <option value="">Все наборы</option>
+                                    <option value="">Все наборы и опросы</option>
                                 </select>
                                 <select id="applications-status-filter" class="activity-select">
                                     <option value="">Все статусы</option>
@@ -504,6 +508,7 @@
                                     <option value="approved">Одобрено</option>
                                     <option value="rejected">Отклонено</option>
                                     <option value="withdrawn">Отозвано</option>
+                                    <option value="completed">Опрос пройден</option>
                                 </select>
                                 <button id="applications-export-btn" class="btn">Экспорт CSV</button>
                             </div>

@@ -258,6 +258,7 @@ func TestApplicationCallbackRoutesAndMetricLabels(t *testing.T) {
 		{"app:start:7", "start", "7", "start"},
 		{"app:ans:0:1", "ans", "0:1", "ans"},
 		{"app:tog:12:34", "tog", "12:34", "tog"},
+		{"app:rat:0:5", "rat", "0:5", "rat"},
 		{"app:done:0", "done", "0", "done"},
 		{"app:back", "back", "", "back"},
 		{"app:skip", "skip", "", "skip"},
@@ -289,6 +290,8 @@ func TestApplicationCallbackRoutesAndMetricLabels(t *testing.T) {
 		"app:start:0",
 		"app:ans:0",
 		"app:ans:a:1",
+		"app:rat:0",
+		"app:rat:a:5",
 		"app:done:-1",
 		"app:wd_ok:api",
 	} {
@@ -312,7 +315,7 @@ func TestApplicationCallbackRoutesAndMetricLabels(t *testing.T) {
 		}
 	}
 	for _, data := range []string{
-		"app:open:7", "app:start:7", "app:ans:0:1", "app:tog:0:1",
+		"app:open:7", "app:start:7", "app:ans:0:1", "app:tog:0:1", "app:rat:0:5",
 		"app:done:0", "app:wd_ask:55", "app:wd_ok:55",
 	} {
 		route, ok := ParseCallbackRoute(data)
@@ -325,7 +328,7 @@ func TestApplicationCallbackRoutesAndMetricLabels(t *testing.T) {
 		}
 	}
 	for _, data := range []string{
-		"app:open:abc", "app:ans:0", "app:done:-1", "app:wd_ask:0",
+		"app:open:abc", "app:ans:0", "app:done:-1", "app:wd_ask:0", "app:rat:0",
 	} {
 		route, ok := ParseCallbackRoute(data)
 		if !ok {
@@ -625,7 +628,7 @@ func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
 	for _, command := range withoutSupport {
 		got = append(got, command.Command)
 	}
-	want := []string{"download", "apply", "servers", "profile", "settings", "unlink", "help"}
+	want := []string{"download", "apply", "survey", "servers", "profile", "settings", "unlink", "help"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands without support = %v, want %v", got, want)
 	}
@@ -635,7 +638,7 @@ func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
 	for _, command := range withSupport {
 		got = append(got, command.Command)
 	}
-	want = []string{"download", "apply", "servers", "profile", "settings", "support", "unlink", "help"}
+	want = []string{"download", "apply", "survey", "servers", "profile", "settings", "support", "unlink", "help"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands with support = %v, want %v", got, want)
 	}

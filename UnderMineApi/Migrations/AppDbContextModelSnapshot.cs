@@ -831,6 +831,10 @@ namespace UnderMineApi.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("announce_on_open");
 
+                    b.Property<DateTimeOffset?>("AnnouncedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("announced_at");
+
                     b.Property<string>("AnnouncementChatIdsJson")
                         .HasColumnType("text")
                         .HasColumnName("announcement_chat_ids_json");
@@ -842,6 +846,11 @@ namespace UnderMineApi.Migrations
                     b.Property<string>("ApprovedMessage")
                         .HasColumnType("text")
                         .HasColumnName("approved_message");
+
+                    b.Property<string>("CompletionMessage")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("completion_message");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -866,6 +875,14 @@ namespace UnderMineApi.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false)
                         .HasColumnName("grants_access");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("recruitment")
+                        .HasColumnName("kind");
 
                     b.Property<int?>("MaxApproved")
                         .HasColumnType("integer")
@@ -926,8 +943,12 @@ namespace UnderMineApi.Migrations
 
                     b.HasIndex("Status", "UpdatedAt");
 
+                    b.HasIndex("Status", "AnnounceOnOpen", "AnnouncedAt", "StartsAt");
+
                     b.ToTable("application_campaigns", null, t =>
                         {
+                            t.HasCheckConstraint("CK_application_campaigns_kind", "kind IN ('recruitment', 'survey')");
+
                             t.HasCheckConstraint("CK_application_campaigns_status", "status IN ('draft', 'open', 'paused', 'closed', 'archived')");
                         });
                 });
@@ -991,7 +1012,7 @@ namespace UnderMineApi.Migrations
                         {
                             t.HasCheckConstraint("CK_application_questions_sort_order", "sort_order >= 0");
 
-                            t.HasCheckConstraint("CK_application_questions_type", "question_type IN ('text', 'number', 'single_choice', 'multi_choice', 'confirm')");
+                            t.HasCheckConstraint("CK_application_questions_type", "question_type IN ('text', 'number', 'single_choice', 'multi_choice', 'confirm', 'rating')");
                         });
                 });
 
@@ -1400,11 +1421,12 @@ namespace UnderMineApi.Migrations
 
                     b.HasIndex("CampaignId", "TelegramId")
                         .IsUnique()
-                        .HasFilter("status IN ('pending', 'in_review')");
+                        .HasDatabaseName("UX_applications_completed_campaign_telegram")
+                        .HasFilter("status = 'completed'");
 
                     b.ToTable("applications", null, t =>
                         {
-                            t.HasCheckConstraint("CK_applications_status", "status IN ('pending', 'in_review', 'approved', 'rejected', 'withdrawn')");
+                            t.HasCheckConstraint("CK_applications_status", "status IN ('pending', 'in_review', 'approved', 'rejected', 'withdrawn', 'completed')");
                         });
                 });
 

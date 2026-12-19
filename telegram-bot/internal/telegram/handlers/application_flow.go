@@ -99,6 +99,23 @@ func applicationQuestionScreen(state applicationFSMState) CallbackResult {
 			callbackButton("Да", fmt.Sprintf("app:ans:%d:1", index)),
 			callbackButton("Нет", fmt.Sprintf("app:ans:%d:0", index)),
 		})
+
+	case "rating":
+		max := applicationRatingMax(question)
+		var row []models.InlineKeyboardButton
+		for value := 1; value <= max; value++ {
+			row = append(row, callbackButton(
+				strconv.Itoa(value),
+				fmt.Sprintf("app:rat:%d:%d", index, value),
+			))
+			if len(row) == 5 {
+				rows = append(rows, row)
+				row = nil
+			}
+		}
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
 	}
 
 	var navigation []models.InlineKeyboardButton
@@ -190,16 +207,51 @@ func applicationQuestionHint(question api.TelegramApplicationQuestion) string {
 			return "Выбери «Да», чтобы подтвердить."
 		}
 		return "Выбери «Да» или «Нет»."
+	case "rating":
+		minLabel := strings.TrimSpace(derefString(config.MinLabel))
+		if minLabel == "" {
+			minLabel = "Плохо"
+		}
+		maxLabel := strings.TrimSpace(derefString(config.MaxLabel))
+		if maxLabel == "" {
+			maxLabel = "Отлично"
+		}
+		return fmt.Sprintf(
+			"%s (1) — %s (%d). Выбери оценку кнопками ниже.",
+			escapeAdminText(minLabel, 80),
+			escapeAdminText(maxLabel, 80),
+			applicationRatingMax(question),
+		)
 	default:
 		return "Напиши ответ."
 	}
 }
 
+func applicationRatingMax(question api.TelegramApplicationQuestion) int {
+	if question.Config.Max != nil {
+		max := int(*question.Config.Max)
+		if max == 5 || max == 10 {
+			return max
+		}
+	}
+	return 5
+}
+
 func applicationPreviewScreen(state applicationFSMState) CallbackResult {
 	var b strings.Builder
+	title := "Предпросмотр заявки"
+	objectLabel := "Набор"
+	submitLabel := "Отправить заявку"
+	if applicationCampaignKind(state.CampaignKind) == "survey" {
+		title = "Предпросмотр ответов"
+		objectLabel = "Опрос"
+		submitLabel = "Отправить ответы"
+	}
 	fmt.Fprintf(
 		&b,
-		"<b>Предпросмотр заявки</b>\n\nНабор: <b>%s</b>",
+		"<b>%s</b>\n\n%s: <b>%s</b>",
+		title,
+		objectLabel,
 		escapeAdminText(state.CampaignTitle, 200),
 	)
 	for index, question := range state.Questions {
@@ -221,7 +273,7 @@ func applicationPreviewScreen(state applicationFSMState) CallbackResult {
 	}
 
 	rows := [][]models.InlineKeyboardButton{
-		{callbackButton("Отправить заявку", "app:submit")},
+		{callbackButton(submitLabel, "app:submit")},
 		{
 			callbackButton("Заполнить заново", "app:restart"),
 			callbackButton(supportCancelLabel, "app:cancel"),
@@ -276,10 +328,14 @@ func (h *Handler) handleApplicationMessage(
 	if question.QuestionType != "text" && question.QuestionType != "number" {
 		screen := applicationQuestionScreen(state)
 		h.observeApplication("answer", "validation_error")
+		hint := "На этом шаге выбери ответ кнопкой ниже."
+		if question.QuestionType == "rating" {
+			hint = "Выбери оценку кнопкой ниже."
+		}
 		h.sendWithKeyboard(
 			ctx,
 			message.Chat.ID,
-			"На этом шаге выбери ответ кнопкой ниже.",
+			hint,
 			screen.Keyboard,
 			commandApply,
 			"user_error",
@@ -580,6 +636,57 @@ func (h *Handler) applicationToggleCallback(
 	return screen
 }
 
+func (h *Handler) applicationRatingCallback(
+	ctx context.Context,
+	userID int64,
+	qIdx, rating int,
+) CallbackResult {
+	_ = ctx
+	state, ok := h.applicationFSM.Get(userID, h.now())
+	if !ok {
+		return h.staleApplicationCallback("answer", "user_error")
+	}
+	if state.Submitting {
+		return applicationSubmittingResult("answer")
+	}
+	if qIdx != state.CurrentIndex || qIdx < 0 || qIdx >= len(state.Questions) {
+		return h.staleApplicationCallback("answer", "user_error")
+	}
+	question := state.Questions[qIdx]
+	max := applicationRatingMax(question)
+	if question.QuestionType != "rating" || rating < 1 || rating > max {
+		return h.staleApplicationCallback("answer", "user_error")
+	}
+
+	updated, mutated := h.applicationFSM.Mutate(userID, h.now(), func(current *applicationFSMState) bool {
+		if current.Submitting || current.CurrentIndex != qIdx ||
+			qIdx < 0 || qIdx >= len(current.Questions) {
+			return false
+		}
+		q := current.Questions[qIdx]
+		if q.QuestionType != "rating" {
+			return false
+		}
+		currentMax := applicationRatingMax(q)
+		if rating < 1 || rating > currentMax {
+			return false
+		}
+		current.Answers[qIdx] = applicationAnswerState{
+			Answered: true,
+			Value:    rating,
+			Display:  strconv.Itoa(rating),
+		}
+		current.CurrentIndex++
+		updateApplicationStage(current)
+		return true
+	})
+	if !mutated {
+		return h.staleApplicationCallback("answer", "user_error")
+	}
+	h.observeApplication("answer", "success")
+	return h.renderApplicationState(updated)
+}
+
 func (h *Handler) applicationDoneCallback(
 	ctx context.Context,
 	userID int64,
@@ -858,6 +965,17 @@ func (h *Handler) applicationSubmitCallback(ctx context.Context, userID int64) C
 
 	h.applicationFSM.ClearIfMatch(userID, state.SessionID, h.now())
 	h.observeApplication("submit", "success")
+	if applicationCampaignKind(response.Kind) == "survey" || response.Status == "completed" {
+		completion := strings.TrimSpace(derefString(response.CompletionMessage))
+		if completion == "" {
+			completion = "Спасибо! Твои ответы записаны."
+		}
+		return CallbackResult{
+			Text:     safeTelegramText(escapeAdminText(completion, 3800)),
+			Keyboard: singleCallbackKeyboard("К списку", "app:list"),
+			Result:   "success",
+		}
+	}
 	return CallbackResult{
 		Text: fmt.Sprintf(
 			"Заявка #%d отправлена.\n\nНабор: <b>%s</b>\nСтатус: <b>На рассмотрении</b>\n\nОтвет придёт в этот чат.",
@@ -921,6 +1039,8 @@ func classifyApplicationAPIError(err error) (text, result string, terminal bool)
 		return "У вас уже есть активная заявка по этому набору.", "already_active", true
 	case isAPIErrorCode(err, "APPLICATION_ALREADY_APPROVED"):
 		return "Заявка по этому набору уже одобрена.", "already_approved", true
+	case isAPIErrorCode(err, "APPLICATION_ALREADY_COMPLETED"):
+		return "Ты уже прошёл этот опрос, спасибо!", "already_completed", true
 	case isAPIErrorCode(err, "APPLICATION_LIMIT_REACHED"), isAPIErrorCode(err, "CAMPAIGN_FULL"):
 		return "Свободные места в наборе закончились.", "campaign_full", true
 	case isAPIErrorCode(err, "CAMPAIGN_NOT_OPEN"), isAPIErrorCode(err, "CAMPAIGN_CLOSED"):

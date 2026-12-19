@@ -381,7 +381,7 @@ func New(
 
 	defaultHandler := func(ctx context.Context, b *bot.Bot, update *models.Update) {
 		if update != nil && update.MyChatMember != nil {
-			syncMyChatMember(ctx, syncClient, update.MyChatMember, logger)
+			syncMyChatMember(ctx, syncClient, update.MyChatMember, logger, supportGroupID)
 			return
 		}
 		if update != nil && update.ChatJoinRequest != nil {
@@ -448,6 +448,7 @@ func New(
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/start", bot.MatchTypePrefix, handler.Start)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/download", bot.MatchTypePrefix, handler.Download)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/apply", bot.MatchTypePrefix, handler.Apply)
+	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/survey", bot.MatchTypePrefix, handler.Survey)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/servers", bot.MatchTypePrefix, handler.Servers)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/support", bot.MatchTypePrefix, handler.Support)
 	sdkBot.RegisterHandler(bot.HandlerTypeMessageText, "/profile", bot.MatchTypePrefix, handler.Profile)
@@ -482,6 +483,7 @@ func (s *Service) BotUsername() string {
 
 func syncRequestFromChatMember(
 	update *models.ChatMemberUpdated,
+	supportGroupIDs ...int64,
 ) (botapi.TelegramKnownChatSyncRequest, bool) {
 	if update == nil {
 		return botapi.TelegramKnownChatSyncRequest{}, false
@@ -499,12 +501,17 @@ func syncRequestFromChatMember(
 	if cleaned := strings.TrimPrefix(strings.TrimSpace(update.Chat.Username), "@"); cleaned != "" {
 		username = &cleaned
 	}
+	var supportGroupID int64
+	if len(supportGroupIDs) > 0 {
+		supportGroupID = supportGroupIDs[0]
+	}
 	return botapi.TelegramKnownChatSyncRequest{
-		ChatID:    update.Chat.ID,
-		ChatType:  string(update.Chat.Type),
-		Title:     strings.TrimSpace(update.Chat.Title),
-		Username:  username,
-		BotStatus: status,
+		ChatID:         update.Chat.ID,
+		ChatType:       string(update.Chat.Type),
+		Title:          strings.TrimSpace(update.Chat.Title),
+		Username:       username,
+		BotStatus:      status,
+		IsSupportGroup: supportGroupID != 0 && update.Chat.ID == supportGroupID,
 	}, true
 }
 
@@ -528,11 +535,12 @@ func syncMyChatMember(
 	client chatSyncClient,
 	update *models.ChatMemberUpdated,
 	logger *slog.Logger,
+	supportGroupIDs ...int64,
 ) {
 	if client == nil || update == nil {
 		return
 	}
-	request, ok := syncRequestFromChatMember(update)
+	request, ok := syncRequestFromChatMember(update, supportGroupIDs...)
 	if !ok {
 		return
 	}
@@ -585,6 +593,7 @@ func botCommands(supportGroupID int64) []models.BotCommand {
 	commands := []models.BotCommand{
 		{Command: "download", Description: "Скачать клиент"},
 		{Command: "apply", Description: "Подать заявку на участие"},
+		{Command: "survey", Description: "Пройти опрос"},
 		{Command: "servers", Description: "Статус серверов"},
 		{Command: "profile", Description: "Профиль игрока"},
 		{Command: "settings", Description: "Настройка уведомлений"},

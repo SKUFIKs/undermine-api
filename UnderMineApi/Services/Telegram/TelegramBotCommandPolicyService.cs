@@ -33,6 +33,9 @@ public sealed class TelegramBotCommandPolicyService
             "apply", "/apply", "Apply for access",
             "Submit an application to an open recruitment campaign."),
         new TelegramBotCommandDescriptor(
+            "survey", "/survey", "Surveys",
+            "Open and complete an available quality survey."),
+        new TelegramBotCommandDescriptor(
             "servers", "/servers", "Servers status",
             "Show active game servers and their online status (works in groups)."),
         new TelegramBotCommandDescriptor(

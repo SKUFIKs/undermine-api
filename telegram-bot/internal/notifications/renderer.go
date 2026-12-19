@@ -93,6 +93,7 @@ type notificationPayload struct {
 	CampaignID      int64    `json:"campaignId"`
 	CampaignTitle   string   `json:"campaignTitle"`
 	CampaignSlug    string   `json:"campaignSlug"`
+	CampaignKind    string   `json:"campaignKind"`
 	MessageText     string   `json:"messageText"`
 	ThreadID        *int     `json:"threadId"`
 	TelegramID      int64    `json:"telegramId"`
@@ -355,11 +356,22 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 		))
 	case "application.campaign_announced":
 		title := escapeValue(optionalText(data.CampaignTitle, "Набор"), 200)
+		isSurvey := strings.EqualFold(strings.TrimSpace(data.CampaignKind), "survey")
+		kindLabel := "Набор"
+		buttonLabel := "Подать заявку"
+		if isSurvey {
+			kindLabel = "Опрос"
+			buttonLabel = "Пройти опрос"
+		}
 		bodyText := strings.TrimSpace(data.MessageText)
 		if bodyText == "" {
-			bodyText = fmt.Sprintf("Открыт набор «%s». Подавай заявку!", optionalText(data.CampaignTitle, "UnderMine"))
+			if isSurvey {
+				bodyText = fmt.Sprintf("Открыт опрос «%s». Пройди опрос!", optionalText(data.CampaignTitle, "UnderMine"))
+			} else {
+				bodyText = fmt.Sprintf("Открыт набор «%s». Подавай заявку!", optionalText(data.CampaignTitle, "UnderMine"))
+			}
 		}
-		text := fmt.Sprintf("<b>%s</b>\n\n%s", title, escapeValue(bodyText, 3800))
+		text := fmt.Sprintf("<b>%s «%s»</b>\n\n%s", kindLabel, title, escapeValue(bodyText, 3800))
 		message := RenderedMessage{Text: safeMessage(text)}
 		if data.ThreadID != nil && *data.ThreadID > 0 {
 			message.ThreadID = *data.ThreadID
@@ -369,7 +381,7 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 			message.ReplyMarkup = &models.InlineKeyboardMarkup{
 				InlineKeyboard: [][]models.InlineKeyboardButton{{
 					{
-						Text: "Подать заявку",
+						Text: buttonLabel,
 						URL:  fmt.Sprintf("https://t.me/%s?start=%s", r.botUsername, startPayload),
 					},
 				}},

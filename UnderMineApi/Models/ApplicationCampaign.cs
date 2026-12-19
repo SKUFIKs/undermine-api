@@ -28,6 +28,11 @@ public class ApplicationCampaign
     [MaxLength(16)]
     public string Status { get; set; } = ApplicationCampaignStatuses.Draft;
 
+    [Required]
+    [Column("kind")]
+    [MaxLength(16)]
+    public string Kind { get; set; } = ApplicationCampaignKinds.Recruitment;
+
     [Column("grants_access")]
     public bool GrantsAccess { get; set; }
 
@@ -52,6 +57,10 @@ public class ApplicationCampaign
     [Column("rejected_message")]
     public string? RejectedMessage { get; set; }
 
+    [Column("completion_message")]
+    [MaxLength(4000)]
+    public string? CompletionMessage { get; set; }
+
     [Column("announce_on_open")]
     public bool AnnounceOnOpen { get; set; }
 
@@ -60,6 +69,9 @@ public class ApplicationCampaign
 
     [Column("announcement_text")]
     public string? AnnouncementText { get; set; }
+
+    [Column("announced_at")]
+    public DateTimeOffset? AnnouncedAt { get; set; }
 
     [Column("starts_at")]
     public DateTimeOffset? StartsAt { get; set; }

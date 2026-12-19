@@ -152,6 +152,9 @@ type fakeAPI struct {
 	withdrawApplicationCalls int
 	lastWithdrawID           int64
 	lastWithdrawTelegram     int64
+
+	chatSyncRequests []api.TelegramKnownChatSyncRequest
+	chatSyncErr      error
 }
 
 func (f *fakeAPI) IssueCode(_ context.Context, request api.IssueCodeRequest) (*api.IssueCodeResponse, error) {
@@ -309,6 +312,17 @@ func (f *fakeAPI) MarkSupportReplyDelivered(_ context.Context, ticketID int, mes
 func (f *fakeAPI) GetServers(_ context.Context) (*api.ServersResponse, error) {
 	f.serversCalls++
 	return f.serversResponse, f.serversErr
+}
+
+func (f *fakeAPI) SyncChat(
+	_ context.Context,
+	request api.TelegramKnownChatSyncRequest,
+) (*api.TelegramKnownChat, error) {
+	f.chatSyncRequests = append(f.chatSyncRequests, request)
+	if f.chatSyncErr != nil {
+		return nil, f.chatSyncErr
+	}
+	return &api.TelegramKnownChat{ChatID: request.ChatID}, nil
 }
 
 func (f *fakeAPI) GetTelegramCommandAccess(_ context.Context, telegramID int64) (*api.TelegramCommandAccess, error) {

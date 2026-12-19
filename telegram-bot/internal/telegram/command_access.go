@@ -123,8 +123,8 @@ func CommandAccessGuard(apiClient commandAccessProvider, logger *slog.Logger, tt
 				return
 			}
 
-			command := commandKeyForUpdate(update)
-			if command == "" {
+			commands := commandKeysForUpdate(update)
+			if len(commands) == 0 {
 				next(ctx, b, update)
 				return
 			}
@@ -133,21 +133,30 @@ func CommandAccessGuard(apiClient commandAccessProvider, logger *slog.Logger, tt
 			if err != nil {
 				logger.WarnContext(ctx, "telegram command access lookup failed",
 					"telegram_id", update.EffectiveUser().ID,
-					"command", command,
+					"command", strings.Join(commands, "|"),
 					"error", err,
 				)
 				next(ctx, b, update)
 				return
 			}
 
-			if _, disabled := entry.disabled[command]; !disabled {
+			// Application callbacks belong to both /apply and /survey: disabling only one
+			// command must not break an already opened questionnaire from the other entry.
+			blocked := true
+			for _, command := range commands {
+				if _, disabled := entry.disabled[command]; !disabled {
+					blocked = false
+					break
+				}
+			}
+			if !blocked {
 				next(ctx, b, update)
 				return
 			}
 
 			logger.InfoContext(ctx, "telegram command blocked by role policy",
 				"telegram_id", update.EffectiveUser().ID,
-				"command", command,
+				"command", strings.Join(commands, "|"),
 				"role", entry.role,
 			)
 			if b == nil {
@@ -182,16 +191,32 @@ func CommandAccessGuard(apiClient commandAccessProvider, logger *slog.Logger, tt
 }
 
 func commandKeyForUpdate(update *models.Update) string {
-	if update == nil {
+	keys := commandKeysForUpdate(update)
+	if len(keys) == 0 {
 		return ""
 	}
+	return keys[0]
+}
+
+func commandKeysForUpdate(update *models.Update) []string {
+	if update == nil {
+		return nil
+	}
 	if update.Message != nil {
-		return commandKeyForMessage(update.Message.Text)
+		if key := commandKeyForMessage(update.Message.Text); key != "" {
+			return []string{key}
+		}
+		return nil
 	}
 	if update.CallbackQuery != nil {
-		return commandKeyForCallback(update.CallbackQuery.Data)
+		if route, ok := ParseCallbackRoute(update.CallbackQuery.Data); ok && route.Module == "app" {
+			return []string{"apply", "survey"}
+		}
+		if key := commandKeyForCallback(update.CallbackQuery.Data); key != "" {
+			return []string{key}
+		}
 	}
-	return ""
+	return nil
 }
 
 func commandKeyForMessage(text string) string {
