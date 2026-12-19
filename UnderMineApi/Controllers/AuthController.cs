@@ -161,9 +161,46 @@ public class AuthController : ControllerBase
                 var address = RegistrationIp.Normalize(HttpContext.Connection.RemoteIpAddress);
                 var ip = address?.ToString() ?? string.Empty;
                 var ipPrefix = RegistrationIp.ToPrefixKey(address, options.Ipv4PrefixLength, options.Ipv6PrefixLength);
+                var verificationRequired = _telegramOptions.Value.VerificationRequired;
 
-                if (await _context.McAuthAccounts.AnyAsync(u => u.Username == lowerName, ct))
+                var existingAccount = await _context.McAuthAccounts
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(u => u.Username == lowerName, ct);
+
+                if (existingAccount != null)
                 {
+                    // A player who created an unverified account but did not finish the
+                    // Telegram step must be able to retry registration with the same
+                    // credentials and receive a fresh Telegram link.
+                    if (verificationRequired &&
+                        !existingAccount.IsTelegramVerified &&
+                        existingAccount.TelegramId == null &&
+                        string.Equals(existingAccount.Role, "user", StringComparison.OrdinalIgnoreCase) &&
+                        _passwordHasher.VerifyPassword(request.Password, existingAccount.HashPassword))
+                    {
+                        var resumedChallenge = await _telegram.CreateChallengeAsync(
+                            existingAccount, TelegramPurposes.Register, ip, ct);
+
+                        _logger.LogInformation(
+                            "Registration resumed for unverified user {Username} (ID: {UserId}) from {IpPrefix}",
+                            LogSanitizer.Clean(lowerName),
+                            LogSanitizer.Clean(existingAccount.Id),
+                            LogSanitizer.Clean(ipPrefix));
+
+                        AppMetrics.Registration("success");
+                        return Ok(new AuthResponseDto
+                        {
+                            Success = true,
+                            Message = "Registration created. Confirm your account via Telegram.",
+                            UserId = existingAccount.Id,
+                            Login = existingAccount.Username,
+                            RequiresVerification = true,
+                            ChallengeId = resumedChallenge.ChallengeId,
+                            BotLink = resumedChallenge.BotLink,
+                            ExpiresAt = resumedChallenge.ExpiresAt
+                        });
+                    }
+
                     _logger.LogWarning("Registration failed: username {Username} already exists", LogSanitizer.Clean(lowerName));
                     AppMetrics.Registration("username_taken");
                     return Conflict(new
@@ -192,12 +229,17 @@ public class AuthController : ControllerBase
                         ct);
                 }
 
+                // Unverified registrations have not completed Telegram verification yet and
+                // must not consume the device/IP account quota. Otherwise a failed or
+                // abandoned first attempt blocks the player from registering again.
                 var deviceAccounts = await _context.McAuthAccounts
                     .AsNoTracking()
-                    .CountAsync(u => u.DeviceId == deviceId, ct);
+                    .CountAsync(u => u.DeviceId == deviceId &&
+                                     (!verificationRequired || u.IsTelegramVerified), ct);
                 var ipAccounts = await _context.McAuthAccounts
                     .AsNoTracking()
-                    .CountAsync(u => u.RegIp == ip || u.RegIpPrefix == ipPrefix, ct);
+                    .CountAsync(u => (u.RegIp == ip || u.RegIpPrefix == ipPrefix) &&
+                                     (!verificationRequired || u.IsTelegramVerified), ct);
 
                 if (deviceAccounts >= options.MaxAccountsPerDevice)
                 {
@@ -234,7 +276,6 @@ public class AuthController : ControllerBase
                 }
 
                 var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                var verificationRequired = _telegramOptions.Value.VerificationRequired;
 
                 var user = new UnderMineApi.Domain.Entities.UserAccount
                 {

@@ -183,6 +183,131 @@ public class TelegramVerificationTests : IDisposable
     }
 
     [Fact]
+    public async Task Register_RetryAfterFailedVerification_ResumesWithFreshChallenge()
+    {
+        var first = await _auth.Register(new RegRequestDto
+        {
+            Login = "player",
+            Password = "secret123",
+            DeviceId = "device-0123456789abcdef"
+        }, CancellationToken.None);
+
+        var firstPayload = Assert.IsType<AuthResponseDto>(
+            Assert.IsType<OkObjectResult>(first).Value);
+
+        var second = await _auth.Register(new RegRequestDto
+        {
+            Login = "player",
+            Password = "secret123",
+            DeviceId = "device-0123456789abcdef"
+        }, CancellationToken.None);
+
+        var secondPayload = Assert.IsType<AuthResponseDto>(
+            Assert.IsType<OkObjectResult>(second).Value);
+
+        Assert.True(secondPayload.RequiresVerification);
+        Assert.NotNull(secondPayload.ChallengeId);
+        Assert.NotNull(secondPayload.BotLink);
+        Assert.NotEqual(firstPayload.ChallengeId, secondPayload.ChallengeId);
+        Assert.NotEqual(firstPayload.BotLink, secondPayload.BotLink);
+        Assert.Equal(1, await _context.McAuthAccounts.CountAsync(u => u.Username == "player"));
+
+        var previousChallenge = await _context.TelegramVerifications
+            .SingleAsync(v => v.ChallengeId == firstPayload.ChallengeId!.Value);
+        Assert.NotNull(previousChallenge.ConsumedAt);
+    }
+
+    [Fact]
+    public async Task Register_UnverifiedAccountsDoNotConsumeDeviceLimit()
+    {
+        var hasher = new BcryptPasswordHasher();
+        var passwordHash = hasher.HashPassword("secret123");
+        await SeedUserAsync("abandoned1", verified: false, deviceId: "device-0123456789abcdef", hash: passwordHash);
+        await SeedUserAsync("abandoned2", verified: false, deviceId: "device-0123456789abcdef", hash: passwordHash);
+
+        var registerResult = await _auth.Register(new RegRequestDto
+        {
+            Login = "freshplayer",
+            Password = "secret123",
+            DeviceId = "device-0123456789abcdef"
+        }, CancellationToken.None);
+
+        var registered = Assert.IsType<AuthResponseDto>(
+            Assert.IsType<OkObjectResult>(registerResult).Value);
+        Assert.True(registered.RequiresVerification);
+        Assert.NotNull(registered.ChallengeId);
+    }
+
+    [Fact]
+    public async Task Register_UnverifiedAccountsDoNotConsumeIpLimit()
+    {
+        var hasher = new BcryptPasswordHasher();
+        var passwordHash = hasher.HashPassword("secret123");
+        for (var i = 0; i < 4; i++)
+        {
+            await SeedUserAsync($"ipabandoned{i}", verified: false,
+                deviceId: $"device-ip-test-{i:00000000}", hash: passwordHash, regIp: "198.51.100.7");
+        }
+        _auth.ControllerContext.HttpContext!.Connection.RemoteIpAddress =
+            System.Net.IPAddress.Parse("198.51.100.7");
+
+        var registerResult = await _auth.Register(new RegRequestDto
+        {
+            Login = "freshipuser",
+            Password = "secret123",
+            DeviceId = "device-0123456789abcdef"
+        }, CancellationToken.None);
+
+        var registered = Assert.IsType<AuthResponseDto>(
+            Assert.IsType<OkObjectResult>(registerResult).Value);
+        Assert.True(registered.RequiresVerification);
+        Assert.NotNull(registered.ChallengeId);
+    }
+
+    [Fact]
+    public async Task Register_VerifiedAccountsStillEnforceDeviceLimit()
+    {
+        await SeedUserAsync("verified1", verified: true, telegramId: 501,
+            deviceId: "device-0123456789abcdef");
+        await SeedUserAsync("verified2", verified: true, telegramId: 502,
+            deviceId: "device-0123456789abcdef");
+
+        var registerResult = await _auth.Register(new RegRequestDto
+        {
+            Login = "thirdplayer",
+            Password = "secret123",
+            DeviceId = "device-0123456789abcdef"
+        }, CancellationToken.None);
+
+        var limited = Assert.IsType<ObjectResult>(registerResult);
+        Assert.Equal(StatusCodes.Status429TooManyRequests, limited.StatusCode);
+        var payload = JsonSerializer.SerializeToElement(limited.Value);
+        Assert.Equal("DEVICE_LIMIT", payload.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Register_RetryWithWrongPassword_IsStillRejected()
+    {
+        var first = await _auth.Register(new RegRequestDto
+        {
+            Login = "player",
+            Password = "secret123",
+            DeviceId = "device-0123456789abcdef"
+        }, CancellationToken.None);
+        Assert.IsType<OkObjectResult>(first);
+
+        var second = await _auth.Register(new RegRequestDto
+        {
+            Login = "player",
+            Password = "different123",
+            DeviceId = "device-0123456789abcdef"
+        }, CancellationToken.None);
+
+        var conflict = Assert.IsType<ConflictObjectResult>(second);
+        Assert.Equal(StatusCodes.Status409Conflict, conflict.StatusCode);
+    }
+
+    [Fact]
     public async Task Login_UnverifiedAccount_ReturnsChallengeInsteadOfJwt()
     {
         var hasher = new BcryptPasswordHasher();
@@ -580,7 +705,9 @@ public class TelegramVerificationTests : IDisposable
         string role = "user",
         string? hash = null,
         long? regDate = null,
-        UserData? stats = null)
+        UserData? stats = null,
+        string? deviceId = null,
+        string? regIp = null)
     {
         var user = new UserAccount
         {
@@ -588,6 +715,9 @@ public class TelegramVerificationTests : IDisposable
             Username = username,
             RealName = username,
             HashPassword = hash ?? "not-used-in-these-tests",
+            DeviceId = deviceId,
+            RegIp = regIp,
+            RegIpPrefix = regIp,
             RegDate = regDate ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             Role = role,
             IsTelegramVerified = verified,
