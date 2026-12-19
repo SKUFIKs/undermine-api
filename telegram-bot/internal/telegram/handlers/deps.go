@@ -65,6 +65,12 @@ type FileDownloader interface {
 	DownloadFile(ctx context.Context, fileID string, maxBytes int64) (io.ReadCloser, error)
 }
 
+// groupChatSyncAPI is implemented by the production API client. Test doubles may omit it;
+// passive /servers synchronization is best-effort and never required for a response.
+type groupChatSyncAPI interface {
+	SyncChat(ctx context.Context, request api.TelegramKnownChatSyncRequest) (*api.TelegramKnownChat, error)
+}
+
 // Messenger sends HTML-formatted text/media to Telegram chats and edits messages.
 type Messenger interface {
 	SendMessage(ctx context.Context, chatID int64, text string) error
@@ -125,6 +131,10 @@ type Handler struct {
 	fsmCountsMu          sync.Mutex
 	adminFSMActive       int
 	applicationFSMActive int
+
+	chatSyncDebounce time.Duration
+	chatSyncMu       sync.Mutex
+	chatSyncSeen     map[int64]time.Time
 }
 
 // New builds a Handler. A nil logger falls back to slog.Default.
@@ -151,6 +161,8 @@ func New(
 		timeZone:               tz.NewProvider(time.UTC),
 		adminFSMTTL:            10 * time.Minute,
 		applicationFSMTTL:      20 * time.Minute,
+		chatSyncDebounce:       10 * time.Minute,
+		chatSyncSeen:           make(map[int64]time.Time),
 	}
 	h.adminFSM = newAdminFSMStore(h.adminFSMTTL, h.observeAdminFSMActive)
 	h.applicationFSM = newApplicationFSMStore(

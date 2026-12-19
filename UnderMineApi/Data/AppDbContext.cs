@@ -532,6 +532,9 @@ namespace UnderMineApi.Data
                     table.HasCheckConstraint(
                         "CK_application_campaigns_status",
                         "status IN ('draft', 'open', 'paused', 'closed', 'archived')");
+                    table.HasCheckConstraint(
+                        "CK_application_campaigns_kind",
+                        "kind IN ('recruitment', 'survey')");
                 });
 
                 entity.HasKey(e => e.Id);
@@ -539,6 +542,7 @@ namespace UnderMineApi.Data
                 entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
                 entity.Property(e => e.Description).HasColumnType("text");
                 entity.Property(e => e.Status).HasMaxLength(16).IsRequired().HasDefaultValue(ApplicationCampaignStatuses.Draft);
+                entity.Property(e => e.Kind).HasMaxLength(16).IsRequired().HasDefaultValue(ApplicationCampaignKinds.Recruitment);
                 entity.Property(e => e.GrantsAccess).HasDefaultValue(false);
                 entity.Property(e => e.RequireLinkedAccount).HasDefaultValue(false);
                 entity.Property(e => e.AllowResubmitAfterReject).HasDefaultValue(false);
@@ -546,6 +550,7 @@ namespace UnderMineApi.Data
                 entity.Property(e => e.WelcomeMessage).HasColumnType("text");
                 entity.Property(e => e.ApprovedMessage).HasColumnType("text");
                 entity.Property(e => e.RejectedMessage).HasColumnType("text");
+                entity.Property(e => e.CompletionMessage).HasMaxLength(4000);
                 entity.Property(e => e.AnnounceOnOpen).HasDefaultValue(false);
                 entity.Property(e => e.AnnouncementChatIdsJson).HasColumnType("text");
                 entity.Property(e => e.AnnouncementText).HasColumnType("text");
@@ -555,6 +560,7 @@ namespace UnderMineApi.Data
 
                 entity.HasIndex(e => e.Slug).IsUnique();
                 entity.HasIndex(e => new { e.Status, e.UpdatedAt });
+                entity.HasIndex(e => new { e.Status, e.AnnounceOnOpen, e.AnnouncedAt, e.StartsAt });
 
                 entity.HasMany(e => e.Questions)
                       .WithOne(q => q.Campaign)
@@ -573,7 +579,7 @@ namespace UnderMineApi.Data
                 {
                     table.HasCheckConstraint(
                         "CK_application_questions_type",
-                        "question_type IN ('text', 'number', 'single_choice', 'multi_choice', 'confirm')");
+                        "question_type IN ('text', 'number', 'single_choice', 'multi_choice', 'confirm', 'rating')");
                     table.HasCheckConstraint("CK_application_questions_sort_order", "sort_order >= 0");
                 });
 
@@ -594,7 +600,7 @@ namespace UnderMineApi.Data
                 {
                     table.HasCheckConstraint(
                         "CK_applications_status",
-                        "status IN ('pending', 'in_review', 'approved', 'rejected', 'withdrawn')");
+                        "status IN ('pending', 'in_review', 'approved', 'rejected', 'withdrawn', 'completed')");
                 });
 
                 entity.HasKey(e => e.Id);
@@ -611,6 +617,10 @@ namespace UnderMineApi.Data
                 entity.HasIndex(e => new { e.CampaignId, e.TelegramId })
                       .IsUnique()
                       .HasFilter("status IN ('pending', 'in_review')");
+                entity.HasIndex(e => new { e.CampaignId, e.TelegramId })
+                      .IsUnique()
+                      .HasDatabaseName("UX_applications_completed_campaign_telegram")
+                      .HasFilter("status = 'completed'");
 
                 entity.HasOne(e => e.User)
                       .WithMany()

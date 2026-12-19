@@ -451,6 +451,8 @@ func commandForMetric(update *models.Update) string {
 		return "download"
 	case "/apply":
 		return "apply"
+	case "/survey":
+		return "survey"
 	case "/servers":
 		return "servers"
 	case "/support":
@@ -503,7 +505,7 @@ func commandForLog(update *models.Update) string {
 			return "/start [redacted]"
 		}
 		return "/start"
-	case "/download", "/apply", "/servers", "/support", "/profile", "/settings", "/unlink",
+	case "/download", "/apply", "/survey", "/servers", "/support", "/profile", "/settings", "/unlink",
 		"/admin", "/user", "/reports", "/chat", "/maintenance", "/cancel", "/help":
 		return command
 	case "":

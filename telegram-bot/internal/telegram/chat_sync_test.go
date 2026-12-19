@@ -49,8 +49,13 @@ func TestMyChatMemberMappingAndGuardPassThrough(t *testing.T) {
 	}
 	if request.ChatID != -100500 || request.ChatType != "supergroup" ||
 		request.Title != "UnderMine News" || request.BotStatus != "administrator" ||
-		request.Username == nil || *request.Username != "undermine_news" {
+		request.Username == nil || *request.Username != "undermine_news" ||
+		request.IsSupportGroup {
 		t.Fatalf("sync request = %+v", request)
+	}
+	supportRequest, _ := syncRequestFromChatMember(update, -100500)
+	if !supportRequest.IsSupportGroup {
+		t.Fatalf("support group flag = false: %+v", supportRequest)
 	}
 
 	client := &fakeChatSyncClient{}
@@ -90,5 +95,14 @@ func TestMyChatMemberMappingAndGuardPassThrough(t *testing.T) {
 	guard(context.Background(), nil, &models.Update{ID: 1, MyChatMember: update})
 	if !called {
 		t.Fatal("ChatScopeGuard must pass my_chat_member updates to the service handler")
+	}
+
+	// /survey is private-only: ordinary groups accept only /servers.
+	surveyGroup := privateUpdate("/survey")
+	surveyGroup.Message.Chat = models.Chat{ID: -100500, Type: models.ChatTypeSupergroup}
+	called = false
+	guard(context.Background(), nil, surveyGroup)
+	if called {
+		t.Fatal("ChatScopeGuard must ignore /survey in groups")
 	}
 }

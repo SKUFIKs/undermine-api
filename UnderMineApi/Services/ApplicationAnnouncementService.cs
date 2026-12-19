@@ -54,7 +54,8 @@ public sealed class ApplicationAnnouncementService
             chat = new TelegramKnownChat
             {
                 ChatId = request.ChatId,
-                IsAnnouncementEnabled = request.IsAnnouncementEnabled ?? true
+                IsAnnouncementEnabled = request.IsAnnouncementEnabled
+                                      ?? !(request.IsSupportGroup ?? false)
             };
             _context.TelegramKnownChats.Add(chat);
         }
@@ -211,7 +212,7 @@ public sealed class ApplicationAnnouncementService
 
         var messageText = NormalizeAnnouncementText(request.MessageText)
                           ?? NormalizeAnnouncementText(campaign.AnnouncementText)
-                          ?? ApplicationAnnouncementDefaults.DefaultText(campaign.Title);
+                          ?? ApplicationAnnouncementDefaults.DefaultText(campaign.Title, campaign.Kind);
         var byId = chats.ToDictionary(c => c.ChatId);
         var orderedChats = requestedIds.Select(id => byId[id]).ToList();
         var queued = 0;
@@ -259,9 +260,101 @@ public sealed class ApplicationAnnouncementService
         string actor,
         CancellationToken cancellationToken = default)
     {
-        if (campaign == null || !campaign.AnnounceOnOpen ||
-            _notifications == null || !_notifications.Enabled)
+        if (campaign == null)
+            return 0;
+
+        return await ProcessOpenAnnouncementAsync(campaign.Id, actor, cancellationToken);
+    }
+
+    /// <summary>
+    /// Processes every open campaign whose scheduled announcement is now due. The
+    /// conditional announced_at update keeps concurrent replicas from queuing duplicates.
+    /// </summary>
+    public async Task<int> ProcessDueAnnouncementsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (_notifications == null || !_notifications.Enabled)
+            return 0;
+
+        var now = DateTimeOffset.UtcNow;
+        var candidateIds = await _context.ApplicationCampaigns
+            .AsNoTracking()
+            .Where(c => c.Status == ApplicationCampaignStatuses.Open &&
+                        c.AnnounceOnOpen &&
+                        c.AnnouncedAt == null)
+            .OrderBy(c => c.Id)
+            .Select(c => c.Id)
+            .Take(100)
+            .ToListAsync(cancellationToken);
+
+        var queued = 0;
+        foreach (var campaignId in candidateIds)
         {
+            try
+            {
+                var campaign = await _context.ApplicationCampaigns
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == campaignId, cancellationToken);
+                if (campaign == null ||
+                    campaign.StartsAt.HasValue && campaign.StartsAt.Value > now)
+                {
+                    continue;
+                }
+
+                queued += await ProcessOpenAnnouncementAsync(
+                    campaignId,
+                    "system",
+                    cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Failed to process scheduled campaign announcement for campaign {CampaignId}.",
+                    campaignId);
+            }
+        }
+
+        return queued;
+    }
+
+    private async Task<int> ProcessOpenAnnouncementAsync(
+        long campaignId,
+        string actor,
+        CancellationToken cancellationToken)
+    {
+        if (_notifications == null || !_notifications.Enabled)
+            return 0;
+
+        var now = DateTimeOffset.UtcNow;
+        var campaign = await _context.ApplicationCampaigns
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == campaignId, cancellationToken);
+        if (campaign == null ||
+            !string.Equals(campaign.Status, ApplicationCampaignStatuses.Open, StringComparison.Ordinal) ||
+            !campaign.AnnounceOnOpen ||
+            campaign.AnnouncedAt.HasValue ||
+            campaign.StartsAt.HasValue && campaign.StartsAt.Value > now)
+        {
+            return 0;
+        }
+
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        var claimed = await _context.ApplicationCampaigns
+            .Where(c => c.Id == campaignId &&
+                        c.Status == ApplicationCampaignStatuses.Open &&
+                        c.AnnounceOnOpen &&
+                        c.AnnouncedAt == null)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(c => c.AnnouncedAt, now),
+                cancellationToken);
+        if (claimed == 0)
+        {
+            await transaction.RollbackAsync(cancellationToken);
             return 0;
         }
 
@@ -277,11 +370,9 @@ public sealed class ApplicationAnnouncementService
         var chats = await query
             .OrderBy(c => c.ChatId)
             .ToListAsync(cancellationToken);
-        if (chats.Count == 0)
-            return 0;
 
         var messageText = NormalizeAnnouncementText(campaign.AnnouncementText)
-                          ?? ApplicationAnnouncementDefaults.DefaultText(campaign.Title);
+                          ?? ApplicationAnnouncementDefaults.DefaultText(campaign.Title, campaign.Kind);
         var queued = 0;
         foreach (var chat in chats)
         {
@@ -303,10 +394,11 @@ public sealed class ApplicationAnnouncementService
                 "announce_application_campaign_on_open",
                 "application_campaign",
                 campaign.Id,
-                $"chats={chats.Count}; queued={queued}",
+                $"kind={campaign.Kind}; chats={chats.Count}; queued={queued}",
                 cancellationToken);
         }
 
+        await transaction.CommitAsync(cancellationToken);
         return queued;
     }
 

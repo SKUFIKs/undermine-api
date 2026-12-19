@@ -2853,7 +2853,8 @@ input:checked + .slider:before {
 
 .app-status-approved,
 .app-status-open,
-.app-status-active {
+.app-status-active,
+.app-status-completed {
     color: #67c78a;
     background: rgba(64, 160, 100, 0.14);
 }
@@ -2943,6 +2944,128 @@ input:checked + .slider:before {
 .question-badge-hidden {
     color: #ffd166;
     background: rgba(255, 193, 7, 0.16);
+}
+
+.question-badge-survey {
+    color: #a9c9ff;
+    background: rgba(95, 145, 255, 0.18);
+}
+
+.application-editor-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+}
+
+.application-editor-header p {
+    margin: 4px 0 0;
+}
+
+.application-editor-tabs {
+    padding: 0;
+    margin: 12px 0 16px;
+    flex-wrap: wrap;
+}
+
+.application-editor-notice-host {
+    position: relative;
+    z-index: 1001;
+}
+
+.application-editor-footer {
+    margin-top: 16px;
+}
+
+.filter-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.summary-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+    gap: 8px;
+    margin: 12px 0;
+}
+
+.summary-stats-main {
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+
+.summary-stat {
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--section);
+}
+
+.summary-stat span {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.summary-stat strong {
+    display: block;
+    margin-top: 3px;
+    color: var(--text);
+    font-size: 18px;
+}
+
+.summary-question-card {
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--section);
+    margin-top: 10px;
+}
+
+.summary-question-card h4 {
+    margin: 0 0 10px;
+}
+
+.summary-bar-row {
+    margin: 7px 0;
+}
+
+.summary-bar-label {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--text-2);
+    margin-bottom: 4px;
+}
+
+.summary-bar {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--inset);
+    overflow: hidden;
+}
+
+.summary-bar i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--accent), #7aa7ff);
+}
+
+.summary-average {
+    margin: 10px 0 0;
+    color: var(--text-2);
+}
+
+.summary-text-feed {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 440px;
+    overflow: auto;
+    margin-top: 8px;
 }
 
 .modal-notice {

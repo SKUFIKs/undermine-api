@@ -196,6 +196,7 @@ try
     builder.Services.AddSingleton<ServerAlertState>();
     builder.Services.AddScoped<InternalBotAuthFilter>();
     builder.Services.AddHostedService<TelegramVerificationCleanupService>();
+    builder.Services.AddHostedService<ApplicationAnnouncementSchedulerService>();
 
     // Client downloads (/download): cached catalog, admin CRUD, S3 uploads and GitHub Releases sync.
     builder.Services.AddScoped<ClientDownloadService>();

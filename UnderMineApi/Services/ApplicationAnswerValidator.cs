@@ -85,6 +85,21 @@ internal static class ApplicationAnswerValidator
             case ApplicationQuestionTypes.Confirm:
                 EnsureOnlyFields(source);
                 break;
+
+            case ApplicationQuestionTypes.Rating:
+                EnsureOnlyFields(
+                    source,
+                    nameof(source.Min),
+                    nameof(source.Max),
+                    nameof(source.MinLabel),
+                    nameof(source.MaxLabel));
+                config.Min = source.Min ?? 1;
+                config.Max = source.Max ?? 5;
+                if (config.Min != 1 || (config.Max != 5 && config.Max != 10))
+                    throw Invalid("Rating scale must be 1-5 or 1-10.");
+                config.MinLabel = NormalizeRatingLabel(source.MinLabel, "minLabel");
+                config.MaxLabel = NormalizeRatingLabel(source.MaxLabel, "maxLabel");
+                break;
         }
 
         return (config, JsonSerializer.Serialize(config, ConfigJsonOptions));
@@ -208,6 +223,18 @@ internal static class ApplicationAnswerValidator
                 return answerJson;
             }
 
+            case ApplicationQuestionTypes.Rating:
+            {
+                if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out var rating))
+                    throw Invalid($"Question {question.Id} expects an integer rating value.");
+                var max = (int)(config.Max ?? 5);
+                if (rating < 1 || rating > max)
+                    throw Invalid($"Question {question.Id} rating must be between 1 and {max}.");
+                answerText = rating.ToString(CultureInfo.InvariantCulture);
+                answerJson = JsonSerializer.Serialize(rating);
+                return answerJson;
+            }
+
             default:
                 throw Invalid($"Question {question.Id} has an unsupported type.");
         }
@@ -258,6 +285,20 @@ internal static class ApplicationAnswerValidator
             throw Invalid("maxSelected is not allowed for this question type.");
         if (config.Options != null && !allowedSet.Contains(nameof(config.Options)))
             throw Invalid("options are not allowed for this question type.");
+        if (config.MinLabel != null && !allowedSet.Contains(nameof(config.MinLabel)))
+            throw Invalid("minLabel is not allowed for this question type.");
+        if (config.MaxLabel != null && !allowedSet.Contains(nameof(config.MaxLabel)))
+            throw Invalid("maxLabel is not allowed for this question type.");
+    }
+
+    private static string? NormalizeRatingLabel(string? raw, string field)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+        var label = raw.Trim();
+        if (label.Length > 80 || label.Any(char.IsControl))
+            throw Invalid($"{field} must be at most 80 printable characters.");
+        return label;
     }
 
     private static ApplicationOperationException Invalid(string message) =>

@@ -452,6 +452,8 @@ public sealed class AccessGateTests
         AssertPolicy<AdminApplicationsController>(
             nameof(AdminApplicationsController.ExportApplications), Permissions.ApplicationsView);
         AssertPolicy<AdminApplicationsController>(
+            nameof(AdminApplicationsController.GetCampaignSummary), Permissions.ApplicationsView);
+        AssertPolicy<AdminApplicationsController>(
             nameof(AdminApplicationsController.ListAnnouncementChats), Permissions.ApplicationsManage);
         AssertPolicy<AdminApplicationsController>(
             nameof(AdminApplicationsController.UpsertAnnouncementChat), Permissions.ApplicationsManage);

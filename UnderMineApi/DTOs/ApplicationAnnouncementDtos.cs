@@ -10,6 +10,7 @@ public sealed class TelegramKnownChatSyncDto
     public string BotStatus { get; set; } = string.Empty;
     public int? DefaultThreadId { get; set; }
     public bool? IsAnnouncementEnabled { get; set; }
+    public bool? IsSupportGroup { get; set; }
 }
 
 /// <summary>Known group/channel with the current bot membership and announcement switch.</summary>

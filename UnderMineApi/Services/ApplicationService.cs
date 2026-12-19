@@ -452,6 +452,215 @@ public sealed class ApplicationService
         return result;
     }
 
+    public async Task<ApplicationCampaignSummaryDto> GetCampaignSummaryAsync(
+        long campaignId,
+        int textLimit = 50,
+        CancellationToken cancellationToken = default)
+    {
+        var campaign = await _context.ApplicationCampaigns
+            .AsNoTracking()
+            .Include(c => c.Questions)
+            .FirstOrDefaultAsync(c => c.Id == campaignId, cancellationToken)
+            ?? throw new ApplicationOperationException(
+                StatusCodes.Status404NotFound,
+                "CAMPAIGN_NOT_FOUND",
+                "Application campaign not found.");
+
+        var applications = await _context.RecruitmentApplications
+            .AsNoTracking()
+            .Include(a => a.User)
+            .Include(a => a.Answers)
+            .Where(a => a.CampaignId == campaignId)
+            .ToListAsync(cancellationToken);
+        // SQLite cannot ORDER BY DateTimeOffset, so ordering is done in memory.
+        applications = applications
+            .OrderByDescending(a => a.CreatedAt)
+            .ThenByDescending(a => a.Id)
+            .ToList();
+
+        var summary = new ApplicationCampaignSummaryDto
+        {
+            CampaignId = campaign.Id,
+            Kind = campaign.Kind,
+            Title = campaign.Title,
+            TotalResponses = applications.Count,
+            PendingCount = applications.Count(a => a.Status == ApplicationStatuses.Pending),
+            InReviewCount = applications.Count(a => a.Status == ApplicationStatuses.InReview),
+            ApprovedCount = applications.Count(a => a.Status == ApplicationStatuses.Approved),
+            RejectedCount = applications.Count(a => a.Status == ApplicationStatuses.Rejected),
+            CompletedCount = applications.Count(a => a.Status == ApplicationStatuses.Completed),
+            WithdrawnCount = applications.Count(a => a.Status == ApplicationStatuses.Withdrawn),
+            LastResponseAt = applications.Count == 0
+                ? null
+                : applications.Max(a => a.CreatedAt)
+        };
+
+        // Withdrawn recruitment applications stay in top-level counts but must not distort
+        // answer distributions, averages, medians or the text response feed.
+        var analyticsApplications = applications
+            .Where(a => a.Status != ApplicationStatuses.Withdrawn)
+            .ToList();
+        var answerLookup = analyticsApplications
+            .SelectMany(app => app.Answers
+                .Where(answer => answer.QuestionId.HasValue)
+                .Select(answer => (Application: app, Answer: answer)))
+            .GroupBy(item => item.Answer.QuestionId!.Value)
+            .ToDictionary(group => group.Key, group => group.ToList());
+        var effectiveTextLimit = Math.Clamp(textLimit > 0 ? textLimit : 50, 1, 100);
+
+        foreach (var question in campaign.Questions
+                     .OrderBy(q => q.SortOrder)
+                     .ThenBy(q => q.Id))
+        {
+            var entries = answerLookup.TryGetValue(question.Id, out var questionEntries)
+                ? questionEntries
+                : new List<(RecruitmentApplication Application, ApplicationAnswer Answer)>();
+            var parsed = entries
+                .Select(item => new ParsedSummaryAnswer(
+                    item.Application,
+                    item.Answer.AnswerText,
+                    ParseJsonValue(item.Answer.AnswerJson)))
+                .Where(item => item.Value.HasValue &&
+                               item.Value.Value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+                .ToList();
+
+            var itemSummary = new ApplicationQuestionSummaryDto
+            {
+                QuestionId = question.Id,
+                SortOrder = question.SortOrder,
+                Title = question.Title,
+                QuestionType = question.QuestionType,
+                IsActive = question.IsActive,
+                AnsweredCount = parsed.Count
+            };
+            var config = ApplicationAnswerValidator.ParseConfig(question.ConfigJson);
+
+            switch (question.QuestionType)
+            {
+                case ApplicationQuestionTypes.Text:
+                {
+                    var responses = parsed
+                        .Select(item => new ApplicationTextResponseDto
+                        {
+                            ApplicationId = item.Application.Id,
+                            TelegramId = item.Application.TelegramId,
+                            TelegramUsername = item.Application.TelegramUsername,
+                            UserId = item.Application.UserId,
+                            Username = item.Application.User?.Username,
+                            Value = item.Value!.Value.ValueKind == JsonValueKind.String
+                                ? item.Value.Value.GetString() ?? item.AnswerText
+                                : item.AnswerText,
+                            SubmittedAt = item.Application.CreatedAt
+                        })
+                        .OrderByDescending(item => item.SubmittedAt)
+                        .ThenByDescending(item => item.ApplicationId)
+                        .ToList();
+                    itemSummary.Text = new ApplicationTextSummaryDto
+                    {
+                        Count = responses.Count,
+                        Responses = responses.Take(effectiveTextLimit).ToList()
+                    };
+                    break;
+                }
+
+                case ApplicationQuestionTypes.Number:
+                {
+                    var numbers = new List<decimal>();
+                    foreach (var item in parsed)
+                    {
+                        if (item.Value!.Value.ValueKind == JsonValueKind.Number &&
+                            item.Value.Value.TryGetDecimal(out var number))
+                        {
+                            numbers.Add(number);
+                        }
+                    }
+                    itemSummary.Number = BuildNumberSummary(numbers);
+                    break;
+                }
+
+                case ApplicationQuestionTypes.SingleChoice:
+                {
+                    var counts = SeedOptionCounts(config);
+                    foreach (var item in parsed)
+                    {
+                        if (item.Value!.Value.ValueKind == JsonValueKind.String)
+                        {
+                            var key = item.Value.Value.GetString() ?? string.Empty;
+                            counts[key] = counts.GetValueOrDefault(key) + 1;
+                        }
+                    }
+                    itemSummary.Distribution = BuildDistribution(counts, config, parsed.Count);
+                    break;
+                }
+
+                case ApplicationQuestionTypes.MultiChoice:
+                {
+                    var counts = SeedOptionCounts(config);
+                    foreach (var item in parsed)
+                    {
+                        if (item.Value!.Value.ValueKind != JsonValueKind.Array)
+                            continue;
+                        foreach (var selected in item.Value.Value.EnumerateArray())
+                        {
+                            if (selected.ValueKind != JsonValueKind.String)
+                                continue;
+                            var key = selected.GetString() ?? string.Empty;
+                            counts[key] = counts.GetValueOrDefault(key) + 1;
+                        }
+                    }
+                    itemSummary.Distribution = BuildDistribution(counts, config, parsed.Count);
+                    break;
+                }
+
+                case ApplicationQuestionTypes.Confirm:
+                {
+                    var counts = new Dictionary<string, int>(StringComparer.Ordinal)
+                    {
+                        ["true"] = 0,
+                        ["false"] = 0
+                    };
+                    foreach (var item in parsed)
+                    {
+                        if (item.Value!.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                            counts[item.Value.Value.GetBoolean() ? "true" : "false"]++;
+                    }
+                    itemSummary.Distribution = BuildConfirmDistribution(counts, parsed.Count);
+                    break;
+                }
+
+                case ApplicationQuestionTypes.Rating:
+                {
+                    var max = (int)(config.Max ?? 5);
+                    var counts = Enumerable.Range(1, max)
+                        .ToDictionary(value => value.ToString(CultureInfo.InvariantCulture), value => 0);
+                    var ratings = new List<int>();
+                    foreach (var item in parsed)
+                    {
+                        if (item.Value!.Value.ValueKind == JsonValueKind.Number &&
+                            item.Value.Value.TryGetInt32(out var rating) &&
+                            rating >= 1 && rating <= max)
+                        {
+                            ratings.Add(rating);
+                            var key = rating.ToString(CultureInfo.InvariantCulture);
+                            counts[key] = counts.GetValueOrDefault(key) + 1;
+                        }
+                    }
+                    itemSummary.Distribution = BuildDistribution(counts, config, parsed.Count);
+                    if (ratings.Count > 0)
+                    {
+                        itemSummary.Average = RoundDecimal(
+                            ratings.Sum() / (decimal)ratings.Count);
+                    }
+                    break;
+                }
+            }
+
+            summary.Questions.Add(itemSummary);
+        }
+
+        return summary;
+    }
+
     public async Task<TelegramOpenCampaignsDto> GetOpenCampaignsAsync(
         long telegramId,
         CancellationToken cancellationToken = default)
@@ -507,6 +716,8 @@ public sealed class ApplicationService
             Slug = campaign.Slug,
             Title = campaign.Title,
             Description = campaign.Description,
+            Kind = campaign.Kind,
+            CompletionMessage = campaign.CompletionMessage,
             WelcomeMessage = campaign.WelcomeMessage,
             Status = campaign.Status,
             RequireLinkedAccount = campaign.RequireLinkedAccount,
@@ -620,13 +831,17 @@ public sealed class ApplicationService
 
         var now = DateTimeOffset.UtcNow;
         var linkedUsername = linked?.Username;
+        var isSurvey = string.Equals(
+            campaign.Kind,
+            ApplicationCampaignKinds.Survey,
+            StringComparison.Ordinal);
         var application = new RecruitmentApplication
         {
             CampaignId = campaign.Id,
             TelegramId = request.TelegramId,
             TelegramUsername = telegramUsername ?? linked?.TelegramUsername,
             UserId = linked?.Id,
-            Status = ApplicationStatuses.Pending,
+            Status = isSurvey ? ApplicationStatuses.Completed : ApplicationStatuses.Pending,
             CreatedAt = now,
             Answers = answerRows
         };
@@ -640,6 +855,13 @@ public sealed class ApplicationService
         {
             _context.Entry(application).State = EntityState.Detached;
             await transaction.RollbackAsync(cancellationToken);
+            if (isSurvey)
+            {
+                throw new ApplicationOperationException(
+                    StatusCodes.Status409Conflict,
+                    "APPLICATION_ALREADY_COMPLETED",
+                    "A response to this survey has already been submitted.");
+            }
             throw new ApplicationOperationException(
                 StatusCodes.Status409Conflict,
                 "APPLICATION_ALREADY_ACTIVE",
@@ -647,15 +869,16 @@ public sealed class ApplicationService
         }
 
         var actor = $"telegram:{request.TelegramId.ToString(CultureInfo.InvariantCulture)}";
+        var auditAction = isSurvey ? "submit_survey_response" : "submit_application";
         _context.AdminAudits.Add(CreateAudit(
             actor,
-            "submit_application",
+            auditAction,
             "application",
             application.Id,
-            $"campaignId={campaign.Id}; telegramId={request.TelegramId}; answers={answerRows.Count}"));
+            $"campaignId={campaign.Id}; kind={campaign.Kind}; telegramId={request.TelegramId}; answers={answerRows.Count}"));
         await _context.SaveChangesAsync(cancellationToken);
 
-        if (_notifications != null)
+        if (!isSurvey && _notifications != null)
         {
             await _notifications.NotifyApplicationSubmittedAsync(
                 application,
@@ -665,18 +888,31 @@ public sealed class ApplicationService
         }
 
         await transaction.CommitAsync(cancellationToken);
-        AppMetrics.AdminAction("submit_application");
+        AppMetrics.AdminAction(auditAction);
 
-        _logger.LogInformation(
-            "Telegram user {TelegramId} submitted application {ApplicationId} for campaign {CampaignId}.",
-            request.TelegramId,
-            application.Id,
-            campaign.Id);
+        if (isSurvey)
+        {
+            _logger.LogInformation(
+                "Telegram user {TelegramId} completed survey response {ApplicationId} for campaign {CampaignId}.",
+                request.TelegramId,
+                application.Id,
+                campaign.Id);
+        }
+        else
+        {
+            _logger.LogInformation(
+                "Telegram user {TelegramId} submitted application {ApplicationId} for campaign {CampaignId}.",
+                request.TelegramId,
+                application.Id,
+                campaign.Id);
+        }
 
         return new TelegramApplicationSubmitResponseDto
         {
             ApplicationId = application.Id,
-            Status = application.Status
+            Status = application.Status,
+            Kind = campaign.Kind,
+            CompletionMessage = campaign.CompletionMessage
         };
     }
 
@@ -774,7 +1010,12 @@ public sealed class ApplicationService
 
         var active = applications.FirstOrDefault(a => ApplicationStatuses.Active.Contains(a.Status));
         var approved = applications.Any(a => a.Status == ApplicationStatuses.Approved);
+        var completed = applications.FirstOrDefault(a => a.Status == ApplicationStatuses.Completed);
         var latest = applications.FirstOrDefault();
+        var isSurvey = string.Equals(
+            campaign.Kind,
+            ApplicationCampaignKinds.Survey,
+            StringComparison.Ordinal);
         var approvedCount = await _context.RecruitmentApplications
             .AsNoTracking()
             .CountAsync(
@@ -790,6 +1031,8 @@ public sealed class ApplicationService
                 ReviewedAt = latest.ReviewedAt
             };
         var now = DateTimeOffset.UtcNow;
+        var grantsAccess = !isSurvey && campaign.GrantsAccess;
+        var maxApproved = isSurvey ? null : campaign.MaxApproved;
 
         CampaignAvailability Deny(
             string reason,
@@ -802,9 +1045,9 @@ public sealed class ApplicationService
                 activeId,
                 activeStatus,
                 cooldownEndsAt,
-                campaign.GrantsAccess,
-                campaign.MaxApproved,
-                approvedCount,
+                grantsAccess,
+                maxApproved,
+                isSurvey ? 0 : approvedCount,
                 currentApplication);
 
         if (banned)
@@ -815,6 +1058,26 @@ public sealed class ApplicationService
             campaign.EndsAt.HasValue && campaign.EndsAt.Value <= now)
         {
             return Deny("CAMPAIGN_NOT_OPEN", active?.Id, active?.Status);
+        }
+
+        if (isSurvey)
+        {
+            if (completed != null)
+                return Deny("APPLICATION_ALREADY_COMPLETED", completed.Id, completed.Status);
+
+            if (campaign.RequireLinkedAccount && linked == null)
+                return Deny("ACCOUNT_NOT_LINKED");
+
+            return new CampaignAvailability(
+                true,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                0,
+                currentApplication);
         }
 
         if (approved)
@@ -849,8 +1112,8 @@ public sealed class ApplicationService
             null,
             null,
             null,
-            campaign.GrantsAccess,
-            campaign.MaxApproved,
+            grantsAccess,
+            maxApproved,
             approvedCount,
             currentApplication);
     }
@@ -912,6 +1175,8 @@ public sealed class ApplicationService
         Slug = campaign.Slug,
         Title = campaign.Title,
         Description = campaign.Description,
+        Kind = campaign.Kind,
+        CompletionMessage = campaign.CompletionMessage,
         WelcomeMessage = campaign.WelcomeMessage,
         RequireLinkedAccount = campaign.RequireLinkedAccount,
         CanApply = availability.CanApply,
@@ -969,6 +1234,83 @@ public sealed class ApplicationService
         }
     }
 
+    private static Dictionary<string, int> SeedOptionCounts(ApplicationQuestionConfigDto config)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var option in config.Options ?? new List<ApplicationQuestionOptionDto>())
+            counts.TryAdd(option.Value, 0);
+        return counts;
+    }
+
+    private static List<ApplicationAnswerDistributionItemDto> BuildDistribution(
+        IReadOnlyDictionary<string, int> counts,
+        ApplicationQuestionConfigDto config,
+        int answeredCount)
+    {
+        var labels = (config.Options ?? new List<ApplicationQuestionOptionDto>())
+            .GroupBy(option => option.Value, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First().Label, StringComparer.Ordinal);
+        return counts.Select(pair => new ApplicationAnswerDistributionItemDto
+        {
+            Value = pair.Key,
+            Label = labels.TryGetValue(pair.Key, out var label) && !string.IsNullOrWhiteSpace(label)
+                ? label
+                : pair.Key,
+            Count = pair.Value,
+            Percent = answeredCount > 0
+                ? RoundDecimal(pair.Value * 100m / answeredCount)
+                : 0m
+        }).ToList();
+    }
+
+    private static List<ApplicationAnswerDistributionItemDto> BuildConfirmDistribution(
+        IReadOnlyDictionary<string, int> counts,
+        int answeredCount) =>
+        new[]
+        {
+            new ApplicationAnswerDistributionItemDto
+            {
+                Value = "true",
+                Label = "Да",
+                Count = counts.GetValueOrDefault("true"),
+                Percent = answeredCount > 0
+                    ? RoundDecimal(counts.GetValueOrDefault("true") * 100m / answeredCount)
+                    : 0m
+            },
+            new ApplicationAnswerDistributionItemDto
+            {
+                Value = "false",
+                Label = "Нет",
+                Count = counts.GetValueOrDefault("false"),
+                Percent = answeredCount > 0
+                    ? RoundDecimal(counts.GetValueOrDefault("false") * 100m / answeredCount)
+                    : 0m
+            }
+        }.ToList();
+
+    private static ApplicationNumberSummaryDto BuildNumberSummary(List<decimal> numbers)
+    {
+        if (numbers.Count == 0)
+            return new ApplicationNumberSummaryDto();
+
+        var sorted = numbers.OrderBy(value => value).ToList();
+        var middle = sorted.Count / 2;
+        var median = sorted.Count % 2 == 1
+            ? sorted[middle]
+            : (sorted[middle - 1] + sorted[middle]) / 2m;
+        return new ApplicationNumberSummaryDto
+        {
+            Count = numbers.Count,
+            Min = sorted[0],
+            Max = sorted[^1],
+            Average = RoundDecimal(numbers.Average()),
+            Median = RoundDecimal(median)
+        };
+    }
+
+    private static decimal RoundDecimal(decimal value) =>
+        Math.Round(value, 2, MidpointRounding.AwayFromZero);
+
     private static string? NormalizeTelegramUsername(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
@@ -1005,6 +1347,7 @@ public sealed class ApplicationService
             "ACCOUNT_BANNED" => (StatusCodes.Status403Forbidden, "This account is banned."),
             "APPLICATION_ALREADY_APPROVED" => (StatusCodes.Status409Conflict, "An approved application for this campaign already exists."),
             "APPLICATION_ALREADY_ACTIVE" => (StatusCodes.Status409Conflict, "An active application for this campaign already exists."),
+            "APPLICATION_ALREADY_COMPLETED" => (StatusCodes.Status409Conflict, "A response to this survey has already been submitted."),
             "APPLICATION_LIMIT_REACHED" => (StatusCodes.Status409Conflict, "The campaign has reached its approved application limit."),
             "RESUBMIT_NOT_ALLOWED" => (StatusCodes.Status409Conflict, "Re-submission after rejection is not allowed for this campaign."),
             "RESUBMIT_COOLDOWN" => (StatusCodes.Status409Conflict, "The re-submission cooldown has not elapsed yet."),
@@ -1076,4 +1419,9 @@ public sealed class ApplicationService
         int? MaxApproved,
         int ApprovedCount,
         TelegramCurrentApplicationDto? CurrentApplication);
+
+    private sealed record ParsedSummaryAnswer(
+        RecruitmentApplication Application,
+        string AnswerText,
+        JsonElement? Value);
 }

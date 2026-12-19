@@ -364,6 +364,9 @@ public sealed class TelegramNotificationService
         string? username,
         CancellationToken cancellationToken = default)
     {
+        if (string.Equals(campaign.Kind, ApplicationCampaignKinds.Survey, StringComparison.Ordinal))
+            return false;
+
         return await EnqueueAdminNotificationAsync(
             TelegramNotificationEventTypes.ApplicationSubmitted,
             Permissions.ApplicationsView,
@@ -441,7 +444,7 @@ public sealed class TelegramNotificationService
         {
             var text = Truncate(messageText, ApplicationAnnouncementDefaults.MaxTextLength);
             if (string.IsNullOrWhiteSpace(text))
-                text = ApplicationAnnouncementDefaults.DefaultText(campaign.Title);
+                text = ApplicationAnnouncementDefaults.DefaultText(campaign.Title, campaign.Kind);
 
             var notification = CreateNotification(
                 TelegramNotificationEventTypes.ApplicationCampaignAnnounced,
@@ -452,6 +455,7 @@ public sealed class TelegramNotificationService
                     campaignId = campaign.Id,
                     campaignSlug = campaign.Slug,
                     campaignTitle = campaign.Title,
+                    campaignKind = campaign.Kind,
                     messageText = text,
                     threadId = chat.DefaultThreadId
                 },

@@ -131,7 +131,7 @@ func (r CallbackRoute) MetricLabels() (string, string) {
 			if isPositiveIntString(r.Arg) {
 				return "app", r.Action
 			}
-		case "ans", "tog":
+		case "ans", "tog", "rat":
 			if isIndexPairString(r.Arg) {
 				return "app", r.Action
 			}
@@ -374,7 +374,7 @@ func (r *CallbackRouter) matchApplicationRoute(
 		if !isPositiveIntString(route.Arg) {
 			return callbackRouteEntry{}, false
 		}
-	case "ans", "tog":
+	case "ans", "tog", "rat":
 		if !isIndexPairString(route.Arg) {
 			return callbackRouteEntry{}, false
 		}

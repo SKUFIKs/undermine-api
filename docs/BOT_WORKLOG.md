@@ -154,3 +154,71 @@ Status: implemented in `telegram-bot/`; `UnderMineApi/` unchanged after R1.1.
 - `node --check UnderMineApi/wwwroot/admin/app.js` — passed.
 - `cd telegram-bot && go vet ./...` — passed.
 - `cd telegram-bot && go test -race ./...` — all packages passed.
+
+## 2026-12-19 — R3: survey mode, ratings, summary and scheduled announcements
+
+### Delivered
+
+- Database/model:
+  - migration `AddSurveyModeAndRatings`: `application_campaigns.kind` (`recruitment|survey`,
+    default `recruitment`), `completion_message`, `announced_at`, `application_questions` type
+    `rating`, `applications` status `completed`, scheduled-announcement index and partial unique
+    index `(campaign_id, telegram_id) WHERE status = 'completed'`.
+  - campaign clone preserves `kind`/`completionMessage` and resets `announcedAt`; changing kind
+    after responses exist is rejected with `CAMPAIGN_KIND_IMMUTABLE`.
+- Survey API:
+  - `survey` submissions are created immediately as `completed`, do not grant Access Gate,
+    do not enqueue `application.submitted` admin alerts, and return `kind` + `completionMessage`.
+  - repeat submission is rejected with `APPLICATION_ALREADY_COMPLETED` (also backed by the
+    unique partial index); withdrawal/review/decision are rejected for completed responses.
+  - `rating` config accepts 1–5 / 1–10 with optional edge labels; answer validation enforces
+    integer bounds. DTOs expose `kind`/`completionMessage` in admin, open-campaign and internal
+    Telegram contracts.
+  - `GET /api/v1.0/admin/applications/campaigns/{id}/summary` (`applications.view`) returns all
+    status counters including `withdrawnCount`, last response time, per-question distributions,
+    rating averages, number stats (count/min/max/average/median) and latest text responses.
+    Withdrawn applications are excluded from question analytics/text feed.
+- Announcements:
+  - immediate open announcement stamps `announced_at` transactionally; future `starts_at` waits
+    for the minute `ApplicationAnnouncementSchedulerService` (skips ticks when Telegram is
+    disabled or `Build:WorkerEnabled=false` on standby).
+  - pause/reopen does not re-announce when `announced_at` is already set; manual announce remains
+    available. Payload includes `campaignKind`; default texts differ for recruitment/survey.
+  - chat sync accepts `isSupportGroup`; first creation disables announcements for the support
+    group while later admin overrides are preserved.
+- Admin SPA:
+  - unified editor window with tabs `Настройки`, `Вопросы`, `Анонсы`, `Ответы и сводка`;
+    create buttons `+ Создать набор` / `+ Создать опрос`, type badges in the list.
+  - survey settings hide recruitment-only fields and expose completion message; question builder
+    adds rating type, 1–5/1–10 presets, edge labels and live preview; announcements tab has
+    chat selection, disabled markers, preview, auto-send explanation and manual send; responses
+    tab switches between summary charts/feeds and response table/details/CSV export.
+  - remaining application labels translated to Russian; `node --check` passes.
+- Telegram bot:
+  - added `/survey` command to private menu, command catalog/policy, metrics and access guard;
+    `/apply` still shows all open campaigns with `Набор`/`Опрос` labels.
+  - survey cards use `[ Пройти опрос ]`, preview/submit screens use survey wording and show
+    `completionMessage` (or fallback thanks) after submission; repeat cards show
+    «Ты уже прошёл этот опрос, спасибо!» without withdrawal.
+  - rating questions render 1 row (1–5) or 2 rows of 5 (1–10), edge labels, `app:rat:<q>:<v>`
+    callbacks with stale/bounds guards; text/media at a rating step returns a hint without
+    advancing. `app:*` callbacks pass when at least one of `apply`/`survey` is enabled.
+  - announcement renderer uses `campaignKind` for heading/button (`Пройти опрос` for survey);
+    `/survey` is private-only (group menu remains `/servers`).
+  - `my_chat_member` sends `isSupportGroup`; successful `/servers` in ordinary groups passively
+    syncs the chat with 10-minute in-memory debounce and lazy TTL cleanup (support/private
+    chats excluded).
+- Tests:
+  - xUnit coverage for rating validation, survey completion/no-grant/no-outbox, duplicate index,
+    summary distributions/withdrawn exclusion, scheduled announcements/pause/no-repeat,
+    scheduler config/standby skip, support group sync, survey clone and controller policy.
+  - Go tests for `/survey`, rating keyboard/callback/validation, survey completion/repeat,
+    announcement renderer, callback policy and passive group sync/debounce/TTL.
+
+### Verification
+
+- `.\run-tests.ps1 -NoRestore` — passed (394 API tests).
+- `dotnet ef migrations has-pending-model-changes --project UnderMineApi --startup-project UnderMineApi --no-build` — no pending model changes.
+- `node --check UnderMineApi/wwwroot/admin/app.js` — passed.
+- `cd telegram-bot && go vet ./...` — passed.
+- `cd telegram-bot && go test -v -race ./...` — all packages passed.

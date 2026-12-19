@@ -14,6 +14,17 @@ public static class ApplicationCampaignStatuses
     };
 }
 
+public static class ApplicationCampaignKinds
+{
+    public const string Recruitment = "recruitment";
+    public const string Survey = "survey";
+
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
+    {
+        Recruitment, Survey
+    };
+}
+
 public static class ApplicationStatuses
 {
     public const string Pending = "pending";
@@ -21,10 +32,11 @@ public static class ApplicationStatuses
     public const string Approved = "approved";
     public const string Rejected = "rejected";
     public const string Withdrawn = "withdrawn";
+    public const string Completed = "completed";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
-        Pending, InReview, Approved, Rejected, Withdrawn
+        Pending, InReview, Approved, Rejected, Withdrawn, Completed
     };
 
     public static readonly string[] Active = { Pending, InReview };
@@ -37,10 +49,11 @@ public static class ApplicationQuestionTypes
     public const string SingleChoice = "single_choice";
     public const string MultiChoice = "multi_choice";
     public const string Confirm = "confirm";
+    public const string Rating = "rating";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
-        Text, Number, SingleChoice, MultiChoice, Confirm
+        Text, Number, SingleChoice, MultiChoice, Confirm, Rating
     };
 }
 
@@ -72,9 +85,13 @@ public static class ApplicationAnnouncementDefaults
 {
     public const int MaxTextLength = 3500;
 
-    public static string DefaultText(string? campaignTitle)
+    public static string DefaultText(
+        string? campaignTitle,
+        string? campaignKind = ApplicationCampaignKinds.Recruitment)
     {
         var title = string.IsNullOrWhiteSpace(campaignTitle) ? "UnderMine" : campaignTitle.Trim();
+        if (string.Equals(campaignKind, ApplicationCampaignKinds.Survey, StringComparison.Ordinal))
+            return $"Открыт опрос «{title}». Пройди опрос и поделись мнением!";
         return $"Открыт набор «{title}». Подавай заявку!";
     }
 }

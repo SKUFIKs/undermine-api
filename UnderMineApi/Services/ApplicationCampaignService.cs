@@ -144,7 +144,8 @@ public sealed class ApplicationCampaignService
             UpdatedAt = now,
             CreatedBy = normalActor
         };
-        ApplyWrite(campaign, request, slug, status, now);
+        var kind = NormalizeKind(request.Kind);
+        ApplyWrite(campaign, request, slug, status, kind, now);
 
         _context.ApplicationCampaigns.Add(campaign);
         await _context.SaveChangesAsync(cancellationToken);
@@ -186,6 +187,22 @@ public sealed class ApplicationCampaignService
         var status = string.IsNullOrWhiteSpace(request.Status)
             ? campaign.Status
             : NormalizeStatus(request.Status);
+        var kind = string.IsNullOrWhiteSpace(request.Kind)
+            ? campaign.Kind
+            : NormalizeKind(request.Kind);
+        if (!string.Equals(kind, campaign.Kind, StringComparison.Ordinal))
+        {
+            var hasApplications = await _context.RecruitmentApplications
+                .AsNoTracking()
+                .AnyAsync(a => a.CampaignId == campaign.Id, cancellationToken);
+            if (hasApplications)
+            {
+                throw new ApplicationOperationException(
+                    StatusCodes.Status409Conflict,
+                    "CAMPAIGN_KIND_IMMUTABLE",
+                    "Campaign kind cannot be changed after applications or responses exist.");
+            }
+        }
         if (status == ApplicationCampaignStatuses.Open &&
             !campaign.Questions.Any(q => q.IsActive))
         {
@@ -193,7 +210,7 @@ public sealed class ApplicationCampaignService
         }
 
         var now = DateTimeOffset.UtcNow;
-        ApplyWrite(campaign, request, slug, status, now);
+        ApplyWrite(campaign, request, slug, status, kind, now);
         await _context.SaveChangesAsync(cancellationToken);
 
         var actorText = NormalizeActor(actor);
@@ -288,6 +305,7 @@ public sealed class ApplicationCampaignService
             Title = Truncate($"{source.Title} (copy)", 200),
             Description = source.Description,
             Status = ApplicationCampaignStatuses.Draft,
+            Kind = source.Kind,
             GrantsAccess = source.GrantsAccess,
             RequireLinkedAccount = source.RequireLinkedAccount,
             MaxApproved = source.MaxApproved,
@@ -296,6 +314,10 @@ public sealed class ApplicationCampaignService
             WelcomeMessage = source.WelcomeMessage,
             ApprovedMessage = source.ApprovedMessage,
             RejectedMessage = source.RejectedMessage,
+            CompletionMessage = source.CompletionMessage,
+            AnnounceOnOpen = source.AnnounceOnOpen,
+            AnnouncementChatIdsJson = source.AnnouncementChatIdsJson,
+            AnnouncementText = source.AnnouncementText,
             StartsAt = source.StartsAt,
             EndsAt = source.EndsAt,
             CreatedAt = now,
@@ -324,7 +346,7 @@ public sealed class ApplicationCampaignService
             actorText,
             "clone_application_campaign",
             clone.Id,
-            $"sourceCampaignId={source.Id}; questions={clone.Questions.Count}",
+            $"sourceCampaignId={source.Id}; kind={clone.Kind}; questions={clone.Questions.Count}",
             cancellationToken);
 
         _logger.LogInformation(
@@ -668,6 +690,7 @@ public sealed class ApplicationCampaignService
         ApplicationCampaignWriteDto request,
         string slug,
         string status,
+        string kind,
         DateTimeOffset now)
     {
         var title = (request.Title ?? string.Empty).Trim();
@@ -678,6 +701,7 @@ public sealed class ApplicationCampaignService
         var welcome = NormalizeOptionalText(request.WelcomeMessage, 4000, "Welcome message");
         var approvedMessage = NormalizeOptionalText(request.ApprovedMessage, 4000, "Approved message");
         var rejectedMessage = NormalizeOptionalText(request.RejectedMessage, 4000, "Rejected message");
+        var completionMessage = NormalizeOptionalText(request.CompletionMessage, 4000, "Completion message");
         var announcementText = ApplicationAnnouncementService.NormalizeAnnouncementText(request.AnnouncementText);
         var announcementChatIdsJson = ApplicationAnnouncementService.SerializeChatIds(request.AnnouncementChatIds);
 
@@ -697,14 +721,17 @@ public sealed class ApplicationCampaignService
         campaign.Title = title;
         campaign.Description = description;
         campaign.Status = status;
-        campaign.GrantsAccess = request.GrantsAccess;
+        campaign.Kind = kind;
+        var isRecruitment = string.Equals(kind, ApplicationCampaignKinds.Recruitment, StringComparison.Ordinal);
+        campaign.GrantsAccess = isRecruitment && request.GrantsAccess;
         campaign.RequireLinkedAccount = request.RequireLinkedAccount;
-        campaign.MaxApproved = request.MaxApproved;
-        campaign.AllowResubmitAfterReject = request.AllowResubmitAfterReject;
-        campaign.ResubmitCooldownHours = cooldown;
+        campaign.MaxApproved = isRecruitment ? request.MaxApproved : null;
+        campaign.AllowResubmitAfterReject = isRecruitment && request.AllowResubmitAfterReject;
+        campaign.ResubmitCooldownHours = isRecruitment ? cooldown : 0;
         campaign.WelcomeMessage = welcome;
-        campaign.ApprovedMessage = approvedMessage;
-        campaign.RejectedMessage = rejectedMessage;
+        campaign.ApprovedMessage = isRecruitment ? approvedMessage : null;
+        campaign.RejectedMessage = isRecruitment ? rejectedMessage : null;
+        campaign.CompletionMessage = completionMessage;
         campaign.AnnounceOnOpen = request.AnnounceOnOpen;
         campaign.AnnouncementChatIdsJson = announcementChatIdsJson;
         campaign.AnnouncementText = announcementText;
@@ -806,6 +833,16 @@ public sealed class ApplicationCampaignService
         return status;
     }
 
+    private static string NormalizeKind(string? raw)
+    {
+        var kind = string.IsNullOrWhiteSpace(raw)
+            ? ApplicationCampaignKinds.Recruitment
+            : raw.Trim().ToLowerInvariant();
+        if (!ApplicationCampaignKinds.All.Contains(kind))
+            throw Invalid("Unknown campaign kind.");
+        return kind;
+    }
+
     private static void EnsureNotArchived(ApplicationCampaign campaign)
     {
         if (string.Equals(campaign.Status, ApplicationCampaignStatuses.Archived, StringComparison.Ordinal))
@@ -850,6 +887,7 @@ public sealed class ApplicationCampaignService
         Title = campaign.Title,
         Description = campaign.Description,
         Status = campaign.Status,
+        Kind = campaign.Kind,
         GrantsAccess = campaign.GrantsAccess,
         RequireLinkedAccount = campaign.RequireLinkedAccount,
         MaxApproved = campaign.MaxApproved,
@@ -858,9 +896,11 @@ public sealed class ApplicationCampaignService
         WelcomeMessage = campaign.WelcomeMessage,
         ApprovedMessage = campaign.ApprovedMessage,
         RejectedMessage = campaign.RejectedMessage,
+        CompletionMessage = campaign.CompletionMessage,
         AnnounceOnOpen = campaign.AnnounceOnOpen,
         AnnouncementChatIds = ApplicationAnnouncementService.ParseChatIds(campaign.AnnouncementChatIdsJson),
         AnnouncementText = campaign.AnnouncementText,
+        AnnouncedAt = campaign.AnnouncedAt,
         StartsAt = campaign.StartsAt,
         EndsAt = campaign.EndsAt,
         CreatedAt = campaign.CreatedAt,

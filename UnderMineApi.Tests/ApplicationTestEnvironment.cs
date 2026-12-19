@@ -154,7 +154,13 @@ internal sealed class ApplicationTestEnvironment : IDisposable
         bool allowResubmitAfterReject = false,
         int resubmitCooldownHours = 0,
         DateTimeOffset? startsAt = null,
-        DateTimeOffset? endsAt = null)
+        DateTimeOffset? endsAt = null,
+        string kind = ApplicationCampaignKinds.Recruitment,
+        string? completionMessage = null,
+        bool announceOnOpen = false,
+        List<long>? announcementChatIds = null,
+        string? announcementText = null,
+        DateTimeOffset? announcedAt = null)
     {
         var now = DateTimeOffset.UtcNow;
         var campaign = new ApplicationCampaign
@@ -162,11 +168,19 @@ internal sealed class ApplicationTestEnvironment : IDisposable
             Slug = slug,
             Title = "Beta access",
             Status = status,
+            Kind = kind,
             GrantsAccess = grantsAccess,
             RequireLinkedAccount = requireLinkedAccount,
             MaxApproved = maxApproved,
             AllowResubmitAfterReject = allowResubmitAfterReject,
             ResubmitCooldownHours = resubmitCooldownHours,
+            CompletionMessage = completionMessage,
+            AnnounceOnOpen = announceOnOpen,
+            AnnouncementChatIdsJson = announcementChatIds == null
+                ? null
+                : JsonSerializer.Serialize(announcementChatIds),
+            AnnouncementText = announcementText,
+            AnnouncedAt = announcedAt,
             StartsAt = startsAt,
             EndsAt = endsAt,
             CreatedAt = now,
