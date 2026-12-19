@@ -104,8 +104,10 @@ Healthcheck в workflow использует `vars.STAGING_URL` / `vars.API_URL`
 
 - `ENV_PRODUCTION`, `ENV_STAGING` — Ansible сам рендерит `.env.production`
   и `.env.staging` из Vault.
-- `GHCR_TOKEN` для деплоя — образ на сервере тянется с токеном из
-  `kv/undermine-api/tokens → ghcr_token`.
+- `GHCR_TOKEN` для деплоя не нужен: workflow передаёт короткоживущий
+  `GITHUB_TOKEN` (`packages: read`) в Ansible для `docker login ghcr.io`;
+  `kv/undermine-api/tokens → ghcr_token` остаётся fallback-ом при запуске
+  плейбука вне GitHub Actions.
 - `ANSIBLE_GROUP_VARS` — файл генерируется в workflow из `VAULT_ADDR`
   и статических путей.
 

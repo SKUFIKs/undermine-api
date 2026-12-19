@@ -67,7 +67,12 @@
 
 - name: Publish secrets from Vault
   ansible.builtin.set_fact:
-    ghcr_token: "{{ hashicorp_vault_tokens.ghcr_token }}"
+    ghcr_username: >-
+      {{ (lookup('env', 'DEPLOY_GHCR_USERNAME') | default('', true) | trim)
+         or (ghcr_username | default('') | trim) }}
+    ghcr_token: >-
+      {{ (lookup('env', 'DEPLOY_GHCR_TOKEN') | default('', true) | trim)
+         or (hashicorp_vault_tokens.ghcr_token | default('') | trim) }}
     cloudflare_token: "{{ hashicorp_vault_tokens.cloudflare_token }}"
     garage_rpc_secret: "{{ hashicorp_vault_tokens.garage_rpc_secret }}"
     vault_app_pass: "{{ hashicorp_vault_database.app_pass }}"
