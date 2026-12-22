@@ -516,10 +516,16 @@ type deleteMessage struct {
 	messageID int
 }
 
+type menuCommandSet struct {
+	chatID   int64
+	commands []models.BotCommand
+}
+
 type fakeMessenger struct {
 	messages []sentMessage
 	edits    []editMessage
 	deletes  []deleteMessage
+	menus    []menuCommandSet
 	err      error
 	sendErr  error
 	mediaErr error
@@ -603,6 +609,16 @@ func (f *fakeMessenger) EditMessage(_ context.Context, chatID int64, messageID i
 
 func (f *fakeMessenger) DeleteMessage(_ context.Context, chatID int64, messageID int) error {
 	f.deletes = append(f.deletes, deleteMessage{chatID: chatID, messageID: messageID})
+	return nil
+}
+
+func (f *fakeMessenger) SetMyCommands(
+	_ context.Context,
+	chatID int64,
+	commands []models.BotCommand,
+) error {
+	copied := append([]models.BotCommand(nil), commands...)
+	f.menus = append(f.menus, menuCommandSet{chatID: chatID, commands: copied})
 	return nil
 }
 

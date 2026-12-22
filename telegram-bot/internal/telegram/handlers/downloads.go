@@ -48,7 +48,7 @@ func (h *Handler) Download(ctx context.Context, _ *bot.Bot, update *models.Updat
 	}
 
 	result := h.downloadScreen(ctx, message.From.ID, "open", "")
-	result.Keyboard = h.withSupportButton(result.Keyboard)
+	result.Keyboard = h.withSupportButton(ctx, message.From.ID, result.Keyboard)
 	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandDownload, result.Result)
 }
 
@@ -60,7 +60,7 @@ func (h *Handler) HandleDownloadCallback(
 	arg string,
 ) CallbackResult {
 	result := h.downloadScreen(ctx, userID, action, arg)
-	result.Keyboard = h.withSupportButton(result.Keyboard)
+	result.Keyboard = h.withSupportButton(ctx, userID, result.Keyboard)
 	return result
 }
 

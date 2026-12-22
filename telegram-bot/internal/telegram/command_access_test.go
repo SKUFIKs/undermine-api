@@ -22,6 +22,24 @@ type fakeCommandAccessProvider struct {
 	calls  int
 }
 
+type fakeCommandMenuSyncer struct {
+	calls    int
+	chatID   int64
+	userID   int64
+	disabled map[string]struct{}
+}
+
+func (f *fakeCommandMenuSyncer) SyncCommandMenuForPolicy(
+	_ context.Context,
+	chatID, userID int64,
+	disabled map[string]struct{},
+) {
+	f.calls++
+	f.chatID = chatID
+	f.userID = userID
+	f.disabled = disabled
+}
+
 func (f *fakeCommandAccessProvider) GetTelegramCommandAccess(
 	_ context.Context,
 	_ int64,
@@ -39,7 +57,7 @@ func TestCommandAccessGuardBlocksDisabledCommandsAndCachesPolicy(t *testing.T) {
 			DisabledCommands: []string{"download", "servers"},
 		},
 	}
-	wrapped := CommandAccessGuard(provider, discardLogger(), 30*time.Second)(func(
+	wrapped := CommandAccessGuard(provider, nil, discardLogger(), 30*time.Second)(func(
 		context.Context, *bot.Bot, *models.Update,
 	) {
 		t.Fatal("disabled command reached the handler")
@@ -59,7 +77,7 @@ func TestCommandAccessGuardAllowsEnabledAndSystemCommands(t *testing.T) {
 		access: &api.TelegramCommandAccess{Role: "user", DisabledCommands: []string{"download"}},
 	}
 	called := 0
-	wrapped := CommandAccessGuard(provider, discardLogger(), 30*time.Second)(func(
+	wrapped := CommandAccessGuard(provider, nil, discardLogger(), 30*time.Second)(func(
 		context.Context, *bot.Bot, *models.Update,
 	) {
 		called++
@@ -86,7 +104,7 @@ func TestCommandAccessGuardMapsAdminCallbacksToTheirCommands(t *testing.T) {
 		},
 	}
 	called := 0
-	wrapped := CommandAccessGuard(provider, discardLogger(), 30*time.Second)(func(
+	wrapped := CommandAccessGuard(provider, nil, discardLogger(), 30*time.Second)(func(
 		context.Context, *bot.Bot, *models.Update,
 	) {
 		called++
@@ -113,7 +131,7 @@ func TestCommandAccessGuardMapsApplicationCommandAndCallbacksToApply(t *testing.
 		},
 	}
 	called := 0
-	wrapped := CommandAccessGuard(provider, discardLogger(), 30*time.Second)(func(
+	wrapped := CommandAccessGuard(provider, nil, discardLogger(), 30*time.Second)(func(
 		context.Context, *bot.Bot, *models.Update,
 	) {
 		called++
@@ -138,7 +156,7 @@ func TestCommandAccessGuardAllowsAppCallbacksWhenSurveyRemainsEnabled(t *testing
 		},
 	}
 	called := 0
-	wrapped := CommandAccessGuard(provider, discardLogger(), 30*time.Second)(func(
+	wrapped := CommandAccessGuard(provider, nil, discardLogger(), 30*time.Second)(func(
 		context.Context, *bot.Bot, *models.Update,
 	) {
 		called++
@@ -161,7 +179,7 @@ func TestCommandAccessGuardFallsBackWhenPolicyLookupFails(t *testing.T) {
 
 	provider := &fakeCommandAccessProvider{err: errors.New("api unavailable")}
 	called := 0
-	wrapped := CommandAccessGuard(provider, discardLogger(), 30*time.Second)(func(
+	wrapped := CommandAccessGuard(provider, nil, discardLogger(), 30*time.Second)(func(
 		context.Context, *bot.Bot, *models.Update,
 	) {
 		called++
@@ -201,7 +219,7 @@ func TestCommandAccessGuardSendsDenialFeedback(t *testing.T) {
 	provider := &fakeCommandAccessProvider{
 		access: &api.TelegramCommandAccess{Role: "user", DisabledCommands: []string{"download"}},
 	}
-	wrapped := CommandAccessGuard(provider, discardLogger(), 30*time.Second)(func(
+	wrapped := CommandAccessGuard(provider, nil, discardLogger(), 30*time.Second)(func(
 		context.Context, *bot.Bot, *models.Update,
 	) {
 		t.Fatal("disabled command reached the handler")
@@ -210,5 +228,30 @@ func TestCommandAccessGuardSendsDenialFeedback(t *testing.T) {
 
 	if got, _ := sent.Load().(string); got != commandAccessDeniedText {
 		t.Fatalf("denial text = %q, want %q", got, commandAccessDeniedText)
+	}
+}
+
+func TestCommandAccessGuardSyncsPrivateMenuBeforeHandling(t *testing.T) {
+	t.Parallel()
+
+	provider := &fakeCommandAccessProvider{
+		access: &api.TelegramCommandAccess{
+			Role:             "user",
+			DisabledCommands: []string{"download"},
+		},
+	}
+	syncer := &fakeCommandMenuSyncer{}
+	wrapped := CommandAccessGuard(provider, syncer, discardLogger(), 30*time.Second)(func(
+		context.Context, *bot.Bot, *models.Update,
+	) {
+		t.Fatal("disabled command reached the handler")
+	})
+
+	wrapped(context.Background(), nil, privateUpdate("/download"))
+	if syncer.calls != 1 || syncer.chatID != 42 || syncer.userID != 123 {
+		t.Fatalf("menu sync call = %+v", syncer)
+	}
+	if _, blocked := syncer.disabled["download"]; !blocked {
+		t.Fatalf("menu sync disabled set = %+v", syncer.disabled)
 	}
 }

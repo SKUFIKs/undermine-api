@@ -57,10 +57,11 @@ func (h *Handler) applicationEntryVisibility(
 	userID int64,
 ) (showRecruitment, showSurvey bool) {
 	availability := h.ApplicationAvailability(ctx)
+	disabled, _ := h.commandDisabledSet(ctx, userID)
 	showRecruitment = availability.HasRecruitment &&
-		h.commandAllowed(ctx, userID, commandApply)
+		commandAllowedWithDisabled(disabled, commandApply)
 	showSurvey = availability.HasSurvey &&
-		h.commandAllowed(ctx, userID, commandSurvey)
+		commandAllowedWithDisabled(disabled, commandSurvey)
 	return showRecruitment, showSurvey
 }
 
@@ -132,7 +133,7 @@ func (h *Handler) startApplyDeepLinkResult(ctx context.Context, userID int64, pa
 	if details == nil {
 		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 	}
-	return h.applicationCampaignCard(details)
+	return h.applicationCampaignCard(ctx, userID, details)
 }
 
 // Apply handles the private /apply command.
@@ -226,7 +227,7 @@ func (h *Handler) HandleApplicationCallback(
 			return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 		}
 		h.observeApplication("open", "success")
-		return h.applicationCampaignCard(campaign)
+		return h.applicationCampaignCard(ctx, userID, campaign)
 
 	case "start":
 		campaignID, ok := parseAdminID(arg)
@@ -316,7 +317,7 @@ func (h *Handler) startApplicationFlow(
 		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 	}
 	if !campaign.Availability.CanApply {
-		card := h.applicationCampaignCard(campaign)
+		card := h.applicationCampaignCard(ctx, userID, campaign)
 		card.AnswerText = applicationBlockedMessage(campaign.Availability)
 		card.Result = applicationBlockedResult(campaign.Availability)
 		h.observeApplication("start", card.Result)
@@ -401,7 +402,7 @@ func (h *Handler) applicationListScreen(
 		if details == nil {
 			return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 		}
-		return h.applicationCampaignCard(details)
+		return h.applicationCampaignCard(ctx, userID, details)
 	}
 
 	var rows [][]models.InlineKeyboardButton
@@ -439,6 +440,8 @@ func (h *Handler) applicationListScreen(
 }
 
 func (h *Handler) applicationCampaignCard(
+	ctx context.Context,
+	userID int64,
 	campaign *api.TelegramApplicationCampaignResponse,
 ) CallbackResult {
 	if campaign == nil {
@@ -512,7 +515,8 @@ func (h *Handler) applicationCampaignCard(
 	}
 	if availability.CurrentApplication != nil &&
 		availability.CurrentApplication.Status == "approved" &&
-		availability.GrantsAccess {
+		availability.GrantsAccess &&
+		h.commandAllowed(ctx, userID, commandDownload) {
 		rows = append(rows, []models.InlineKeyboardButton{
 			callbackButton(downloadButtonLabel, "dl:open"),
 		})

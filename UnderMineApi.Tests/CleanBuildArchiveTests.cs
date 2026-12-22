@@ -240,6 +240,103 @@ public sealed class CleanBuildArchiveTests : IDisposable
     }
 
     [Fact]
+    public async Task GenerateAsync_WhenS3KeyIsMissing_UsesCanonicalBuildKey()
+    {
+        foreach (var file in _build.Files)
+            file.S3Key = null;
+        await _context.SaveChangesAsync();
+
+        foreach (var path in new[] { "mods/mod.jar", "config/settings.toml", "options.txt" })
+        {
+            _s3.AddSource(
+                $"builds/{_build.BuildId}/{path}",
+                File.ReadAllBytes(BuildFilePath(_build.BuildId, path)));
+        }
+        Directory.Delete(Path.Combine(_buildRoot, _build.BuildId), recursive: true);
+
+        var result = await _service.GenerateAsync(_server.Id);
+
+        Assert.Equal("ready", result.Status);
+        Assert.Equal(3, result.FileCount);
+        Assert.Equal(3, _s3.DownloadCount);
+        Assert.All(
+            _s3.DownloadedKeys,
+            key => Assert.StartsWith($"builds/{_build.BuildId}/", key));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_WhenStoredS3KeyIsWrong_FallsBackToCanonicalBuildKey()
+    {
+        var broken = await _context.BuildFiles.SingleAsync(f => f.Path == "mods/mod.jar");
+        broken.S3Key = "builds/legacy-broken/mods/mod.jar";
+        await _context.SaveChangesAsync();
+
+        foreach (var path in new[] { "mods/mod.jar", "config/settings.toml", "options.txt" })
+        {
+            _s3.AddSource(
+                $"builds/{_build.BuildId}/{path}",
+                File.ReadAllBytes(BuildFilePath(_build.BuildId, path)));
+        }
+        Directory.Delete(Path.Combine(_buildRoot, _build.BuildId), recursive: true);
+
+        var result = await _service.GenerateAsync(_server.Id);
+
+        Assert.Equal("ready", result.Status);
+        Assert.Contains("builds/legacy-broken/mods/mod.jar", _s3.DownloadAttempts);
+        Assert.Contains($"builds/{_build.BuildId}/mods/mod.jar", _s3.DownloadAttempts);
+    }
+
+    [Fact]
+    public async Task GetActiveAsync_FallsBackToBuildIdFromCachedManifest()
+    {
+        var manifestServer = new ServerManifest
+        {
+            ServerName = "Manifest fallback",
+            AppVersion = "1.21.1",
+            LoaderType = "neoforge",
+            IpAddress = "127.0.0.5",
+            IsActive = true,
+            BuildId = null,
+            BuildManifest = $"{{\"BuildId\":\"{_build.BuildId}\"}}",
+            Config = new ServerConfigDetails { TypeVersion = "99.9.9" }
+        };
+        _context.ServerManifests.Add(manifestServer);
+        await _context.SaveChangesAsync();
+
+        var described = await _service.GetActiveAsync(manifestServer.Id);
+        Assert.NotNull(described);
+        Assert.Equal(_build.BuildId, described!.BuildId);
+        Assert.Equal("missing", described.Status);
+
+        var generated = await _service.GenerateAsync(manifestServer.Id);
+        Assert.Equal("ready", generated.Status);
+        Assert.Equal(_build.BuildId, generated.BuildId);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_WithEmptyServerLoaderVersion_UsesSingleMatchingBuild()
+    {
+        var emptyLoaderServer = new ServerManifest
+        {
+            ServerName = "Empty loader version",
+            AppVersion = "1.21.1",
+            LoaderType = "neoforge",
+            IpAddress = "127.0.0.6",
+            IsActive = true,
+            BuildId = null,
+            BuildManifest = null,
+            Config = new ServerConfigDetails { TypeVersion = string.Empty }
+        };
+        _context.ServerManifests.Add(emptyLoaderServer);
+        await _context.SaveChangesAsync();
+
+        var generated = await _service.GenerateAsync(emptyLoaderServer.Id);
+
+        Assert.Equal("ready", generated.Status);
+        Assert.Equal(_build.BuildId, generated.BuildId);
+    }
+
+    [Fact]
     public async Task GetActiveAsync_ResolvesAutoBuildAndIgnoresInactiveServers()
     {
         var autoServer = new ServerManifest
@@ -478,6 +575,7 @@ public sealed class CleanBuildArchiveTests : IDisposable
 
         public Dictionary<string, StoredObject> Objects { get; } = new(StringComparer.Ordinal);
         public List<string> DownloadedKeys { get; } = new();
+        public List<string> DownloadAttempts { get; } = new();
         public int UploadCount { get; private set; }
         public int DownloadCount { get; private set; }
 
@@ -534,6 +632,7 @@ public sealed class CleanBuildArchiveTests : IDisposable
             string localPath,
             CancellationToken ct = default)
         {
+            DownloadAttempts.Add(s3Key);
             if (!Objects.TryGetValue(s3Key, out var stored))
                 throw new FileNotFoundException("Object not found", s3Key);
 

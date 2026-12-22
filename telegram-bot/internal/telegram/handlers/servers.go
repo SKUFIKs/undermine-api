@@ -39,7 +39,7 @@ func (h *Handler) Servers(ctx context.Context, _ *bot.Bot, update *models.Update
 		message.Chat.Type != models.ChatTypeSupergroup {
 		return
 	}
-	result := h.serversScreen(ctx, message.Chat.Type == models.ChatTypePrivate)
+	result := h.serversScreen(ctx, message.From.ID, message.Chat.Type == models.ChatTypePrivate)
 	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandServers, result.Result)
 	if result.Result == "success" {
 		h.syncGroupChatAfterServers(ctx, message)
@@ -138,10 +138,10 @@ func (h *Handler) handleServersCallback(
 			Result:     "cooldown",
 		}
 	}
-	return h.serversScreen(ctx, includeProfile)
+	return h.serversScreen(ctx, userID, includeProfile)
 }
 
-func (h *Handler) serversScreen(ctx context.Context, includeProfile bool) CallbackResult {
+func (h *Handler) serversScreen(ctx context.Context, userID int64, includeProfile bool) CallbackResult {
 	response, err := h.api.GetServers(ctx)
 	if err != nil {
 		h.logAPIError(ctx, commandServers, err)
@@ -154,7 +154,7 @@ func (h *Handler) serversScreen(ctx context.Context, includeProfile bool) Callba
 	buttons := []models.InlineKeyboardButton{
 		callbackButton("Обновить", "servers:refresh"),
 	}
-	if includeProfile {
+	if includeProfile && h.commandAllowed(ctx, userID, commandProfile) {
 		buttons = append(buttons, callbackButton("Профиль", "profile:open"))
 	}
 	keyboard := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{buttons}}

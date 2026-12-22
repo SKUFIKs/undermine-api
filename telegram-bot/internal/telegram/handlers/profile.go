@@ -31,7 +31,7 @@ func (h *Handler) Profile(ctx context.Context, _ *bot.Bot, update *models.Update
 		case isAPIErrorCode(err, "USER_NOT_FOUND"):
 			h.sendWithKeyboard(ctx, message.Chat.ID,
 				startUnlinkedMessage,
-				hUnlinkedKeyboard(), commandProfile, "user_error")
+				h.unlinkedKeyboard(ctx, message.From.ID), commandProfile, "user_error")
 		case isMaintenance(err):
 			h.send(ctx, message.Chat.ID, maintenanceMessage, commandProfile, "api_error")
 		default:
@@ -47,5 +47,5 @@ func (h *Handler) Profile(ctx context.Context, _ *bot.Bot, update *models.Update
 	}
 
 	h.sendWithKeyboard(ctx, message.Chat.ID, renderProfileText(profile, h.location()),
-		h.profileKeyboard(profile), commandProfile, "success")
+		h.profileKeyboard(ctx, message.From.ID, profile), commandProfile, "success")
 }

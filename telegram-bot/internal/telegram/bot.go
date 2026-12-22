@@ -24,14 +24,14 @@ import (
 
 // Service owns the long-polling Telegram bot.
 type Service struct {
-	bot            *bot.Bot
-	logger         *slog.Logger
-	token          string
-	botUsername    string
-	supportGroupID int64
-	handler        *handlers.Handler
-	commandsMu     sync.Mutex
-	commandsSig    string
+	bot             *bot.Bot
+	logger          *slog.Logger
+	token           string
+	botUsername     string
+	supportGroupID  int64
+	handler         *handlers.Handler
+	commandsMu      sync.Mutex
+	availabilitySig string
 }
 
 type chatSyncClient interface {
@@ -325,6 +325,33 @@ func (m *botMessenger) DeleteMessage(ctx context.Context, chatID int64, messageI
 	return nil
 }
 
+func (m *botMessenger) SetMyCommands(
+	ctx context.Context,
+	chatID int64,
+	commands []models.BotCommand,
+) error {
+	if m.bot == nil {
+		return errors.New("telegram bot is not initialized")
+	}
+	if len(commands) == 0 {
+		_, err := m.bot.DeleteMyCommands(ctx, &bot.DeleteMyCommandsParams{
+			Scope: &models.BotCommandScopeChat{ChatID: chatID},
+		})
+		if err != nil {
+			return wrapTelegramError("delete telegram commands", err, m.token)
+		}
+		return nil
+	}
+	_, err := m.bot.SetMyCommands(ctx, &bot.SetMyCommandsParams{
+		Commands: commands,
+		Scope:    &models.BotCommandScopeChat{ChatID: chatID},
+	})
+	if err != nil {
+		return wrapTelegramError("set telegram commands", err, m.token)
+	}
+	return nil
+}
+
 func (m *botMessenger) AnswerCallbackQuery(
 	ctx context.Context,
 	callbackID string,
@@ -410,7 +437,7 @@ func New(
 			Logging(logger),
 			ChatScopeGuard(logger, supportGroupID, selfBotID),
 			UserRateLimit(limiter, logger, metric),
-			CommandAccessGuard(api, logger, 30*time.Second),
+			CommandAccessGuard(api, handler, logger, 30*time.Second),
 		),
 		bot.WithAllowedUpdates(bot.AllowedUpdates{
 			models.AllowedUpdateMessage,
@@ -587,27 +614,35 @@ func (s *Service) applyMyCommands(ctx context.Context, onlyIfChanged bool) {
 	if s.handler != nil {
 		availability = s.handler.ApplicationAvailability(ctx)
 	}
-	commands := botCommands(s.supportGroupID, availability)
-	signature := commandSetSignature(commands)
+	availabilitySig := fmt.Sprintf(
+		"%t|%t|%t",
+		availability.HasRecruitment,
+		availability.HasSurvey,
+		availability.HasAny,
+	)
 	s.commandsMu.Lock()
-	changed := signature != s.commandsSig
-	s.commandsSig = signature
+	previousAvailabilitySig := s.availabilitySig
+	s.availabilitySig = availabilitySig
 	s.commandsMu.Unlock()
-	if onlyIfChanged && !changed {
-		return
-	}
-
-	_, err := s.bot.SetMyCommands(ctx, &bot.SetMyCommandsParams{
-		Commands: commands,
-		Scope:    &models.BotCommandScopeDefault{},
-	})
-	if err != nil {
-		s.logger.WarnContext(ctx, "failed to register telegram commands",
-			"error", redactToken(err.Error(), s.token))
-	}
 
 	if onlyIfChanged {
+		if s.handler != nil &&
+			previousAvailabilitySig != "" &&
+			previousAvailabilitySig != availabilitySig {
+			s.handler.RefreshKnownCommandMenus(ctx)
+		}
 		return
+	}
+
+	// The default scope has no user-specific role or permission context. Private chats
+	// receive a personal menu through BotCommandScopeChat, so clear the fallback to
+	// avoid exposing commands a user cannot execute.
+	_, err := s.bot.DeleteMyCommands(ctx, &bot.DeleteMyCommandsParams{
+		Scope: &models.BotCommandScopeDefault{},
+	})
+	if err != nil {
+		s.logger.WarnContext(ctx, "failed to clear default telegram commands",
+			"error", redactToken(err.Error(), s.token))
 	}
 
 	_, err = s.bot.SetMyCommands(ctx, &bot.SetMyCommandsParams{
@@ -617,6 +652,9 @@ func (s *Service) applyMyCommands(ctx context.Context, onlyIfChanged bool) {
 	if err != nil {
 		s.logger.WarnContext(ctx, "failed to register group telegram commands",
 			"error", redactToken(err.Error(), s.token))
+	}
+	if s.handler != nil {
+		s.handler.RefreshKnownCommandMenus(ctx)
 	}
 }
 
@@ -650,15 +688,6 @@ func botCommands(
 		models.BotCommand{Command: "help", Description: "Справка по командам"},
 	)
 	return commands
-}
-
-func commandSetSignature(commands []models.BotCommand) string {
-	var builder strings.Builder
-	for _, command := range commands {
-		builder.WriteString(command.Command)
-		builder.WriteByte(0)
-	}
-	return builder.String()
 }
 
 func groupBotCommands() []models.BotCommand {

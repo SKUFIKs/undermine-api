@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using UnderMineApi.Data;
 using UnderMineApi.Domain.Entities;
@@ -104,11 +105,13 @@ public sealed class CleanBuildArchiveService
         bool force = false,
         CancellationToken ct = default)
     {
+        _logger.LogInformation(
+            "Clean archive generation requested for server {ServerId} (force={Force})",
+            serverId,
+            force);
+
         var server = await LoadActiveServerAsync(serverId, ct)
-            ?? throw new CleanBuildArchiveException(
-                StatusCodes.Status404NotFound,
-                "SERVER_NOT_FOUND",
-                "Active server not found.");
+            ?? throw RecordMissingServer(serverId);
 
         // Serialize packaging per server in this process. The upload is idempotent and uses an
         // immutable key, so a second replica racing with this one cannot corrupt the archive.
@@ -116,9 +119,22 @@ public sealed class CleanBuildArchiveService
         await gate.WaitAsync(ct);
         try
         {
+            _logger.LogInformation(
+                "Clean archive generation started for server {ServerId} ({ServerName}, active={Active})",
+                server.Id,
+                LogSanitizer.Clean(server.ServerName),
+                server.IsActive);
+
             var (build, files) = await ResolveBuildAsync(server, ct);
             if (build == null)
             {
+                _logger.LogWarning(
+                    "Clean archive generation failed for server {ServerId}: no completed build resolved (serverBuildId={ServerBuildId}, mc={McVersion}, loader={LoaderType}, loaderVersion={LoaderVersion})",
+                    server.Id,
+                    LogSanitizer.Clean(server.BuildId ?? "auto"),
+                    LogSanitizer.Clean(server.AppVersion),
+                    LogSanitizer.Clean(server.LoaderType),
+                    LogSanitizer.Clean(server.Config?.TypeVersion ?? string.Empty));
                 throw new CleanBuildArchiveException(
                     StatusCodes.Status409Conflict,
                     "CLEAN_ARCHIVE_NO_BUILD",
@@ -128,6 +144,11 @@ public sealed class CleanBuildArchiveService
             var plan = BuildPlan(files);
             if (plan.Count == 0)
             {
+                _logger.LogWarning(
+                    "Clean archive generation failed for server {ServerId}, build {BuildId}: {FileCount} build file records, but none are distributable",
+                    server.Id,
+                    build.BuildId,
+                    files.Count);
                 throw new CleanBuildArchiveException(
                     StatusCodes.Status409Conflict,
                     "CLEAN_ARCHIVE_EMPTY",
@@ -137,12 +158,29 @@ public sealed class CleanBuildArchiveService
             var fingerprint = ComputeFingerprint(build.BuildId, plan);
             var fileName = BuildFileName(server, build);
             var s3Key = BuildStorageKey(build.BuildId, server.Id, fingerprint, fileName);
+            _logger.LogInformation(
+                "Clean archive plan for server {ServerId}, build {BuildId}: {IncludedFiles}/{SourceFiles} files, {UncompressedBytes} bytes, fingerprint={Fingerprint}, targetKey={S3Key}",
+                server.Id,
+                build.BuildId,
+                plan.Count,
+                files.Count,
+                plan.Sum(item => item.File.Size),
+                fingerprint,
+                s3Key);
 
             if (!force)
             {
                 var existing = await _s3.GetObjectMetadataAsync(s3Key, ct);
                 if (existing is { Size: > 0 })
+                {
+                    _logger.LogInformation(
+                        "Clean archive already exists for server {ServerId}, build {BuildId}: {S3Key} ({Bytes} bytes); reusing",
+                        server.Id,
+                        build.BuildId,
+                        s3Key,
+                        existing.Size);
                     return BuildReadyDto(server, build, plan, fileName, s3Key, existing);
+                }
             }
 
             // Remember older versions before uploading the new one. Deleting only this
@@ -156,21 +194,34 @@ public sealed class CleanBuildArchiveService
                 (sizeBytes, sha256) = await CreateAndUploadArchiveAsync(
                     server, build, plan, fileName, s3Key, ct);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
+                _logger.LogWarning(
+                    ex,
+                    "Clean archive generation cancelled for server {ServerId} (build {BuildId})",
+                    server.Id,
+                    build.BuildId);
                 throw;
             }
-            catch (CleanBuildArchiveException)
+            catch (CleanBuildArchiveException ex)
             {
+                _logger.LogWarning(
+                    ex,
+                    "Clean archive generation failed for server {ServerId} (build {BuildId}, code={ErrorCode}, status={StatusCode})",
+                    server.Id,
+                    build.BuildId,
+                    ex.ErrorCode,
+                    ex.StatusCode);
                 throw;
             }
             catch (Exception ex)
             {
                 _logger.LogError(
                     ex,
-                    "Failed to generate clean archive for server {ServerId} (build {BuildId})",
+                    "Unexpected error generating clean archive for server {ServerId} (build {BuildId}, targetKey={S3Key})",
                     server.Id,
-                    build.BuildId);
+                    build.BuildId,
+                    s3Key);
 
                 throw new CleanBuildArchiveException(
                     StatusCodes.Status503ServiceUnavailable,
@@ -181,11 +232,13 @@ public sealed class CleanBuildArchiveService
             await DeleteOldArchiveKeysAsync(oldKeys, server.Id, build.BuildId, ct);
 
             _logger.LogInformation(
-                "Generated clean archive for server {ServerId} from build {BuildId}: {Files} files, {Bytes} bytes (force={Force})",
+                "Generated clean archive for server {ServerId} from build {BuildId}: {Files} files, {Bytes} bytes, sha256={Sha256}, key={S3Key} (force={Force})",
                 server.Id,
                 build.BuildId,
                 plan.Count,
                 sizeBytes,
+                sha256,
+                s3Key,
                 force);
 
             return new CleanBuildArchiveAdminDto
@@ -211,6 +264,17 @@ public sealed class CleanBuildArchiveService
         {
             gate.Release();
         }
+    }
+
+    private CleanBuildArchiveException RecordMissingServer(long serverId)
+    {
+        _logger.LogWarning(
+            "Clean archive generation failed: active server {ServerId} was not found",
+            serverId);
+        return new CleanBuildArchiveException(
+            StatusCodes.Status404NotFound,
+            "SERVER_NOT_FOUND",
+            "Active server not found.");
     }
 
     private async Task<List<string>> ListOldArchiveKeysAsync(
@@ -395,10 +459,38 @@ public sealed class CleanBuildArchiveService
                 server.LoaderType,
                 server.Config?.TypeVersion,
                 ct);
+            if (build == null)
+            {
+                _logger.LogWarning(
+                    "No exact auto-matched build for server {ServerId} (mc={McVersion}, loader={LoaderType}, loaderVersion={LoaderVersion}); attempting cached manifest and safe fallback resolution",
+                    server.Id,
+                    LogSanitizer.Clean(server.AppVersion),
+                    LogSanitizer.Clean(server.LoaderType),
+                    LogSanitizer.Clean(server.Config?.TypeVersion ?? string.Empty));
+                build = await ResolveBuildFromCachedManifestAsync(server, ct);
+                if (build == null &&
+                    string.IsNullOrWhiteSpace(server.Config?.TypeVersion))
+                {
+                    build = await FindSingleMatchingBuildAsync(server, ct);
+                }
+            }
         }
         else if (server.BuildId.Length > 0)
         {
             build = await _buildLink.FindByIdAsync(server.BuildId, ct);
+            if (build == null)
+            {
+                _logger.LogWarning(
+                    "Pinned build {BuildId} for server {ServerId} was not found, is not completed, or has no manifest",
+                    LogSanitizer.Clean(server.BuildId),
+                    server.Id);
+            }
+        }
+        else
+        {
+            _logger.LogInformation(
+                "Server {ServerId} is explicitly configured with no linked build (build_id is empty)",
+                server.Id);
         }
 
         if (build == null || string.IsNullOrWhiteSpace(build.BuildId))
@@ -409,7 +501,109 @@ public sealed class CleanBuildArchiveService
             .Where(f => f.BuildInstanceId == build.Id)
             .ToListAsync(ct);
 
+        _logger.LogInformation(
+            "Resolved build {BuildId} for clean archive of server {ServerId}: {FileCount} file records",
+            build.BuildId,
+            server.Id,
+            files.Count);
+
         return (build, files);
+    }
+
+    private async Task<BuildInstance?> ResolveBuildFromCachedManifestAsync(
+        ServerManifest server,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(server.BuildManifest))
+            return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(server.BuildManifest);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, "buildId", StringComparison.OrdinalIgnoreCase) ||
+                    property.Value.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                var buildId = property.Value.GetString();
+                if (string.IsNullOrWhiteSpace(buildId))
+                    return null;
+
+                var build = await _buildLink.FindByIdAsync(buildId, ct);
+                if (build == null)
+                {
+                    _logger.LogWarning(
+                        "Cached manifest for server {ServerId} references unavailable build {BuildId}",
+                        server.Id,
+                        LogSanitizer.Clean(buildId));
+                    return null;
+                }
+
+                _logger.LogWarning(
+                    "Resolved build {BuildId} for server {ServerId} from cached server manifest",
+                    build.BuildId,
+                    server.Id);
+                return build;
+            }
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not parse cached build manifest for server {ServerId}",
+                server.Id);
+        }
+
+        return null;
+    }
+
+    private async Task<BuildInstance?> FindSingleMatchingBuildAsync(
+        ServerManifest server,
+        CancellationToken ct)
+    {
+        var mc = (server.AppVersion ?? string.Empty).Trim().ToLowerInvariant();
+        var loader = (server.LoaderType ?? string.Empty).Trim().ToLowerInvariant();
+        if (mc.Length == 0 || loader.Length == 0)
+            return null;
+
+        var candidates = await _context.BuildInstances
+            .AsNoTracking()
+            .Where(b =>
+                b.Status == BuildLinkService.CompletedStatus &&
+                b.ManifestJson != null &&
+                b.McVersion.ToLower() == mc &&
+                b.LoaderType.ToLower() == loader)
+            .OrderByDescending(b => b.CompletedAt ?? b.CreatedAt)
+            .ThenByDescending(b => b.Id)
+            .Take(2)
+            .ToListAsync(ct);
+
+        if (candidates.Count == 1)
+        {
+            _logger.LogWarning(
+                "Using the only completed build {BuildId} matching MC {McVersion} and loader {LoaderType} for server {ServerId}; server loader version is empty",
+                candidates[0].BuildId,
+                LogSanitizer.Clean(server.AppVersion),
+                LogSanitizer.Clean(server.LoaderType),
+                server.Id);
+            return candidates[0];
+        }
+
+        if (candidates.Count > 1)
+        {
+            _logger.LogWarning(
+                "Cannot choose between {Count}+ completed builds matching server {ServerId} because the server loader version is empty",
+                candidates.Count,
+                server.Id);
+        }
+
+        return null;
     }
 
     private async Task<(long SizeBytes, string Sha256)> CreateAndUploadArchiveAsync(
@@ -427,6 +621,12 @@ public sealed class CleanBuildArchiveService
             buildRoot,
             ".clean-archive-tmp",
             Guid.NewGuid().ToString("N"));
+        _logger.LogInformation(
+            "Preparing clean archive temp directory for build {BuildId}, server {ServerId}: {TempRoot} (Build:RootPath={BuildRoot})",
+            build.BuildId,
+            server.Id,
+            tempRoot,
+            buildRoot);
         Directory.CreateDirectory(tempRoot);
 
         var zipPath = Path.Combine(tempRoot, fileName);
@@ -435,7 +635,18 @@ public sealed class CleanBuildArchiveService
             await WriteZipAsync(zipPath, build, plan, tempRoot, ct);
 
             var info = new FileInfo(zipPath);
+            _logger.LogInformation(
+                "Clean archive ZIP assembled for build {BuildId}: {ZipPath} ({Bytes} bytes); calculating SHA-256",
+                build.BuildId,
+                zipPath,
+                info.Length);
             var sha256 = await ComputeSha256Async(zipPath, ct);
+            _logger.LogInformation(
+                "Uploading clean archive for build {BuildId} to S3 key {S3Key}: {Bytes} bytes, sha256={Sha256}",
+                build.BuildId,
+                s3Key,
+                info.Length,
+                sha256);
             await _s3.UploadFileAsync(zipPath, s3Key, sha256, ct);
             return (info.Length, sha256);
         }
@@ -456,6 +667,16 @@ public sealed class CleanBuildArchiveService
         var buildDir = Path.Combine(buildRoot, build.BuildId);
         var localRootExists = Directory.Exists(buildDir);
         var entryTime = NormalizeZipTimestamp(build.UpdatedAt);
+        var localFileCount = 0;
+        var s3FileCount = 0;
+        long uncompressedBytes = 0;
+
+        _logger.LogInformation(
+            "Writing clean archive ZIP for build {BuildId}: {Files} planned files, localBuildDir={BuildDir}, localDirExists={LocalDirExists}",
+            build.BuildId,
+            plan.Count,
+            buildDir,
+            localRootExists);
 
         await using var zipStream = new FileStream(
             zipPath,
@@ -488,16 +709,20 @@ public sealed class CleanBuildArchiveService
 
             if (localPath != null)
             {
+                localFileCount++;
+                uncompressedBytes += new FileInfo(localPath).Length;
                 await WriteEntryAsync(archive, item.Path, localPath, entryTime, ct);
                 continue;
             }
 
-            if (string.IsNullOrWhiteSpace(item.File.S3Key))
+            var sourceKeys = BuildS3KeyCandidates(build, item);
+            if (sourceKeys.Count == 0)
             {
                 _logger.LogWarning(
-                    "Cannot archive {Path} from build {BuildId}: local file and S3 key are both unavailable",
+                    "Cannot archive {Path} from build {BuildId}: local file is missing (localDirExists={LocalDirExists}) and no S3 source key is available",
                     item.Path,
-                    build.BuildId);
+                    build.BuildId,
+                    localRootExists);
                 throw new CleanBuildArchiveException(
                     StatusCodes.Status409Conflict,
                     "BUILD_FILES_UNAVAILABLE",
@@ -505,10 +730,58 @@ public sealed class CleanBuildArchiveService
             }
 
             var tempSource = Path.Combine(tempRoot, "sources", $"{index:D5}.bin");
+            Exception? lastDownloadError = null;
+            var downloaded = false;
+            foreach (var sourceKey in sourceKeys)
+            {
+                try
+                {
+                    await _s3.DownloadFileAsync(sourceKey, tempSource, ct);
+                    downloaded = true;
+                    _logger.LogInformation(
+                        "Fetched {Path} from S3 for clean archive of build {BuildId} using key {S3Key}",
+                        item.Path,
+                        build.BuildId,
+                        sourceKey);
+                    break;
+                }
+                catch (OperationCanceledException)
+                {
+                    TryDeleteFile(tempSource);
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastDownloadError = ex;
+                    TryDeleteFile(tempSource);
+                    _logger.LogWarning(
+                        ex,
+                        "Failed to fetch {Path} from S3 for clean archive of build {BuildId} using key {S3Key}",
+                        item.Path,
+                        build.BuildId,
+                        sourceKey);
+                }
+            }
+
+            if (!downloaded)
+            {
+                _logger.LogError(
+                    lastDownloadError,
+                    "Cannot archive {Path} from build {BuildId}: all S3 source keys failed ({S3Keys})",
+                    item.Path,
+                    build.BuildId,
+                    string.Join(", ", sourceKeys));
+                throw new CleanBuildArchiveException(
+                    StatusCodes.Status409Conflict,
+                    "BUILD_FILES_UNAVAILABLE",
+                    "One or more build files are unavailable for the archive.");
+            }
+
             try
             {
-                await _s3.DownloadFileAsync(item.File.S3Key, tempSource, ct);
                 await WriteEntryAsync(archive, item.Path, tempSource, entryTime, ct);
+                s3FileCount++;
+                uncompressedBytes += new FileInfo(tempSource).Length;
             }
             catch (CleanBuildArchiveException)
             {
@@ -522,7 +795,7 @@ public sealed class CleanBuildArchiveService
             {
                 _logger.LogWarning(
                     ex,
-                    "Failed to fetch {Path} from S3 for clean archive of build {BuildId}",
+                    "Failed to write {Path} to clean archive ZIP for build {BuildId}",
                     item.Path,
                     build.BuildId);
                 throw new CleanBuildArchiveException(
@@ -535,6 +808,43 @@ public sealed class CleanBuildArchiveService
                 TryDeleteFile(tempSource);
             }
         }
+
+        _logger.LogInformation(
+            "Clean archive ZIP written for build {BuildId}: {Files} entries ({LocalFiles} local, {S3Files} from S3), {UncompressedBytes} uncompressed bytes, zip={ZipPath}",
+            build.BuildId,
+            plan.Count,
+            localFileCount,
+            s3FileCount,
+            uncompressedBytes,
+            zipPath);
+    }
+
+    private static List<string> BuildS3KeyCandidates(
+        BuildInstance build,
+        CleanArchiveSourceFile item)
+    {
+        var keys = new List<string>(2);
+
+        void Add(string? key)
+        {
+            var normalized = key?.Trim();
+            if (string.IsNullOrWhiteSpace(normalized))
+                return;
+            if (!keys.Contains(normalized, StringComparer.Ordinal))
+                keys.Add(normalized);
+        }
+
+        Add(item.File.S3Key);
+        try
+        {
+            Add(BuildPathSafety.ToS3Key(build.BuildId, item.Path));
+        }
+        catch (BuildPathException)
+        {
+            // BuildPlan already validated the path; keep the DB key as a last resort.
+        }
+
+        return keys;
     }
 
     private static async Task WriteEntryAsync(
@@ -565,7 +875,12 @@ public sealed class CleanBuildArchiveService
 
     private static DateTimeOffset NormalizeZipTimestamp(DateTime value)
     {
-        var utc = value.Kind == DateTimeKind.Utc ? value : value.ToUniversalTime();
+        var utc = value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Unspecified => DateTime.SpecifyKind(value, DateTimeKind.Utc),
+            _ => value.ToUniversalTime()
+        };
         if (utc.Year < 1980)
             return new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
         if (utc.Year > 2107)
