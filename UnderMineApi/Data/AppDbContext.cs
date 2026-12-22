@@ -544,6 +544,7 @@ namespace UnderMineApi.Data
                 entity.Property(e => e.Status).HasMaxLength(16).IsRequired().HasDefaultValue(ApplicationCampaignStatuses.Draft);
                 entity.Property(e => e.Kind).HasMaxLength(16).IsRequired().HasDefaultValue(ApplicationCampaignKinds.Recruitment);
                 entity.Property(e => e.GrantsAccess).HasDefaultValue(false);
+                entity.Property(e => e.PermissionsJson).HasColumnType("text");
                 entity.Property(e => e.RequireLinkedAccount).HasDefaultValue(false);
                 entity.Property(e => e.AllowResubmitAfterReject).HasDefaultValue(false);
                 entity.Property(e => e.ResubmitCooldownHours).HasDefaultValue(0);
@@ -664,6 +665,7 @@ namespace UnderMineApi.Data
 
                 entity.HasKey(e => e.Id);
                 entity.Property(e => e.SourceType).HasMaxLength(16).IsRequired().HasDefaultValue(AccessGrantSourceTypes.Manual);
+                entity.Property(e => e.PermissionsJson).HasColumnType("text");
                 entity.Property(e => e.GrantedBy).HasMaxLength(100).IsRequired();
                 entity.Property(e => e.Reason).HasMaxLength(1000);
                 entity.Property(e => e.CreatedAt).IsRequired();

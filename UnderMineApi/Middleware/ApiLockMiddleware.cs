@@ -75,6 +75,17 @@ namespace UnderMineApi.Middleware
                 return;
             }
 
+            // The bot refreshes its command menu from this read-only availability snapshot
+            // even while the public API is under maintenance.
+            if (string.Equals(
+                    requestPath,
+                    "/api/internal/v1/telegram/applications/availability",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context);
+                return;
+            }
+
             // Chat membership sync is metadata-only and may happen whenever the bot is added
             // or removed from a group/channel, including while the public API is in maintenance.
             if (string.Equals(requestPath, "/api/internal/v1/telegram/chats/sync", StringComparison.OrdinalIgnoreCase))

@@ -71,6 +71,10 @@ type groupChatSyncAPI interface {
 	SyncChat(ctx context.Context, request api.TelegramKnownChatSyncRequest) (*api.TelegramKnownChat, error)
 }
 
+type applicationAvailabilityAPI interface {
+	GetApplicationAvailability(ctx context.Context) (*api.ApplicationAvailability, error)
+}
+
 // Messenger sends HTML-formatted text/media to Telegram chats and edits messages.
 type Messenger interface {
 	SendMessage(ctx context.Context, chatID int64, text string) error
@@ -135,6 +139,11 @@ type Handler struct {
 	chatSyncDebounce time.Duration
 	chatSyncMu       sync.Mutex
 	chatSyncSeen     map[int64]time.Time
+
+	availabilityTTL time.Duration
+	availabilityMu  sync.Mutex
+	availability    api.ApplicationAvailability
+	availabilityAt  time.Time
 }
 
 // New builds a Handler. A nil logger falls back to slog.Default.
@@ -163,6 +172,7 @@ func New(
 		applicationFSMTTL:      20 * time.Minute,
 		chatSyncDebounce:       10 * time.Minute,
 		chatSyncSeen:           make(map[int64]time.Time),
+		availabilityTTL:        60 * time.Second,
 	}
 	h.adminFSM = newAdminFSMStore(h.adminFSMTTL, h.observeAdminFSMActive)
 	h.applicationFSM = newApplicationFSMStore(
@@ -292,4 +302,36 @@ func (h *Handler) observeFSMActive(count int) {
 	if h.observer != nil {
 		h.observer.SetFSMActive(count)
 	}
+}
+
+// ApplicationAvailability returns a short-lived global snapshot of active campaign kinds.
+// The last successful response is kept on API failures so menus never flicker unexpectedly.
+func (h *Handler) ApplicationAvailability(ctx context.Context) api.ApplicationAvailability {
+	if h == nil {
+		return api.ApplicationAvailability{}
+	}
+	now := h.now()
+	h.availabilityMu.Lock()
+	defer h.availabilityMu.Unlock()
+	if !h.availabilityAt.IsZero() && now.Sub(h.availabilityAt) < h.availabilityTTL {
+		return h.availability
+	}
+	client, ok := h.api.(applicationAvailabilityAPI)
+	if !ok {
+		return h.availability
+	}
+	requestCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	availability, err := client.GetApplicationAvailability(requestCtx)
+	if err != nil {
+		if h.logger != nil {
+			h.logger.WarnContext(ctx, "failed to refresh application availability", "error", err)
+		}
+		return h.availability
+	}
+	if availability != nil {
+		h.availability = *availability
+		h.availabilityAt = now
+	}
+	return h.availability
 }

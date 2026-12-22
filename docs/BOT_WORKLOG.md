@@ -107,6 +107,7 @@ Status: implemented in `telegram-bot/`; `UnderMineApi/` unchanged after R1.1.
 
 - `cd telegram-bot && go vet ./...` — passed.
 - `cd telegram-bot && go test -v -race ./...` — all packages passed.
+
 - `.\run-tests.ps1 -NoRestore` — API contract suite unchanged/passed after R1.1.
 
 ## 2026-12-18 — R3: polish pass (bot UX, announcements and admin builder)
@@ -218,6 +219,43 @@ Status: implemented in `telegram-bot/`; `UnderMineApi/` unchanged after R1.1.
 ### Verification
 
 - `.\run-tests.ps1 -NoRestore` — passed (394 API tests).
+- `dotnet ef migrations has-pending-model-changes --project UnderMineApi --startup-project UnderMineApi --no-build` — no pending model changes.
+- `node --check UnderMineApi/wwwroot/admin/app.js` — passed.
+- `cd telegram-bot && go vet ./...` — passed.
+- `cd telegram-bot && go test -v -race ./...` — all packages passed.
+
+## 2026-12-22 — Recruitment/survey UX, user permissions and dynamic bot menu
+
+### Delivered
+
+- Admin SPA Applications section translated to English using `Recruitment` /
+  `Survey` terminology; manual grants UI removed in favor of permission
+  checkboxes.
+- Added explicit user permissions: registration, login, server list, game
+  authentication, launcher/client download, clean archive download and bot
+  commands (`/apply`, `/survey`, `/download`, `/servers`, `/profile`,
+  `/settings`, `/support`, `/unlink`, `/help`).
+- Global default user permissions are configured in the User Permissions tab;
+  approved recruitment applications add the permissions selected in the
+  recruitment. Legacy stored scopes are mapped automatically.
+- Recruitments and surveys can be deleted with existing applications/responses:
+  deletion is transactional, permissions granted by the recruitment are
+  revoked, answers/questions are removed and audit records counts.
+- Added internal availability endpoint
+  `GET /api/internal/v1/telegram/applications/availability`; open-campaign
+  listing excludes future/expired windows.
+- Bot private menu and `/start`, `/help`, fallback, Access Gate and download
+  buttons show `/apply` only for active recruitments and `/survey` only for
+  active surveys; command visibility also respects role and user permissions.
+  The menu refreshes on the minute ticker; `/apply` opens recruitments while
+  `/survey` opens surveys.
+- Admin UI fixes: save before adding questions to a new recruitment, draft-only
+  creation, corrected approved/total counters, survey labels in submissions,
+  disabled read-only note fields and clearer Access Gate scope UI.
+
+### Verification
+
+- `.\run-tests.ps1 -NoRestore` — passed (404 API tests).
 - `dotnet ef migrations has-pending-model-changes --project UnderMineApi --startup-project UnderMineApi --no-build` — no pending model changes.
 - `node --check UnderMineApi/wwwroot/admin/app.js` — passed.
 - `cd telegram-bot && go vet ./...` — passed.

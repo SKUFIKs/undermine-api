@@ -40,6 +40,12 @@ public sealed class InternalTelegramApplicationsController : ControllerBase
         }
     }
 
+    [HttpGet("availability")]
+    public async Task<IActionResult> GetAvailability(CancellationToken cancellationToken = default)
+    {
+        return Ok(await _applications.GetApplicationAvailabilityAsync(cancellationToken));
+    }
+
     [HttpGet("campaigns/{id:long}")]
     public async Task<IActionResult> GetCampaign(
         long id,

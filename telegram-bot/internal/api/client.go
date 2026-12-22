@@ -144,6 +144,18 @@ func (c *Client) GetOpenCampaigns(
 	return &response, nil
 }
 
+// GetApplicationAvailability returns which participation commands are currently relevant.
+func (c *Client) GetApplicationAvailability(
+	ctx context.Context,
+) (*ApplicationAvailability, error) {
+	var response ApplicationAvailability
+	if err := c.do(ctx, http.MethodGet, "get_application_availability",
+		"/api/internal/v1/telegram/applications/availability", nil, &response); err != nil {
+		return nil, fmt.Errorf("get application availability: %w", err)
+	}
+	return &response, nil
+}
+
 // GetCampaignDetails returns one campaign with its active questions and player status.
 func (c *Client) GetCampaignDetails(
 	ctx context.Context,

@@ -140,7 +140,11 @@ public sealed class ServerAssertionService
 
         if (_accessGate != null)
         {
-            var gate = await _accessGate.CheckAsync(user.Id, null, cancellationToken);
+            var gate = await _accessGate.CheckAsync(
+                user.Id,
+                null,
+                UserPermissions.GameAuth,
+                cancellationToken);
             if (!gate.Allowed)
             {
                 throw new ServerAuthException(
@@ -335,7 +339,11 @@ public sealed class ServerAssertionService
 
         if (_accessGate != null)
         {
-            var gate = await _accessGate.CheckAsync(user.Id, null, cancellationToken);
+            var gate = await _accessGate.CheckAsync(
+                user.Id,
+                null,
+                UserPermissions.GameAuth,
+                cancellationToken);
             if (!gate.Allowed)
             {
                 throw new ServerAuthException(

@@ -87,10 +87,10 @@ func (h *Handler) downloadScreen(
 	if catalog.AccessGateBlocked {
 		h.observeDownloadsView("closed")
 		rows := make([][]models.InlineKeyboardButton, 0, 2)
-		if userID > 0 && h.commandAllowed(ctx, userID, commandApply) {
-			rows = append(rows, []models.InlineKeyboardButton{
-				callbackButton("Подать заявку", "app:list"),
-			})
+		if userID > 0 {
+			for _, entry := range h.applicationEntryButtons(ctx, userID) {
+				rows = append(rows, []models.InlineKeyboardButton{entry})
+			}
 		}
 		rows = append(rows, []models.InlineKeyboardButton{
 			callbackButton(downloadRetryLabel, "dl:open"),

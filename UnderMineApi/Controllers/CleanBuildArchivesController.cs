@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using UnderMineApi.DTOs;
 using UnderMineApi.Extensions;
+using UnderMineApi.Models;
 using UnderMineApi.Services;
 using UnderMineApi.Services.Interfaces;
 
@@ -123,7 +124,7 @@ public class CleanBuildArchivesController : ControllerBase
 
     private async Task<IActionResult?> CheckAccessGateAsync(CancellationToken cancellationToken)
     {
-        if (_accessGate == null || !_accessGate.IsEnabled || !_accessGate.ProtectCleanArchives)
+        if (_accessGate == null || !_accessGate.IsEnabled)
             return null;
 
         long? userId = null;
@@ -135,7 +136,11 @@ public class CleanBuildArchivesController : ControllerBase
                 userId = parsed;
         }
 
-        var result = await _accessGate.CheckAsync(userId, null, cancellationToken);
+        var result = await _accessGate.CheckAsync(
+            userId,
+            null,
+            UserPermissions.DownloadBuilds,
+            cancellationToken);
         if (result.Allowed)
             return null;
 

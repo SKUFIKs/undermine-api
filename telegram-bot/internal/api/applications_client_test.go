@@ -50,6 +50,13 @@ func TestApplicationEndpointsAndMetrics(t *testing.T) {
 				"availability":{"id":7,"title":"Beta","canApply":true,"grantsAccess":true,"maxApproved":5,"approvedCount":2}
 			}`))
 
+		case r.Method == http.MethodGet &&
+			r.URL.Path == "/api/internal/v1/telegram/applications/availability":
+			_, _ = w.Write([]byte(`{
+				"hasRecruitment":true,"hasSurvey":false,"hasAny":true,
+				"recruitmentCount":2,"surveyCount":0,"checkedAt":"2026-12-22T10:00:00Z"
+			}`))
+
 		case r.Method == http.MethodPost &&
 			r.URL.Path == "/api/internal/v1/telegram/applications":
 			var request TelegramApplicationSubmitRequest
@@ -100,6 +107,12 @@ func TestApplicationEndpointsAndMetrics(t *testing.T) {
 	if err != nil || details == nil || len(details.Questions) != 1 {
 		t.Fatalf("GetCampaignDetails = %+v err=%v", details, err)
 	}
+
+	availability, err := client.GetApplicationAvailability(ctx)
+	if err != nil || availability == nil || !availability.HasRecruitment ||
+		availability.HasSurvey || availability.RecruitmentCount != 2 {
+		t.Fatalf("GetApplicationAvailability = %+v err=%v", availability, err)
+	}
 	question := details.Questions[0]
 	if question.Config.MinSelected == nil || *question.Config.MinSelected != 1 ||
 		len(question.Config.Options) != 3 || question.Config.Options[1].Value != "b" ||
@@ -125,8 +138,9 @@ func TestApplicationEndpointsAndMetrics(t *testing.T) {
 	}
 
 	wantEndpoints := map[string]bool{
-		"get_open_campaigns": false, "get_campaign_details": false,
-		"submit_application": false, "withdraw_application": false,
+		"get_open_campaigns": false, "get_application_availability": false,
+		"get_campaign_details": false,
+		"submit_application":   false, "withdraw_application": false,
 	}
 	for _, observed := range observer.requests {
 		if _, ok := wantEndpoints[observed.endpoint]; ok && observed.status == "200" {

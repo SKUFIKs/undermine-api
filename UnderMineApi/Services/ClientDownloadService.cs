@@ -61,11 +61,12 @@ public class ClientDownloadService
         long? telegramId,
         CancellationToken ct = default)
     {
-        if (_accessGate is { IsEnabled: true, ProtectDownloads: true })
+        if (_accessGate is { IsEnabled: true })
         {
             var access = await _accessGate.CheckAsync(
                 userId: null,
                 telegramId: telegramId is > 0 ? telegramId : null,
+                requiredScope: UserPermissions.DownloadLauncher,
                 ct);
             if (!access.Allowed)
             {

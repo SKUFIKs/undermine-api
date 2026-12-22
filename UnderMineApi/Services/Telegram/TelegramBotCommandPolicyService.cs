@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using UnderMineApi.Data;
 using UnderMineApi.DTOs;
 using UnderMineApi.Models;
+using UnderMineApi.Services.Interfaces;
 using UnderMineApi.Services.Security;
 
 namespace UnderMineApi.Services.Telegram;
@@ -87,13 +88,16 @@ public sealed class TelegramBotCommandPolicyService
 
     private readonly AppDbContext _context;
     private readonly ILogger<TelegramBotCommandPolicyService> _logger;
+    private readonly IAccessGateService? _accessGate;
 
     public TelegramBotCommandPolicyService(
         AppDbContext context,
-        ILogger<TelegramBotCommandPolicyService> logger)
+        ILogger<TelegramBotCommandPolicyService> logger,
+        IAccessGateService? accessGate = null)
     {
         _context = context;
         _logger = logger;
+        _accessGate = accessGate;
     }
 
     public async Task<TelegramBotCommandSettingsDto> GetSettingsAsync(
@@ -131,11 +135,24 @@ public sealed class TelegramBotCommandPolicyService
 
         var role = NormalizeRole(storedRole) ?? Roles.User;
         var policy = await LoadPolicyAsync(cancellationToken);
+        var disabled = new HashSet<string>(policy[role], StringComparer.Ordinal);
+        if (_accessGate is { IsEnabled: true })
+        {
+            var permissions = await _accessGate.GetEffectivePermissionsAsync(
+                null,
+                telegramId,
+                cancellationToken);
+            foreach (var requirement in UserPermissions.BotCommandRequirements)
+            {
+                if (requirement.Value.Any(permission => !permissions.Contains(permission)))
+                    disabled.Add(requirement.Key);
+            }
+        }
 
         return new TelegramBotCommandAccessDto
         {
             Role = role,
-            DisabledCommands = policy[role].OrderBy(key => key, StringComparer.Ordinal).ToList()
+            DisabledCommands = disabled.OrderBy(key => key, StringComparer.Ordinal).ToList()
         };
     }
 

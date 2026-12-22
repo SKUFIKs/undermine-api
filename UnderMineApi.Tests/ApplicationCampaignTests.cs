@@ -132,9 +132,9 @@ public sealed class ApplicationCampaignTests
         }, "admin");
         await env.Campaigns.SetStatusAsync(draft.Id, ApplicationCampaignStatuses.Open, "admin");
 
-        var delete = await Assert.ThrowsAsync<ApplicationOperationException>(() =>
-            env.Campaigns.DeleteCampaignAsync(draft.Id, "admin"));
-        Assert.Equal("CAMPAIGN_NOT_DELETABLE", delete.ErrorCode);
+        Assert.True(await env.Campaigns.DeleteCampaignAsync(draft.Id, "admin"));
+        Assert.False(await env.Context.ApplicationCampaigns.AsNoTracking()
+            .AnyAsync(c => c.Id == draft.Id));
     }
 
     [Fact]

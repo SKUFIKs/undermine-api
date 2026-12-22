@@ -675,6 +675,10 @@ namespace UnderMineApi.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("granted_by");
 
+                    b.Property<string>("PermissionsJson")
+                        .HasColumnType("text")
+                        .HasColumnName("permissions_json");
+
                     b.Property<string>("Reason")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)")
@@ -887,6 +891,10 @@ namespace UnderMineApi.Migrations
                     b.Property<int?>("MaxApproved")
                         .HasColumnType("integer")
                         .HasColumnName("max_approved");
+
+                    b.Property<string>("PermissionsJson")
+                        .HasColumnType("text")
+                        .HasColumnName("permissions_json");
 
                     b.Property<string>("RejectedMessage")
                         .HasColumnType("text")

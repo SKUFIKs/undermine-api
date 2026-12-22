@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/metrics"
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/telegram/handlers"
 )
@@ -254,6 +255,8 @@ func TestApplicationCallbackRoutesAndMetricLabels(t *testing.T) {
 		label  string
 	}{
 		{"app:list", "list", "", "list"},
+		{"app:list:survey", "list", "survey", "list"},
+		{"app:list:recruitment", "list", "recruitment", "list"},
 		{"app:open:7", "open", "7", "open"},
 		{"app:start:7", "start", "7", "start"},
 		{"app:ans:0:1", "ans", "0:1", "ans"},
@@ -287,6 +290,7 @@ func TestApplicationCallbackRoutesAndMetricLabels(t *testing.T) {
 
 	for _, data := range []string{
 		"app:open:abc",
+		"app:list:unknown",
 		"app:start:0",
 		"app:ans:0",
 		"app:ans:a:1",
@@ -315,6 +319,7 @@ func TestApplicationCallbackRoutesAndMetricLabels(t *testing.T) {
 		}
 	}
 	for _, data := range []string{
+		"app:list:survey", "app:list:recruitment",
 		"app:open:7", "app:start:7", "app:ans:0:1", "app:tog:0:1", "app:rat:0:5",
 		"app:done:0", "app:wd_ask:55", "app:wd_ok:55",
 	} {
@@ -623,7 +628,8 @@ func TestCallbackRouterAnswersEvenOnPanic(t *testing.T) {
 func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
 	t.Parallel()
 
-	withoutSupport := botCommands(0)
+	available := api.ApplicationAvailability{HasRecruitment: true, HasSurvey: true, HasAny: true}
+	withoutSupport := botCommands(0, available)
 	got := make([]string, 0, len(withoutSupport))
 	for _, command := range withoutSupport {
 		got = append(got, command.Command)
@@ -633,7 +639,7 @@ func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
 		t.Fatalf("commands without support = %v, want %v", got, want)
 	}
 
-	withSupport := botCommands(-100500)
+	withSupport := botCommands(-100500, available)
 	got = got[:0]
 	for _, command := range withSupport {
 		got = append(got, command.Command)
@@ -641,5 +647,26 @@ func TestBotCommandsOrderAndConditionalSupport(t *testing.T) {
 	want = []string{"download", "apply", "survey", "servers", "profile", "settings", "support", "unlink", "help"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands with support = %v, want %v", got, want)
+	}
+
+	commandKeys := func(availability api.ApplicationAvailability) []string {
+		var values []string
+		for _, command := range botCommands(0, availability) {
+			values = append(values, command.Command)
+		}
+		return values
+	}
+
+	noActive := strings.Join(commandKeys(api.ApplicationAvailability{}), ",")
+	if strings.Contains(noActive, "apply") || strings.Contains(noActive, "survey") {
+		t.Fatalf("inactive commands must be hidden: %s", noActive)
+	}
+	recruitmentOnly := strings.Join(commandKeys(api.ApplicationAvailability{HasRecruitment: true}), ",")
+	if !strings.Contains(recruitmentOnly, "apply") || strings.Contains(recruitmentOnly, "survey") {
+		t.Fatalf("recruitment-only menu = %s", recruitmentOnly)
+	}
+	surveyOnly := strings.Join(commandKeys(api.ApplicationAvailability{HasSurvey: true}), ",")
+	if strings.Contains(surveyOnly, "apply") || !strings.Contains(surveyOnly, "survey") {
+		t.Fatalf("survey-only menu = %s", surveyOnly)
 	}
 }

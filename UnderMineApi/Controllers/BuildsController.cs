@@ -13,6 +13,8 @@ using UnderMineApi.Domain.Entities;
 using UnderMineApi.DTOs;
 using UnderMineApi.Extensions;
 using UnderMineApi.Services;
+using UnderMineApi.Services.Interfaces;
+using UnderMineApi.Models;
 using UnderMineApi.Metrics;
 using UnderMineApi.Services.Security;
 
@@ -30,6 +32,7 @@ namespace UnderMineApi.Controllers
         private readonly AdminAuditService _audit;
         private readonly VersionCatalogService _versions;
         private readonly BuildBundleQueue _bundleQueue;
+        private readonly IAccessGateService? _accessGate;
 
         public BuildsController(
             AppDbContext context,
@@ -38,7 +41,8 @@ namespace UnderMineApi.Controllers
             S3StorageService s3Storage,
             AdminAuditService audit,
             VersionCatalogService versions,
-            BuildBundleQueue bundleQueue)
+            BuildBundleQueue bundleQueue,
+            IAccessGateService? accessGate = null)
         {
             _context = context;
             _logger = logger;
@@ -47,6 +51,7 @@ namespace UnderMineApi.Controllers
             _audit = audit;
             _versions = versions;
             _bundleQueue = bundleQueue;
+            _accessGate = accessGate;
         }
 
         /// <summary>
@@ -503,6 +508,26 @@ namespace UnderMineApi.Controllers
         [EnableRateLimiting(RateLimitingExtensions.ApiPolicy)]
         public async Task<ActionResult<ClientManifestResponse>> GetClientManifest(string buildId, CancellationToken ct)
         {
+            if (_accessGate is { IsEnabled: true })
+            {
+                var rawUserId = User.FindFirstValue("UserId")
+                                ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
+                long? userId = long.TryParse(rawUserId, out var parsed) && parsed > 0 ? parsed : null;
+                var gate = await _accessGate.CheckAsync(
+                    userId,
+                    null,
+                    UserPermissions.DownloadBuilds,
+                    ct);
+                if (!gate.Allowed)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        status = StatusCodes.Status403Forbidden,
+                        error = gate.ErrorCode ?? "ACCESS_GATE_REQUIRED",
+                        message = gate.Message ?? _accessGate.Message
+                    });
+                }
+            }
             var build = await _context.BuildInstances
                 .AsNoTracking()
                 .Where(b => b.BuildId == buildId && b.Status == "completed")

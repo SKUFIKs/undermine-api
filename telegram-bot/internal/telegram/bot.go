@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -29,6 +30,8 @@ type Service struct {
 	botUsername    string
 	supportGroupID int64
 	handler        *handlers.Handler
+	commandsMu     sync.Mutex
+	commandsSig    string
 }
 
 type chatSyncClient interface {
@@ -570,13 +573,41 @@ func (s *Service) Start(ctx context.Context) {
 // admin screen is not advertised to regular players. Failures are logged as warnings because
 // a menu problem must not prevent the bot from serving requests.
 func (s *Service) SetMyCommands(ctx context.Context) {
+	s.applyMyCommands(ctx, false)
+}
+
+// RefreshMyCommands updates the visible menu when campaign/survey availability changes.
+// Telegram is contacted only when the resulting command set actually changed.
+func (s *Service) RefreshMyCommands(ctx context.Context) {
+	s.applyMyCommands(ctx, true)
+}
+
+func (s *Service) applyMyCommands(ctx context.Context, onlyIfChanged bool) {
+	availability := botapi.ApplicationAvailability{}
+	if s.handler != nil {
+		availability = s.handler.ApplicationAvailability(ctx)
+	}
+	commands := botCommands(s.supportGroupID, availability)
+	signature := commandSetSignature(commands)
+	s.commandsMu.Lock()
+	changed := signature != s.commandsSig
+	s.commandsSig = signature
+	s.commandsMu.Unlock()
+	if onlyIfChanged && !changed {
+		return
+	}
+
 	_, err := s.bot.SetMyCommands(ctx, &bot.SetMyCommandsParams{
-		Commands: botCommands(s.supportGroupID),
+		Commands: commands,
 		Scope:    &models.BotCommandScopeDefault{},
 	})
 	if err != nil {
 		s.logger.WarnContext(ctx, "failed to register telegram commands",
 			"error", redactToken(err.Error(), s.token))
+	}
+
+	if onlyIfChanged {
+		return
 	}
 
 	_, err = s.bot.SetMyCommands(ctx, &bot.SetMyCommandsParams{
@@ -589,15 +620,28 @@ func (s *Service) SetMyCommands(ctx context.Context) {
 	}
 }
 
-func botCommands(supportGroupID int64) []models.BotCommand {
+func botCommands(
+	supportGroupID int64,
+	availabilities ...botapi.ApplicationAvailability,
+) []models.BotCommand {
+	availability := botapi.ApplicationAvailability{}
+	if len(availabilities) > 0 {
+		availability = availabilities[0]
+	}
 	commands := []models.BotCommand{
 		{Command: "download", Description: "Скачать клиент"},
-		{Command: "apply", Description: "Подать заявку на участие"},
-		{Command: "survey", Description: "Пройти опрос"},
-		{Command: "servers", Description: "Статус серверов"},
-		{Command: "profile", Description: "Профиль игрока"},
-		{Command: "settings", Description: "Настройка уведомлений"},
 	}
+	if availability.HasRecruitment {
+		commands = append(commands, models.BotCommand{Command: "apply", Description: "Подать заявку на участие"})
+	}
+	if availability.HasSurvey {
+		commands = append(commands, models.BotCommand{Command: "survey", Description: "Пройти опрос"})
+	}
+	commands = append(commands,
+		models.BotCommand{Command: "servers", Description: "Статус серверов"},
+		models.BotCommand{Command: "profile", Description: "Профиль игрока"},
+		models.BotCommand{Command: "settings", Description: "Настройка уведомлений"},
+	)
 	if supportGroupID != 0 {
 		commands = append(commands, models.BotCommand{Command: "support", Description: "Техподдержка"})
 	}
@@ -606,6 +650,15 @@ func botCommands(supportGroupID int64) []models.BotCommand {
 		models.BotCommand{Command: "help", Description: "Справка по командам"},
 	)
 	return commands
+}
+
+func commandSetSignature(commands []models.BotCommand) string {
+	var builder strings.Builder
+	for _, command := range commands {
+		builder.WriteString(command.Command)
+		builder.WriteByte(0)
+	}
+	return builder.String()
 }
 
 func groupBotCommands() []models.BotCommand {

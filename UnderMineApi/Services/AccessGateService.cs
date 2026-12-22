@@ -46,81 +46,77 @@ public sealed class AccessGateService : IAccessGateService
         long? telegramId,
         CancellationToken cancellationToken = default)
     {
+        return await CheckAsync(userId, telegramId, null, cancellationToken);
+    }
+
+    public async Task<AccessGateCheckResult> CheckAsync(
+        long? userId,
+        long? telegramId,
+        string? requiredScope,
+        CancellationToken cancellationToken = default)
+    {
         if (!IsEnabled)
             return AccessGateCheckResult.Permit;
 
-        var effectiveUserId = userId is > 0 ? userId : null;
-        var effectiveTelegramId = telegramId is > 0 ? telegramId : null;
-        string? role = null;
-
-        if (effectiveUserId.HasValue || effectiveTelegramId.HasValue)
-        {
-            var account = effectiveUserId.HasValue
-                ? await _context.McAuthAccounts
-                    .AsNoTracking()
-                    .Where(u => u.Id == effectiveUserId.Value)
-                    .Select(u => new { u.Id, u.Role, u.TelegramId })
-                    .FirstOrDefaultAsync(cancellationToken)
-                : await _context.McAuthAccounts
-                    .AsNoTracking()
-                    .Where(u => u.TelegramId == effectiveTelegramId!.Value)
-                    .Select(u => new { u.Id, u.Role, u.TelegramId })
-                    .FirstOrDefaultAsync(cancellationToken);
-
-            if (account != null)
-            {
-                effectiveUserId = account.Id;
-                effectiveTelegramId ??= account.TelegramId;
-                role = account.Role;
-
-                var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                var ban = await _context.UserBans
-                    .AsNoTracking()
-                    .Where(b => b.UserId == account.Id &&
-                                b.IsActive &&
-                                (b.ExpiresAt == null || b.ExpiresAt > nowUnix))
-                    .OrderByDescending(b => b.CreatedAt)
-                    .Select(b => new { b.Reason, b.ExpiresAt })
-                    .FirstOrDefaultAsync(cancellationToken);
-
-                if (ban != null)
-                {
-                    return new AccessGateCheckResult(
-                        Allowed: false,
-                        ErrorCode: "ACCOUNT_BANNED",
-                        Message: "This account is banned.",
-                        BanReason: ban.Reason,
-                        BanExpiresAt: ban.ExpiresAt);
-                }
-
-                if (string.Equals(role, Roles.Admin, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(role, Roles.Moderator, StringComparison.OrdinalIgnoreCase))
-                {
-                    return AccessGateCheckResult.Permit;
-                }
-            }
-        }
-
-        if (!effectiveUserId.HasValue && !effectiveTelegramId.HasValue)
-        {
-            return new AccessGateCheckResult(
-                Allowed: false,
-                ErrorCode: "ACCESS_GATE_REQUIRED",
-                Message: Message);
-        }
-
-        if (await HasActiveGrantAsync(effectiveUserId, effectiveTelegramId, cancellationToken))
+        var subject = await ResolveSubjectAsync(userId, telegramId, cancellationToken);
+        if (subject.Ban != null)
+            return subject.Ban;
+        if (!subject.UserId.HasValue && !subject.TelegramId.HasValue)
+            return Denied();
+        if (string.Equals(subject.Role, Roles.Admin, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(subject.Role, Roles.Moderator, StringComparison.OrdinalIgnoreCase))
             return AccessGateCheckResult.Permit;
 
-        return new AccessGateCheckResult(
-            Allowed: false,
-            ErrorCode: "ACCESS_GATE_REQUIRED",
-            Message: Message);
+        var permissions = await GetPermissionsForSubjectAsync(subject, cancellationToken);
+        if (string.IsNullOrWhiteSpace(requiredScope))
+            return permissions.Count > 0 ? AccessGateCheckResult.Permit : Denied();
+        return permissions.Contains(requiredScope, StringComparer.Ordinal)
+            ? AccessGateCheckResult.Permit
+            : Denied();
+    }
+
+    public Task<AccessGateCheckResult> CheckDefaultPermissionAsync(
+        string permission,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled)
+            return Task.FromResult(AccessGateCheckResult.Permit);
+        return Task.FromResult(
+            _cache.DefaultUserPermissions.Contains(permission, StringComparer.Ordinal)
+                ? AccessGateCheckResult.Permit
+                : Denied());
+    }
+
+    public async Task<List<string>> GetEffectivePermissionsAsync(
+        long? userId,
+        long? telegramId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled)
+            return UserPermissions.All.ToList();
+        var subject = await ResolveSubjectAsync(userId, telegramId, cancellationToken);
+        if (subject.Ban != null)
+            return new List<string>();
+        if (string.Equals(subject.Role, Roles.Admin, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(subject.Role, Roles.Moderator, StringComparison.OrdinalIgnoreCase))
+            return UserPermissions.All.ToList();
+        if (!subject.UserId.HasValue && !subject.TelegramId.HasValue)
+            return new List<string>();
+        return await GetPermissionsForSubjectAsync(subject, cancellationToken);
     }
 
     public async Task<bool> HasActiveGrantAsync(
         long? userId,
         long? telegramId,
+        CancellationToken cancellationToken = default)
+    {
+        return await HasActiveGrantAsync(userId, telegramId, null, cancellationToken);
+    }
+
+    public async Task<bool> HasActiveGrantAsync(
+        long? userId,
+        long? telegramId,
+        string? requiredScope,
         CancellationToken cancellationToken = default)
     {
         var hasUserId = userId is > 0;
@@ -147,10 +143,14 @@ public sealed class AccessGateService : IAccessGateService
         }
 
         var candidates = await query
-            .Select(g => new { g.ExpiresAt })
+            .Select(g => new { g.ExpiresAt, g.PermissionsJson })
             .ToListAsync(cancellationToken);
         var now = DateTimeOffset.UtcNow;
-        return candidates.Any(g => !g.ExpiresAt.HasValue || g.ExpiresAt.Value > now);
+        return candidates.Any(g =>
+            (!g.ExpiresAt.HasValue || g.ExpiresAt.Value > now) &&
+            (string.IsNullOrWhiteSpace(requiredScope) ||
+             UserPermissions.ParseStored(g.PermissionsJson, nullMeansAll: true)
+                 .Contains(requiredScope, StringComparer.Ordinal)));
     }
 
     public async Task<int> AttachTelegramIdentityAsync(
@@ -209,9 +209,28 @@ public sealed class AccessGateService : IAccessGateService
                 $"message must be at most {AccessGateDefaults.MaxMessageLength} characters.");
         }
 
+        List<string> defaultPermissions;
+        try
+        {
+            defaultPermissions = request.DefaultPermissions == null
+                ? current.DefaultPermissions
+                : UserPermissions.Normalize(request.DefaultPermissions, nullMeansAll: false);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new AccessGateException(
+                StatusCodes.Status400BadRequest,
+                "INVALID_PERMISSION",
+                ex.Message);
+        }
+
         await UpsertSettingAsync(AccessGateDefaults.EnabledSettingKey, request.Enabled ? "true" : "false", cancellationToken);
         await UpsertSettingAsync(AccessGateDefaults.ProtectDownloadsSettingKey, request.ProtectDownloads ? "true" : "false", cancellationToken);
         await UpsertSettingAsync(AccessGateDefaults.ProtectCleanArchivesSettingKey, request.ProtectCleanArchives ? "true" : "false", cancellationToken);
+        await UpsertSettingAsync(
+            AccessGateDefaults.DefaultPermissionsSettingKey,
+            UserPermissions.Serialize(defaultPermissions) ?? "[]",
+            cancellationToken);
         await UpsertSettingAsync(AccessGateDefaults.MessageSettingKey, message, cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
@@ -222,7 +241,7 @@ public sealed class AccessGateService : IAccessGateService
             "update_access_gate_settings",
             "global_settings",
             null,
-            $"enabled={(request.Enabled ? "true" : "false")}; protectDownloads={(request.ProtectDownloads ? "true" : "false")}; protectCleanArchives={(request.ProtectCleanArchives ? "true" : "false")}; messageChars={message.Length}",
+            $"enabled={(request.Enabled ? "true" : "false")}; defaultPermissions={string.Join(",", defaultPermissions)}; messageChars={message.Length}",
             cancellationToken);
 
         await _cache.RefreshAndNotifyAsync(cancellationToken);
@@ -238,6 +257,7 @@ public sealed class AccessGateService : IAccessGateService
             Enabled = request.Enabled,
             ProtectDownloads = request.ProtectDownloads,
             ProtectCleanArchives = request.ProtectCleanArchives,
+            DefaultPermissions = defaultPermissions,
             Message = message
         };
     }
@@ -352,12 +372,25 @@ public sealed class AccessGateService : IAccessGateService
         if (request.ExpiresAt.HasValue && request.ExpiresAt.Value <= now)
             throw InvalidGrant("Expiry time must be in the future.");
 
+        List<string> permissions;
+        try
+        {
+            permissions = UserPermissions.Normalize(request.Permissions, nullMeansAll: true);
+        }
+        catch (ArgumentException ex)
+        {
+            throw InvalidGrant(ex.Message);
+        }
+        if (permissions.Count == 0)
+            throw InvalidGrant("Select at least one user permission.");
+
         var reason = NormalizeOptionalText(request.Reason, 1000, "reason");
         var grant = new AccessGrant
         {
             TelegramId = telegramId,
             UserId = userId,
             SourceType = AccessGrantSourceTypes.Manual,
+            PermissionsJson = UserPermissions.Serialize(permissions),
             GrantedBy = NormalizeActor(actor),
             Reason = reason,
             ExpiresAt = request.ExpiresAt,
@@ -372,7 +405,7 @@ public sealed class AccessGateService : IAccessGateService
             "create_access_grant",
             "access_grant",
             grant.Id,
-            $"source=manual; hasUserId={(userId.HasValue ? "true" : "false")}; hasTelegramId={(telegramId.HasValue ? "true" : "false")}; expiresAt={(request.ExpiresAt.HasValue ? request.ExpiresAt.Value.ToString("O") : "none")}",
+            $"source=manual; permissions={string.Join(",", permissions)}; hasUserId={(userId.HasValue ? "true" : "false")}; hasTelegramId={(telegramId.HasValue ? "true" : "false")}; expiresAt={(request.ExpiresAt.HasValue ? request.ExpiresAt.Value.ToString("O") : "none")}",
             cancellationToken);
 
         _logger.LogInformation("Admin {Actor} created manual access grant {GrantId}.", grant.GrantedBy, grant.Id);
@@ -397,6 +430,22 @@ public sealed class AccessGateService : IAccessGateService
         if (request.ExpiresAt.HasValue && request.ExpiresAt.Value <= DateTimeOffset.UtcNow)
             throw InvalidGrant("Expiry time must be in the future.");
 
+        if (request.Permissions != null)
+        {
+            List<string> permissions;
+            try
+            {
+                permissions = UserPermissions.Normalize(request.Permissions, nullMeansAll: false);
+            }
+            catch (ArgumentException ex)
+            {
+                throw InvalidGrant(ex.Message);
+            }
+            if (permissions.Count == 0)
+                throw InvalidGrant("Select at least one user permission.");
+            grant.PermissionsJson = UserPermissions.Serialize(permissions);
+        }
+
         grant.Reason = request.Reason == null
             ? grant.Reason
             : NormalizeOptionalText(request.Reason, 1000, "reason");
@@ -409,7 +458,7 @@ public sealed class AccessGateService : IAccessGateService
             "update_access_grant",
             "access_grant",
             grant.Id,
-            $"expiresAt={(grant.ExpiresAt.HasValue ? grant.ExpiresAt.Value.ToString("O") : "none")}",
+            $"permissions={string.Join(",", UserPermissions.ParseStored(grant.PermissionsJson, nullMeansAll: true))}; expiresAt={(grant.ExpiresAt.HasValue ? grant.ExpiresAt.Value.ToString("O") : "none")}",
             cancellationToken);
 
         _logger.LogInformation("Admin {Actor} updated access grant {GrantId}.", normalActor, grant.Id);
@@ -426,9 +475,12 @@ public sealed class AccessGateService : IAccessGateService
         if (grant == null)
             throw GrantNotFound();
 
+        var revocationReason = NormalizeOptionalText(request?.Reason, 1000, "reason");
         if (grant.RevokedAt == null)
         {
             grant.RevokedAt = DateTimeOffset.UtcNow;
+            if (revocationReason != null)
+                grant.Reason = revocationReason;
             await _context.SaveChangesAsync(cancellationToken);
 
             var normalActor = NormalizeActor(actor);
@@ -437,7 +489,7 @@ public sealed class AccessGateService : IAccessGateService
                 "revoke_access_grant",
                 "access_grant",
                 grant.Id,
-                "revoked=true",
+                $"revoked=true; hasReason={(revocationReason != null ? "true" : "false")}",
                 cancellationToken);
 
             _logger.LogInformation("Admin {Actor} revoked access grant {GrantId}.", normalActor, grant.Id);
@@ -445,6 +497,108 @@ public sealed class AccessGateService : IAccessGateService
 
         return await LoadGrantDtoAsync(grant.Id, cancellationToken);
     }
+
+    private async Task<AccessGateSubject> ResolveSubjectAsync(
+        long? userId,
+        long? telegramId,
+        CancellationToken cancellationToken)
+    {
+        var effectiveUserId = userId is > 0 ? userId : null;
+        var effectiveTelegramId = telegramId is > 0 ? telegramId : null;
+        if (!effectiveUserId.HasValue && !effectiveTelegramId.HasValue)
+            return new AccessGateSubject(null, null, null, null);
+
+        var account = effectiveUserId.HasValue
+            ? await _context.McAuthAccounts
+                .AsNoTracking()
+                .Where(u => u.Id == effectiveUserId.Value)
+                .Select(u => new { u.Id, u.Role, u.TelegramId })
+                .FirstOrDefaultAsync(cancellationToken)
+            : await _context.McAuthAccounts
+                .AsNoTracking()
+                .Where(u => u.TelegramId == effectiveTelegramId!.Value)
+                .Select(u => new { u.Id, u.Role, u.TelegramId })
+                .FirstOrDefaultAsync(cancellationToken);
+        if (account == null)
+            return new AccessGateSubject(effectiveUserId, effectiveTelegramId, null, null);
+
+        effectiveUserId = account.Id;
+        effectiveTelegramId ??= account.TelegramId;
+        var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var ban = await _context.UserBans
+            .AsNoTracking()
+            .Where(b => b.UserId == account.Id &&
+                        b.IsActive &&
+                        (b.ExpiresAt == null || b.ExpiresAt > nowUnix))
+            .OrderByDescending(b => b.CreatedAt)
+            .Select(b => new { b.Reason, b.ExpiresAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (ban != null)
+        {
+            var banResult = new AccessGateCheckResult(
+                Allowed: false,
+                ErrorCode: "ACCOUNT_BANNED",
+                Message: "This account is banned.",
+                BanReason: ban.Reason,
+                BanExpiresAt: ban.ExpiresAt);
+            return new AccessGateSubject(effectiveUserId, effectiveTelegramId, account.Role, banResult);
+        }
+        return new AccessGateSubject(effectiveUserId, effectiveTelegramId, account.Role, null);
+    }
+
+    private async Task<List<string>> GetPermissionsForSubjectAsync(
+        AccessGateSubject subject,
+        CancellationToken cancellationToken)
+    {
+        var effective = new HashSet<string>(
+            _cache.DefaultUserPermissions ?? UserPermissions.All.ToList(),
+            StringComparer.Ordinal);
+        var query = _context.AccessGrants
+            .AsNoTracking()
+            .Where(g => g.RevokedAt == null);
+        if (subject.UserId.HasValue && subject.TelegramId.HasValue)
+        {
+            query = query.Where(g =>
+                g.UserId == subject.UserId.Value ||
+                g.TelegramId == subject.TelegramId.Value);
+        }
+        else if (subject.UserId.HasValue)
+        {
+            query = query.Where(g => g.UserId == subject.UserId.Value);
+        }
+        else if (subject.TelegramId.HasValue)
+        {
+            query = query.Where(g => g.TelegramId == subject.TelegramId.Value);
+        }
+        else
+        {
+            return UserPermissions.All.Where(effective.Contains).ToList();
+        }
+
+        var rows = await query
+            .Select(g => new { g.ExpiresAt, g.PermissionsJson })
+            .ToListAsync(cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var row in rows)
+        {
+            if (row.ExpiresAt.HasValue && row.ExpiresAt.Value <= now)
+                continue;
+            foreach (var permission in UserPermissions.ParseStored(row.PermissionsJson, nullMeansAll: true))
+                effective.Add(permission);
+        }
+        return UserPermissions.All.Where(effective.Contains).ToList();
+    }
+
+    private AccessGateCheckResult Denied() => new(
+        Allowed: false,
+        ErrorCode: "ACCESS_GATE_REQUIRED",
+        Message: Message);
+
+    private sealed record AccessGateSubject(
+        long? UserId,
+        long? TelegramId,
+        string? Role,
+        AccessGateCheckResult? Ban);
 
     private async Task<AccessGrantDto> LoadGrantDtoAsync(
         long id,
@@ -467,6 +621,7 @@ public sealed class AccessGateService : IAccessGateService
             AccessGateDefaults.EnabledSettingKey,
             AccessGateDefaults.ProtectDownloadsSettingKey,
             AccessGateDefaults.ProtectCleanArchivesSettingKey,
+            AccessGateDefaults.DefaultPermissionsSettingKey,
             AccessGateDefaults.MessageSettingKey
         };
 
@@ -485,6 +640,9 @@ public sealed class AccessGateService : IAccessGateService
             Enabled = ReadBool(rows, AccessGateDefaults.EnabledSettingKey, defaultValue: false),
             ProtectDownloads = ReadBool(rows, AccessGateDefaults.ProtectDownloadsSettingKey, defaultValue: true),
             ProtectCleanArchives = ReadBool(rows, AccessGateDefaults.ProtectCleanArchivesSettingKey, defaultValue: true),
+            DefaultPermissions = UserPermissions.ParseStored(
+                rows.GetValueOrDefault(AccessGateDefaults.DefaultPermissionsSettingKey),
+                nullMeansAll: true),
             Message = message
         };
     }
@@ -518,6 +676,7 @@ public sealed class AccessGateService : IAccessGateService
         UserId = grant.UserId,
         Username = grant.User?.Username,
         SourceType = grant.SourceType,
+        Permissions = UserPermissions.ParseStored(grant.PermissionsJson, nullMeansAll: true),
         CampaignId = grant.CampaignId,
         CampaignTitle = grant.Campaign?.Title,
         ApplicationId = grant.ApplicationId,

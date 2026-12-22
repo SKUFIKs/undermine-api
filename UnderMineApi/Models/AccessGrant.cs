@@ -22,6 +22,9 @@ public class AccessGrant
     [MaxLength(16)]
     public string SourceType { get; set; } = AccessGrantSourceTypes.Manual;
 
+    [Column("permissions_json")]
+    public string? PermissionsJson { get; set; }
+
     [Column("campaign_id")]
     public long? CampaignId { get; set; }
 

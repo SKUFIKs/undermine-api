@@ -97,13 +97,15 @@ internal sealed class ApplicationTestEnvironment : IDisposable
         bool enabled,
         bool protectDownloads = true,
         bool protectCleanArchives = true,
-        string? message = null)
+        string? message = null,
+        IEnumerable<string>? defaultPermissions = null)
     {
         await AccessGate.UpdateSettingsAsync(new AccessGateSettingsUpdateDto
         {
             Enabled = enabled,
             ProtectDownloads = protectDownloads,
             ProtectCleanArchives = protectCleanArchives,
+            DefaultPermissions = (defaultPermissions ?? Array.Empty<string>()).ToList(),
             Message = message ?? AccessGateDefaults.DefaultMessage
         }, "admin");
     }

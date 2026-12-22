@@ -76,6 +76,7 @@ public sealed class ApplicationCampaignDto
     public string Status { get; set; } = string.Empty;
     public string Kind { get; set; } = ApplicationCampaignKinds.Recruitment;
     public bool GrantsAccess { get; set; }
+    public List<string> Permissions { get; set; } = new();
     public bool RequireLinkedAccount { get; set; }
     public int? MaxApproved { get; set; }
     public bool AllowResubmitAfterReject { get; set; }
@@ -107,6 +108,7 @@ public sealed class ApplicationCampaignWriteDto
     public string? Status { get; set; }
     public string? Kind { get; set; }
     public bool GrantsAccess { get; set; }
+    public List<string>? Permissions { get; set; }
     public bool RequireLinkedAccount { get; set; }
     public int? MaxApproved { get; set; }
     public bool AllowResubmitAfterReject { get; set; }
@@ -131,6 +133,7 @@ public class ApplicationListItemDto
 {
     public long Id { get; set; }
     public long CampaignId { get; set; }
+    public string CampaignKind { get; set; } = ApplicationCampaignKinds.Recruitment;
     public string CampaignSlug { get; set; } = string.Empty;
     public string CampaignTitle { get; set; } = string.Empty;
     public long TelegramId { get; set; }
@@ -198,6 +201,16 @@ public sealed class ApplicationDecisionResponseDto
 public sealed class TelegramOpenCampaignsDto
 {
     public List<TelegramOpenCampaignDto> Campaigns { get; set; } = new();
+}
+
+public sealed class TelegramApplicationAvailabilityDto
+{
+    public bool HasRecruitment { get; set; }
+    public bool HasSurvey { get; set; }
+    public bool HasAny { get; set; }
+    public int RecruitmentCount { get; set; }
+    public int SurveyCount { get; set; }
+    public DateTimeOffset CheckedAt { get; set; }
 }
 
 public sealed class TelegramOpenCampaignDto
