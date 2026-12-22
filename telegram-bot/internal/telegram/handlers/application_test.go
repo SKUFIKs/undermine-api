@@ -58,12 +58,10 @@ func testApplicationCampaign() *api.TelegramApplicationCampaignResponse {
 			},
 		},
 		Availability: api.TelegramOpenCampaign{
-			ID:            7,
-			Title:         "Beta <wave>",
-			CanApply:      true,
-			GrantsAccess:  true,
-			MaxApproved:   appIntPtr(5),
-			ApprovedCount: 2,
+			ID:           7,
+			Title:        "Beta <wave>",
+			CanApply:     true,
+			GrantsAccess: true,
 		},
 	}
 }
@@ -94,7 +92,7 @@ func TestApply_ZeroSingleAndMultipleCampaigns(t *testing.T) {
 		}
 	})
 
-	t.Run("single opens card with slots", func(t *testing.T) {
+	t.Run("single opens card without application counts", func(t *testing.T) {
 		t.Parallel()
 		handler, apiClient, messenger, _ := newTestHandler()
 		campaign := testApplicationCampaign()
@@ -110,10 +108,15 @@ func TestApply_ZeroSingleAndMultipleCampaigns(t *testing.T) {
 		message := lastSent(t, messenger)
 		for _, want := range []string{
 			"Beta &lt;wave&gt;", "Описание набора", "Добро пожаловать",
-			"Вопросов: 5", "Осталось мест: 3 из 5",
+			"Вопросов: 5",
 		} {
 			if !strings.Contains(message.text, want) {
 				t.Fatalf("card missing %q: %s", want, message.text)
+			}
+		}
+		for _, forbidden := range []string{"Осталось мест", "мест:", "Заявка #"} {
+			if strings.Contains(message.text, forbidden) {
+				t.Fatalf("card must not expose %q: %s", forbidden, message.text)
 			}
 		}
 		if !hasCallbackButton(message.keyboard, "Подать заявку", "app:start:7") {
@@ -144,7 +147,7 @@ func TestApply_ZeroSingleAndMultipleCampaigns(t *testing.T) {
 	})
 }
 
-func TestCampaignCardStatusesAndRemainingSlots(t *testing.T) {
+func TestCampaignCardStatuses(t *testing.T) {
 	t.Parallel()
 
 	t.Run("pending allows withdraw", func(t *testing.T) {
@@ -162,6 +165,8 @@ func TestCampaignCardStatusesAndRemainingSlots(t *testing.T) {
 
 		card := handler.applicationCampaignCard(campaign)
 		if !strings.Contains(card.Text, "На рассмотрении") ||
+			!strings.Contains(card.Text, "Статус заявки:") ||
+			strings.Contains(card.Text, "Заявка #") ||
 			!hasCallbackButton(card.Keyboard, "Отозвать заявку", "app:wd_ask:44") {
 			t.Fatalf("unexpected pending card: %+v", card)
 		}
@@ -203,7 +208,7 @@ func TestCampaignCardStatusesAndRemainingSlots(t *testing.T) {
 		campaign.Availability.CooldownEndsAt = appTimePtr(time.Date(2027, 1, 2, 3, 4, 0, 0, time.UTC))
 		card := handler.applicationCampaignCard(campaign)
 		for _, want := range []string{
-			"отклонена", "Не хватает &lt;деталей&gt;", "Повторная подача",
+			"Отклонена", "Не хватает &lt;деталей&gt;", "Повторная подача",
 			"02.01.2027 03:04 UTC",
 		} {
 			if !strings.Contains(card.Text, want) {
@@ -356,6 +361,9 @@ func TestWithdrawAskAndConfirm(t *testing.T) {
 	}
 
 	ask := handler.HandleApplicationCallback(context.Background(), 123, "wd_ask", "55")
+	if strings.Contains(ask.Text, "#55") || strings.Contains(ask.Text, "Заявка #") {
+		t.Fatalf("withdraw prompt must not expose application number: %s", ask.Text)
+	}
 	if !hasCallbackButton(ask.Keyboard, "Да, отозвать", "app:wd_ok:55") ||
 		!hasCallbackButton(ask.Keyboard, "Отмена", "app:open:7") {
 		t.Fatalf("withdraw confirm keyboard = %+v", ask.Keyboard)
@@ -365,7 +373,8 @@ func TestWithdrawAskAndConfirm(t *testing.T) {
 		ApplicationID: 55, Status: "withdrawn",
 	}
 	confirmed := handler.HandleApplicationCallback(context.Background(), 123, "wd_ok", "55")
-	if !strings.Contains(confirmed.Text, "отозвана") || confirmed.Result != "success" {
+	if !strings.Contains(confirmed.Text, "Заявка отозвана") ||
+		strings.Contains(confirmed.Text, "#55") || confirmed.Result != "success" {
 		t.Fatalf("unexpected withdraw result: %+v", confirmed)
 	}
 	if apiClient.withdrawApplicationCalls != 1 ||

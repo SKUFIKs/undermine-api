@@ -229,8 +229,6 @@ public sealed class TelegramOpenCampaignDto
     public string? ActiveApplicationStatus { get; set; }
     public DateTimeOffset? CooldownEndsAt { get; set; }
     public bool GrantsAccess { get; set; }
-    public int? MaxApproved { get; set; }
-    public int ApprovedCount { get; set; }
     public TelegramCurrentApplicationDto? CurrentApplication { get; set; }
 }
 

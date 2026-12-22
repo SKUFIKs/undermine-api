@@ -450,8 +450,6 @@ public sealed class ApplicationSubmissionTests
         var open = await env.Applications.GetOpenCampaignsAsync(123);
         var item = Assert.Single(open.Campaigns);
         Assert.True(item.GrantsAccess);
-        Assert.Equal(5, item.MaxApproved);
-        Assert.Equal(2, item.ApprovedCount);
         Assert.True(item.CanApply);
         Assert.Null(item.ActiveApplicationId);
         Assert.Null(item.ActiveApplicationStatus);
@@ -464,8 +462,6 @@ public sealed class ApplicationSubmissionTests
         var details = await env.Applications.GetCampaignForTelegramAsync(campaign.Id, 123);
         Assert.NotNull(details);
         Assert.True(details!.Availability.GrantsAccess);
-        Assert.Equal(5, details.Availability.MaxApproved);
-        Assert.Equal(2, details.Availability.ApprovedCount);
         Assert.Equal("needs detail", details.Availability.CurrentApplication!.DecisionComment);
 
         var approved = await env.Applications.GetOpenCampaignsAsync(9001);

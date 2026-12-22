@@ -182,7 +182,9 @@ func TestApplicationFlow_AllQuestionTypesValidationNavigationAndSubmit(t *testin
 		ApplicationID: 77, Status: "pending",
 	}
 	submit := handler.HandleApplicationCallback(context.Background(), 123, "submit", "")
-	if submit.Result != "success" || !strings.Contains(submit.Text, "Заявка #77 отправлена") {
+	if submit.Result != "success" ||
+		!strings.Contains(submit.Text, "Заявка отправлена") ||
+		strings.Contains(submit.Text, "#77") {
 		t.Fatalf("submit result = %+v", submit)
 	}
 	if apiClient.submitApplicationCalls != 1 {
@@ -463,10 +465,10 @@ func TestApplicationQuestionHintsAndConciseTexts(t *testing.T) {
 	if got := applicationStatusLabel("pending"); got != "На рассмотрении" {
 		t.Fatalf("pending label = %q", got)
 	}
-	if got := applicationStatusLabel("approved"); got != "Заявка одобрена" {
+	if got := applicationStatusLabel("approved"); got != "Одобрена" {
 		t.Fatalf("approved label = %q", got)
 	}
-	if got := applicationStatusLabel("rejected"); got != "Заявка отклонена" {
+	if got := applicationStatusLabel("rejected"); got != "Отклонена" {
 		t.Fatalf("rejected label = %q", got)
 	}
 	if got := applicationBlockedMessage(api.TelegramOpenCampaign{BlockedReason: stringPtr("CAMPAIGN_NOT_OPEN")}); got != "Приём заявок сейчас закрыт." {

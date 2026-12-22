@@ -56,7 +56,8 @@ func TestApplicationRendererTemplatesEscapingAndApprovedKeyboard(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Render: %v", err)
 		}
-		if !strings.Contains(rendered.Text, "Заявка #77 одобрена") ||
+		if !strings.Contains(rendered.Text, "Заявка одобрена") ||
+			strings.Contains(rendered.Text, "#77") ||
 			!strings.Contains(rendered.Text, "&lt;script&gt;") ||
 			!strings.Contains(rendered.Text, "Доступ к проекту открыт") {
 			t.Fatalf("unexpected approved render: %+v", rendered)
@@ -97,11 +98,14 @@ func TestApplicationRendererTemplatesEscapingAndApprovedKeyboard(t *testing.T) {
 			t.Fatalf("Render: %v", err)
 		}
 		for _, want := range []string{
-			"Заявка #77 отклонена", "&lt;script&gt;", "12 ч",
+			"Заявка отклонена", "&lt;script&gt;", "12 ч",
 		} {
 			if !strings.Contains(rendered.Text, want) {
 				t.Fatalf("rejected text missing %q: %s", want, rendered.Text)
 			}
+		}
+		if strings.Contains(rendered.Text, "#77") {
+			t.Fatalf("rejected text must not expose application number: %s", rendered.Text)
 		}
 		if strings.Contains(rendered.Text, "<script>") {
 			t.Fatalf("raw HTML leaked: %s", rendered.Text)

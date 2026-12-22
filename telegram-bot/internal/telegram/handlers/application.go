@@ -420,13 +420,6 @@ func (h *Handler) applicationListScreen(
 			escapeAdminText(applicationKindLabel(campaign.Kind), 20),
 			escapeAdminText(campaign.Title, 100),
 		)
-		if campaign.MaxApproved != nil {
-			remaining := *campaign.MaxApproved - campaign.ApprovedCount
-			if remaining < 0 {
-				remaining = 0
-			}
-			fmt.Fprintf(&b, " · осталось мест: %d", remaining)
-		}
 		if status := applicationCurrentStatusLabel(campaign); status != "" {
 			fmt.Fprintf(&b, " · %s", status)
 		}
@@ -468,19 +461,11 @@ func (h *Handler) applicationCampaignCard(
 		b.WriteString(safeHTMLTruncate(escapeAdminText(welcome, 500), 900))
 	}
 	fmt.Fprintf(&b, "\n\nВопросов: %d", len(campaign.Questions))
-	if availability.MaxApproved != nil {
-		remaining := *availability.MaxApproved - availability.ApprovedCount
-		if remaining < 0 {
-			remaining = 0
-		}
-		fmt.Fprintf(&b, "\nОсталось мест: %d из %d", remaining, *availability.MaxApproved)
-	}
 
 	if current := availability.CurrentApplication; current != nil {
 		fmt.Fprintf(
 			&b,
-			"\n\nЗаявка #%d: <b>%s</b>",
-			current.ID,
+			"\n\nСтатус заявки: <b>%s</b>",
 			applicationStatusLabel(current.Status),
 		)
 		if comment := strings.TrimSpace(derefString(current.DecisionComment)); comment != "" {
@@ -569,11 +554,11 @@ func applicationStatusLabel(status string) string {
 	case "in_review":
 		return "На рассмотрении"
 	case "approved":
-		return "Заявка одобрена"
+		return "Одобрена"
 	case "rejected":
-		return "Заявка отклонена"
+		return "Отклонена"
 	case "withdrawn":
-		return "Заявка отозвана"
+		return "Отозвана"
 	case "completed":
 		return "Опрос пройден"
 	default:
@@ -668,10 +653,7 @@ func (h *Handler) applicationWithdrawAsk(
 	}
 	h.observeApplication("withdraw_ask", "success")
 	return CallbackResult{
-		Text: fmt.Sprintf(
-			"Отозвать заявку #%d?\n\nПотом сможешь подать её снова, если приём ещё открыт.",
-			applicationID,
-		),
+		Text: "Отозвать заявку?\n\nПотом сможешь подать её снова, если приём ещё открыт.",
 		Keyboard: &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
 			{callbackButton("Да, отозвать", fmt.Sprintf("app:wd_ok:%d", applicationID))},
 			{callbackButton("Отмена", cancelData)},
@@ -716,7 +698,7 @@ func (h *Handler) applicationWithdrawConfirm(
 	h.clearApplicationFSMForUser(userID)
 	h.observeApplication("withdraw_confirm", "success")
 	return CallbackResult{
-		Text:     fmt.Sprintf("Заявка #%d отозвана.", response.ApplicationID),
+		Text:     "Заявка отозвана.",
 		Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
 		Result:   "success",
 	}

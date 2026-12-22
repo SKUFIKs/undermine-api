@@ -152,8 +152,6 @@ type TelegramOpenCampaign struct {
 	ActiveApplicationStatus *string                     `json:"activeApplicationStatus"`
 	CooldownEndsAt          *time.Time                  `json:"cooldownEndsAt"`
 	GrantsAccess            bool                        `json:"grantsAccess"`
-	MaxApproved             *int                        `json:"maxApproved"`
-	ApprovedCount           int                         `json:"approvedCount"`
 	CurrentApplication      *TelegramCurrentApplication `json:"currentApplication"`
 }
 

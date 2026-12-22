@@ -1220,8 +1220,6 @@ public sealed class ApplicationService
         ActiveApplicationStatus = availability.ActiveApplicationStatus,
         CooldownEndsAt = availability.CooldownEndsAt,
         GrantsAccess = campaign.GrantsAccess,
-        MaxApproved = campaign.MaxApproved,
-        ApprovedCount = availability.ApprovedCount,
         CurrentApplication = availability.CurrentApplication
     };
 
