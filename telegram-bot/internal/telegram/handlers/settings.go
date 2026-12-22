@@ -59,7 +59,7 @@ func (h *Handler) HandleNotifyCallback(
 
 		prefs, err := h.api.GetNotificationPrefs(ctx, userID)
 		if err != nil {
-			return h.notificationPrefsError(ctx, err)
+			return h.notificationPrefsError(ctx, userID, err)
 		}
 		if prefs == nil {
 			return CallbackResult{Text: temporaryMessage, Result: "api_error"}
@@ -80,13 +80,13 @@ func (h *Handler) HandleNotifyCallback(
 
 		updated, err := h.api.UpdateNotificationPrefs(ctx, userID, request)
 		if err != nil {
-			return h.notificationPrefsError(ctx, err)
+			return h.notificationPrefsError(ctx, userID, err)
 		}
 		if updated == nil {
 			return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 		}
 
-		return renderSettingsScreen(updated)
+		return renderSettingsScreen(updated, h.commandAllowed(ctx, userID, commandProfile))
 	}
 
 	return CallbackResult{Text: temporaryMessage, Result: "user_error"}
@@ -95,21 +95,21 @@ func (h *Handler) HandleNotifyCallback(
 func (h *Handler) settingsScreen(ctx context.Context, userID int64) CallbackResult {
 	prefs, err := h.api.GetNotificationPrefs(ctx, userID)
 	if err != nil {
-		return h.notificationPrefsError(ctx, err)
+		return h.notificationPrefsError(ctx, userID, err)
 	}
 	if prefs == nil {
 		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
 	}
-	return renderSettingsScreen(prefs)
+	return renderSettingsScreen(prefs, h.commandAllowed(ctx, userID, commandProfile))
 }
 
-func (h *Handler) notificationPrefsError(ctx context.Context, err error) CallbackResult {
+func (h *Handler) notificationPrefsError(ctx context.Context, userID int64, err error) CallbackResult {
 	h.logAPIError(ctx, commandSettings, err)
 	switch {
 	case isAPIErrorCode(err, "USER_NOT_FOUND"):
 		return CallbackResult{
 			Text:     startUnlinkedMessage,
-			Keyboard: hUnlinkedKeyboard(),
+			Keyboard: h.unlinkedKeyboard(ctx, userID),
 			Result:   "user_error",
 		}
 	case isMaintenance(err):
@@ -119,7 +119,7 @@ func (h *Handler) notificationPrefsError(ctx context.Context, err error) Callbac
 	}
 }
 
-func renderSettingsScreen(prefs *api.NotificationPrefs) CallbackResult {
+func renderSettingsScreen(prefs *api.NotificationPrefs, showProfileBack bool) CallbackResult {
 	text := fmt.Sprintf(
 		"%s (%s)\n\n"+
 			"Управляйте тем, какие оповещения приходят от платформы:\n\n"+
@@ -136,12 +136,17 @@ func renderSettingsScreen(prefs *api.NotificationPrefs) CallbackResult {
 		onOffLabel(prefs.BanEvents),
 	)
 
-	keyboard := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
+	rows := [][]models.InlineKeyboardButton{
 		{callbackButton(notifyLoginLabel+": "+onOffLabel(prefs.LoginNewIP), "notify:toggle:"+notifyLoginField)},
 		{callbackButton(notifyPasswordLabel+": "+onOffLabel(prefs.PasswordChanged), "notify:toggle:"+notifyPasswordField)},
 		{callbackButton(notifyBansLabel+": "+onOffLabel(prefs.BanEvents), "notify:toggle:"+notifyBansField)},
-		{callbackButton(settingsBackLabel, "profile:open")},
-	}}
+	}
+	if showProfileBack {
+		rows = append(rows, []models.InlineKeyboardButton{
+			callbackButton(settingsBackLabel, "profile:open"),
+		})
+	}
+	keyboard := &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 
 	return CallbackResult{
 		Text:     text,

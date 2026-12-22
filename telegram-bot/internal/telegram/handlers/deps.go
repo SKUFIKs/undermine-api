@@ -84,6 +84,7 @@ type Messenger interface {
 	SendDocument(ctx context.Context, chatID int64, fileID string, caption string, options SupportMessageOptions) (int, error)
 	EditMessage(ctx context.Context, chatID int64, messageID int, text string, keyboard *models.InlineKeyboardMarkup) error
 	DeleteMessage(ctx context.Context, chatID int64, messageID int) error
+	SetMyCommands(ctx context.Context, chatID int64, commands []models.BotCommand) error
 }
 
 // Observer receives command, download view, callback and support counters.
@@ -144,6 +145,10 @@ type Handler struct {
 	availabilityMu  sync.Mutex
 	availability    api.ApplicationAvailability
 	availabilityAt  time.Time
+
+	menuMu         sync.Mutex
+	menuSignatures map[int64]string
+	knownChats     map[int64]int64
 }
 
 // New builds a Handler. A nil logger falls back to slog.Default.
@@ -173,6 +178,8 @@ func New(
 		chatSyncDebounce:       10 * time.Minute,
 		chatSyncSeen:           make(map[int64]time.Time),
 		availabilityTTL:        60 * time.Second,
+		menuSignatures:         make(map[int64]string),
+		knownChats:             make(map[int64]int64),
 	}
 	h.adminFSM = newAdminFSMStore(h.adminFSMTTL, h.observeAdminFSMActive)
 	h.applicationFSM = newApplicationFSMStore(

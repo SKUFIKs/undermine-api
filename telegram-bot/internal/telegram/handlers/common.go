@@ -33,24 +33,46 @@ const (
 )
 
 func (h *Handler) commandAllowed(ctx context.Context, telegramID int64, command string) bool {
+	disabled, _ := h.commandDisabledSet(ctx, telegramID)
+	return commandAllowedWithDisabled(disabled, command)
+}
+
+func (h *Handler) commandDisabledSet(
+	ctx context.Context,
+	telegramID int64,
+) (map[string]struct{}, bool) {
 	if h == nil || h.api == nil || telegramID <= 0 {
-		return false
+		return nil, false
 	}
 	access, err := h.api.GetTelegramCommandAccess(ctx, telegramID)
 	if err != nil {
 		// CommandAccessGuard is fail-open when policy lookup fails; keep the button
 		// discoverable in the same failure mode.
-		return true
+		return nil, false
 	}
 	if access == nil {
-		return true
+		return map[string]struct{}{}, true
 	}
-	for _, disabled := range access.DisabledCommands {
-		if strings.EqualFold(strings.TrimSpace(disabled), command) {
-			return false
+	disabled := make(map[string]struct{}, len(access.DisabledCommands))
+	for _, raw := range access.DisabledCommands {
+		key := strings.ToLower(strings.TrimSpace(raw))
+		if key != "" {
+			disabled[key] = struct{}{}
 		}
 	}
-	return true
+	return disabled, true
+}
+
+func commandAllowedWithDisabled(disabled map[string]struct{}, command string) bool {
+	if disabled == nil {
+		return true
+	}
+	key := strings.ToLower(strings.TrimSpace(command))
+	if key == "" {
+		return true
+	}
+	_, blocked := disabled[key]
+	return !blocked
 }
 
 func userMessage(update *models.Update) (*models.Message, bool) {

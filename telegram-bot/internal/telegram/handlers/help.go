@@ -6,6 +6,8 @@ import (
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
+
+	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
 )
 
 func (h *Handler) visibleCommandKeys(
@@ -13,28 +15,39 @@ func (h *Handler) visibleCommandKeys(
 	userID int64,
 	includeStart bool,
 ) []string {
-	showRecruitment, showSurvey := h.applicationEntryVisibility(ctx, userID)
+	disabled, _ := h.commandDisabledSet(ctx, userID)
+	return h.visibleCommandKeysFor(h.ApplicationAvailability(ctx), disabled, includeStart)
+}
+
+func (h *Handler) visibleCommandKeysFor(
+	availability api.ApplicationAvailability,
+	disabled map[string]struct{},
+	includeStart bool,
+) []string {
 	var commands []string
-	for _, command := range []string{commandDownload, commandServers, commandProfile, commandSettings, commandSupport} {
-		if h.commandAllowed(ctx, userID, command) {
+	appendAllowed := func(command string) {
+		if commandAllowedWithDisabled(disabled, command) {
 			commands = append(commands, command)
 		}
 	}
-	if showRecruitment {
-		commands = append(commands, commandApply)
+	appendAllowed(commandDownload)
+	if availability.HasRecruitment {
+		appendAllowed(commandApply)
 	}
-	if showSurvey {
-		commands = append(commands, commandSurvey)
+	if availability.HasSurvey {
+		appendAllowed(commandSurvey)
 	}
-	if h.commandAllowed(ctx, userID, commandUnlink) {
-		commands = append(commands, commandUnlink)
+	appendAllowed(commandServers)
+	appendAllowed(commandProfile)
+	appendAllowed(commandSettings)
+	if h.supportEnabled() {
+		appendAllowed(commandSupport)
 	}
+	appendAllowed(commandUnlink)
 	if includeStart {
-		commands = append(commands, commandStart)
+		appendAllowed(commandStart)
 	}
-	if h.commandAllowed(ctx, userID, commandHelp) {
-		commands = append(commands, commandHelp)
-	}
+	appendAllowed(commandHelp)
 	return commands
 }
 

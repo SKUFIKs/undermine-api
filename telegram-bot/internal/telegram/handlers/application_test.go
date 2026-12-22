@@ -163,7 +163,7 @@ func TestCampaignCardStatuses(t *testing.T) {
 			ID: 44, Status: "in_review",
 		}
 
-		card := handler.applicationCampaignCard(campaign)
+		card := handler.applicationCampaignCard(context.Background(), 123, campaign)
 		if !strings.Contains(card.Text, "На рассмотрении") ||
 			!strings.Contains(card.Text, "Статус заявки:") ||
 			strings.Contains(card.Text, "Заявка #") ||
@@ -186,7 +186,7 @@ func TestCampaignCardStatuses(t *testing.T) {
 			campaign.Availability.CurrentApplication = &api.TelegramCurrentApplication{
 				ID: 45, Status: "approved",
 			}
-			card := handler.applicationCampaignCard(campaign)
+			card := handler.applicationCampaignCard(context.Background(), 123, campaign)
 			hasDownload := hasCallbackButton(card.Keyboard, downloadButtonLabel, "dl:open")
 			if hasDownload != grants {
 				t.Fatalf("grants=%v download button=%v", grants, hasDownload)
@@ -206,7 +206,7 @@ func TestCampaignCardStatuses(t *testing.T) {
 			DecisionComment: stringPtr("Не хватает <деталей>"),
 		}
 		campaign.Availability.CooldownEndsAt = appTimePtr(time.Date(2027, 1, 2, 3, 4, 0, 0, time.UTC))
-		card := handler.applicationCampaignCard(campaign)
+		card := handler.applicationCampaignCard(context.Background(), 123, campaign)
 		for _, want := range []string{
 			"Отклонена", "Не хватает &lt;деталей&gt;", "Повторная подача",
 			"02.01.2027 03:04 UTC",
@@ -222,7 +222,7 @@ func TestCampaignCardStatuses(t *testing.T) {
 		campaign.Availability.CanApply = true
 		campaign.Availability.BlockedReason = nil
 		campaign.Availability.CooldownEndsAt = nil
-		reapply := handler.applicationCampaignCard(campaign)
+		reapply := handler.applicationCampaignCard(context.Background(), 123, campaign)
 		if !hasCallbackButton(reapply.Keyboard, "Подать заявку заново", "app:start:7") {
 			t.Fatalf("reapply button missing: %+v", reapply.Keyboard)
 		}

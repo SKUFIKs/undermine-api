@@ -268,6 +268,79 @@ func TestStartKeyboardsLinkedAndUnlinked(t *testing.T) {
 	}
 }
 
+func TestStartHidesUnauthorizedButtonsAndSyncsPersonalMenu(t *testing.T) {
+	t.Parallel()
+
+	handler, apiClient, messenger, _ := newSupportTestHandler()
+	apiClient.profileErr = apiError(404, "USER_NOT_FOUND", "no")
+	apiClient.appAvailability = &api.ApplicationAvailability{}
+	apiClient.commandAccess = &api.TelegramCommandAccess{
+		Role:             "user",
+		DisabledCommands: []string{"download", "servers", "support"},
+	}
+
+	handler.Start(context.Background(), nil, updateWithText("/start"))
+
+	message := lastSent(t, messenger)
+	for _, button := range []struct{ label, data string }{
+		{downloadButtonLabel, "dl:open"},
+		{"Серверы", "servers:open"},
+		{supportButtonLabel, "sup:start"},
+	} {
+		if hasCallbackButton(message.keyboard, button.label, button.data) {
+			t.Fatalf("unauthorized button %s/%s was shown: %+v",
+				button.label, button.data, message.keyboard)
+		}
+	}
+	if len(messenger.menus) != 1 {
+		t.Fatalf("personal menu updates = %d, want 1", len(messenger.menus))
+	}
+	menu := messenger.menus[0]
+	if menu.chatID != 42 {
+		t.Fatalf("menu chat id = %d, want 42", menu.chatID)
+	}
+	var got []string
+	for _, command := range menu.commands {
+		got = append(got, command.Command)
+	}
+	want := "profile,settings,unlink,help"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("personal menu commands = %q, want %q", strings.Join(got, ","), want)
+	}
+}
+
+func TestProfileHidesUnauthorizedCommandButtons(t *testing.T) {
+	t.Parallel()
+
+	handler, apiClient, messenger, _ := newSupportTestHandler()
+	apiClient.profile = &api.UserProfile{
+		UserID: 42, Username: "steve", RealName: "Steve", Role: "user",
+		Statistics: api.UserStatistics{},
+	}
+	apiClient.commandAccess = &api.TelegramCommandAccess{
+		Role:             "user",
+		DisabledCommands: []string{"servers", "settings", "support", "unlink"},
+	}
+
+	handler.Profile(context.Background(), nil, updateWithText("/profile"))
+
+	message := lastSent(t, messenger)
+	for _, button := range []struct{ label, data string }{
+		{"Серверы", "servers:open"},
+		{"Уведомления", "notify:open"},
+		{supportButtonLabel, "sup:start"},
+		{"Отвязать Telegram", "unlink:ask"},
+	} {
+		if hasCallbackButton(message.keyboard, button.label, button.data) {
+			t.Fatalf("unauthorized profile button %s/%s was shown: %+v",
+				button.label, button.data, message.keyboard)
+		}
+	}
+	if !hasCallbackButton(message.keyboard, "Обновить", "profile:open") {
+		t.Fatalf("profile refresh button missing: %+v", message.keyboard)
+	}
+}
+
 func TestUnlinkTwoStepCancelConfirmAndErrors(t *testing.T) {
 	t.Parallel()
 

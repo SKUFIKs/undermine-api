@@ -35,6 +35,7 @@ func (h *Handler) Start(ctx context.Context, _ *bot.Bot, update *models.Update) 
 	if message.Chat.Type != models.ChatTypePrivate {
 		return
 	}
+	defer h.SyncCommandMenu(ctx, message.Chat.ID, message.From.ID)
 
 	if payload == "" {
 		h.startGreeting(ctx, message)
@@ -59,7 +60,8 @@ func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
 		switch {
 		case isAPIErrorCode(err, "USER_NOT_FOUND"):
 			h.sendWithKeyboard(ctx, message.Chat.ID, startUnlinkedMessage,
-				h.startKeyboard(false, showRecruitment, showSurvey), commandStart, "user_error")
+				h.startKeyboard(ctx, message.From.ID, false, showRecruitment, showSurvey),
+				commandStart, "user_error")
 		case isMaintenance(err):
 			h.send(ctx, message.Chat.ID, maintenanceMessage, commandStart, "api_error")
 		default:
@@ -90,7 +92,7 @@ func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
 		ctx,
 		message.Chat.ID,
 		text,
-		h.startKeyboard(true, showRecruitment, showSurvey),
+		h.startKeyboard(ctx, message.From.ID, true, showRecruitment, showSurvey),
 		commandStart,
 		"success",
 	)

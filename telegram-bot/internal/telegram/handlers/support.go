@@ -49,8 +49,12 @@ type supportInput struct {
 	attachment    *supportAttachment
 }
 
-func (h *Handler) withSupportButton(kb *models.InlineKeyboardMarkup) *models.InlineKeyboardMarkup {
-	if kb == nil || !h.supportEnabled() {
+func (h *Handler) withSupportButton(
+	ctx context.Context,
+	userID int64,
+	kb *models.InlineKeyboardMarkup,
+) *models.InlineKeyboardMarkup {
+	if kb == nil || !h.supportEnabled() || !h.commandAllowed(ctx, userID, commandSupport) {
 		return kb
 	}
 	rows := make([][]models.InlineKeyboardButton, 0, len(kb.InlineKeyboard)+1)

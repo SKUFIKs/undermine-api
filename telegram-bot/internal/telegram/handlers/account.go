@@ -29,7 +29,7 @@ func (h *Handler) HandleProfileCallback(ctx context.Context, userID int64) Callb
 		h.logAPIError(ctx, commandProfile, err)
 		switch {
 		case isAPIErrorCode(err, "USER_NOT_FOUND"):
-			return unlinkedProfileScreen()
+			return h.unlinkedProfileScreen(ctx, userID)
 		case isMaintenance(err):
 			return CallbackResult{Text: maintenanceMessage, Result: "api_error"}
 		default:
@@ -41,35 +41,53 @@ func (h *Handler) HandleProfileCallback(ctx context.Context, userID int64) Callb
 	}
 	return CallbackResult{
 		Text:     renderProfileText(profile, h.location()),
-		Keyboard: h.profileKeyboard(profile),
+		Keyboard: h.profileKeyboard(ctx, userID, profile),
 		Result:   "success",
 	}
 }
 
-func unlinkedProfileScreen() CallbackResult {
+func (h *Handler) unlinkedProfileScreen(ctx context.Context, userID int64) CallbackResult {
 	return CallbackResult{
 		Text:     startUnlinkedMessage,
-		Keyboard: hUnlinkedKeyboard(),
+		Keyboard: h.unlinkedKeyboard(ctx, userID),
 		Result:   "user_error",
 	}
 }
 
-func hUnlinkedKeyboard() *models.InlineKeyboardMarkup {
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-		callbackButton(downloadButtonLabel, "dl:open"),
-		callbackButton("Серверы", "servers:open"),
-	}}}
+func (h *Handler) unlinkedKeyboard(ctx context.Context, userID int64) *models.InlineKeyboardMarkup {
+	disabled, _ := h.commandDisabledSet(ctx, userID)
+	var buttons []models.InlineKeyboardButton
+	if commandAllowedWithDisabled(disabled, commandDownload) {
+		buttons = append(buttons, callbackButton(downloadButtonLabel, "dl:open"))
+	}
+	if commandAllowedWithDisabled(disabled, commandServers) {
+		buttons = append(buttons, callbackButton("Серверы", "servers:open"))
+	}
+	if len(buttons) == 0 {
+		return nil
+	}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{buttons}}
 }
 
 func (h *Handler) startKeyboard(
+	ctx context.Context,
+	userID int64,
 	linked bool,
 	showRecruitment bool,
 	showSurvey bool,
 ) *models.InlineKeyboardMarkup {
-	rows := [][]models.InlineKeyboardButton{{
-		callbackButton(downloadButtonLabel, "dl:open"),
-		callbackButton("Серверы", "servers:open"),
-	}}
+	disabled, _ := h.commandDisabledSet(ctx, userID)
+	var rows [][]models.InlineKeyboardButton
+	var primary []models.InlineKeyboardButton
+	if commandAllowedWithDisabled(disabled, commandDownload) {
+		primary = append(primary, callbackButton(downloadButtonLabel, "dl:open"))
+	}
+	if commandAllowedWithDisabled(disabled, commandServers) {
+		primary = append(primary, callbackButton("Серверы", "servers:open"))
+	}
+	if len(primary) > 0 {
+		rows = append(rows, primary)
+	}
 	var applicationButtons []models.InlineKeyboardButton
 	if showRecruitment {
 		applicationButtons = append(
@@ -88,30 +106,50 @@ func (h *Handler) startKeyboard(
 	}
 	if linked {
 		var row []models.InlineKeyboardButton
-		row = append(row, callbackButton("Профиль", "profile:open"))
-		if h.supportEnabled() {
+		if commandAllowedWithDisabled(disabled, commandProfile) {
+			row = append(row, callbackButton("Профиль", "profile:open"))
+		}
+		if h.supportEnabled() && commandAllowedWithDisabled(disabled, commandSupport) {
 			row = append(row, callbackButton(supportButtonLabel, "sup:start"))
 		}
-		rows = append(rows, row)
-	} else if h.supportEnabled() {
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
+	} else if h.supportEnabled() && commandAllowedWithDisabled(disabled, commandSupport) {
 		rows = append(rows, []models.InlineKeyboardButton{
 			callbackButton(supportButtonLabel, "sup:start"),
 		})
 	}
+	if len(rows) == 0 {
+		return nil
+	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
-func (h *Handler) profileKeyboard(profile *api.UserProfile) *models.InlineKeyboardMarkup {
-	rows := [][]models.InlineKeyboardButton{{
-		callbackButton("Серверы", "servers:open"),
-		callbackButton("Уведомления", "notify:open"),
-	}}
+func (h *Handler) profileKeyboard(
+	ctx context.Context,
+	userID int64,
+	profile *api.UserProfile,
+) *models.InlineKeyboardMarkup {
+	disabled, _ := h.commandDisabledSet(ctx, userID)
+	var rows [][]models.InlineKeyboardButton
+	var first []models.InlineKeyboardButton
+	if commandAllowedWithDisabled(disabled, commandServers) {
+		first = append(first, callbackButton("Серверы", "servers:open"))
+	}
+	if commandAllowedWithDisabled(disabled, commandSettings) {
+		first = append(first, callbackButton("Уведомления", "notify:open"))
+	}
+	if len(first) > 0 {
+		rows = append(rows, first)
+	}
 	second := []models.InlineKeyboardButton{callbackButton("Обновить", "profile:open")}
-	if profile != nil && !profile.IsBanned {
+	if profile != nil && !profile.IsBanned &&
+		commandAllowedWithDisabled(disabled, commandUnlink) {
 		second = append(second, callbackButton(unlinkAskLabel, "unlink:ask"))
 	}
 	rows = append(rows, second)
-	if h.supportEnabled() {
+	if h.supportEnabled() && commandAllowedWithDisabled(disabled, commandSupport) {
 		rows = append(rows, []models.InlineKeyboardButton{
 			callbackButton(supportButtonLabel, "sup:start"),
 		})

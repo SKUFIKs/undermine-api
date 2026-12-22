@@ -20,6 +20,10 @@ type commandAccessProvider interface {
 	GetTelegramCommandAccess(ctx context.Context, telegramID int64) (*api.TelegramCommandAccess, error)
 }
 
+type commandMenuSyncer interface {
+	SyncCommandMenuForPolicy(ctx context.Context, chatID, userID int64, disabled map[string]struct{})
+}
+
 type commandAccessEntry struct {
 	role     string
 	disabled map[string]struct{}
@@ -110,7 +114,12 @@ func (c *commandAccessCache) cleanupLocked(now time.Time) {
 
 // CommandAccessGuard enforces the per-role bot command switches configured in the API admin
 // panel. The API call is cached per Telegram account; failures fall back to existing behavior.
-func CommandAccessGuard(apiClient commandAccessProvider, logger *slog.Logger, ttl time.Duration) bot.Middleware {
+func CommandAccessGuard(
+	apiClient commandAccessProvider,
+	menuSync commandMenuSyncer,
+	logger *slog.Logger,
+	ttl time.Duration,
+) bot.Middleware {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -138,6 +147,17 @@ func CommandAccessGuard(apiClient commandAccessProvider, logger *slog.Logger, tt
 				)
 				next(ctx, b, update)
 				return
+			}
+			if menuSync != nil {
+				if chatType, chatID, ok := updateChat(update); ok &&
+					chatType == models.ChatTypePrivate && chatID > 0 {
+					menuSync.SyncCommandMenuForPolicy(
+						ctx,
+						chatID,
+						update.EffectiveUser().ID,
+						entry.disabled,
+					)
+				}
 			}
 
 			// Application callbacks belong to both /apply and /survey: disabling only one
