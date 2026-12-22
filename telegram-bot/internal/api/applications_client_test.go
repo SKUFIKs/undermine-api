@@ -28,7 +28,7 @@ func TestApplicationEndpointsAndMetrics(t *testing.T) {
 				"id":7,"slug":"beta","title":"Beta","description":"desc","welcomeMessage":"welcome",
 				"requireLinkedAccount":false,"canApply":true,"blockedReason":null,
 				"activeApplicationId":null,"activeApplicationStatus":null,"cooldownEndsAt":null,
-				"grantsAccess":true,"maxApproved":5,"approvedCount":2,
+				"grantsAccess":true,
 				"currentApplication":{"id":55,"status":"rejected","decisionComment":"fix","reviewedAt":"2026-12-18T10:00:00Z"}
 			}]}`))
 
@@ -47,7 +47,7 @@ func TestApplicationEndpointsAndMetrics(t *testing.T) {
 						{"value":"a","label":"A"},{"value":"b","label":"B"},{"value":"c","label":"C"}
 					]}
 				}],
-				"availability":{"id":7,"title":"Beta","canApply":true,"grantsAccess":true,"maxApproved":5,"approvedCount":2}
+				"availability":{"id":7,"title":"Beta","canApply":true,"grantsAccess":true}
 			}`))
 
 		case r.Method == http.MethodGet &&
@@ -95,8 +95,7 @@ func TestApplicationEndpointsAndMetrics(t *testing.T) {
 		t.Fatalf("GetOpenCampaigns = %+v err=%v", open, err)
 	}
 	campaign := open.Campaigns[0]
-	if !campaign.GrantsAccess || campaign.MaxApproved == nil || *campaign.MaxApproved != 5 ||
-		campaign.ApprovedCount != 2 || campaign.CurrentApplication == nil ||
+	if !campaign.GrantsAccess || campaign.CurrentApplication == nil ||
 		campaign.CurrentApplication.ID != 55 ||
 		campaign.CurrentApplication.DecisionComment == nil ||
 		*campaign.CurrentApplication.DecisionComment != "fix" {

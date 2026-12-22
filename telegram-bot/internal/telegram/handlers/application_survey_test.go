@@ -14,13 +14,12 @@ import (
 
 func testSurveyCampaign(completed bool) *api.TelegramApplicationCampaignResponse {
 	availability := api.TelegramOpenCampaign{
-		ID:            9,
-		Slug:          "survey-season-1",
-		Title:         "Опрос после сезона",
-		Kind:          "survey",
-		CanApply:      !completed,
-		GrantsAccess:  false,
-		ApprovedCount: 0,
+		ID:           9,
+		Slug:         "survey-season-1",
+		Title:        "Опрос после сезона",
+		Kind:         "survey",
+		CanApply:     !completed,
+		GrantsAccess: false,
 	}
 	if completed {
 		availability.BlockedReason = stringPtr("APPLICATION_ALREADY_COMPLETED")

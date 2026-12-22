@@ -313,8 +313,7 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 			accessLine = "\n\nДоступ к проекту открыт."
 		}
 		text := safeMessage(fmt.Sprintf(
-			"Заявка #%d одобрена\n\nНабор: <b>%s</b>\n\n%s%s",
-			data.ApplicationID,
+			"Заявка одобрена\n\nНабор: <b>%s</b>\n\n%s%s",
 			escapeValue(optionalText(data.CampaignTitle, "без названия"), 120),
 			body,
 			accessLine,
@@ -347,8 +346,7 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 			}
 		}
 		return render(fmt.Sprintf(
-			"Заявка #%d отклонена\n\nНабор: <b>%s</b>\n\n%s%s\n\n%s",
-			data.ApplicationID,
+			"Заявка отклонена\n\nНабор: <b>%s</b>\n\n%s%s\n\n%s",
 			escapeValue(optionalText(data.CampaignTitle, "без названия"), 120),
 			body,
 			comment,

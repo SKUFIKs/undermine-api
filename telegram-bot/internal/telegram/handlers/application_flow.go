@@ -978,8 +978,7 @@ func (h *Handler) applicationSubmitCallback(ctx context.Context, userID int64) C
 	}
 	return CallbackResult{
 		Text: fmt.Sprintf(
-			"Заявка #%d отправлена.\n\nНабор: <b>%s</b>\nСтатус: <b>На рассмотрении</b>\n\nОтвет придёт в этот чат.",
-			response.ApplicationID,
+			"Заявка отправлена.\n\nНабор: <b>%s</b>\nСтатус: <b>На рассмотрении</b>\n\nОтвет придёт в этот чат.",
 			escapeAdminText(state.CampaignTitle, 200),
 		),
 		Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
