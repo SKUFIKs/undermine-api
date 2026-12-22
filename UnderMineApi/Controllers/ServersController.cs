@@ -4,7 +4,9 @@ using Microsoft.EntityFrameworkCore;
 using UnderMineApi.Data;
 using UnderMineApi.Models;
 using UnderMineApi.Services;
+using UnderMineApi.Services.Interfaces;
 using UnderMineApi.DTOs;
+using System.Security.Claims;
 
 namespace UnderMineApi.Controllers;
 
@@ -19,6 +21,7 @@ public class ServersController : ControllerBase
     private readonly BuildLinkService _buildLink;
     private readonly ServerStatusService _serverStatus;
     private readonly ServerAuthKeyService _authKeys;
+    private readonly IAccessGateService? _accessGate;
 
 
     public ServersController(
@@ -27,7 +30,8 @@ public class ServersController : ControllerBase
         ConfigCacheService cache,
         BuildLinkService buildLink,
         ServerStatusService serverStatus,
-        ServerAuthKeyService authKeys)
+        ServerAuthKeyService authKeys,
+        IAccessGateService? accessGate = null)
     {
         _context = context;
         _logger = logger;
@@ -35,11 +39,15 @@ public class ServersController : ControllerBase
         _buildLink = buildLink;
         _serverStatus = serverStatus;
         _authKeys = authKeys;
+        _accessGate = accessGate;
     }
 
     [HttpGet("servers")]
     public async Task<IActionResult> GetServers()
     {
+        var denied = await CheckPermissionAsync(UserPermissions.ServersList, HttpContext.RequestAborted);
+        if (denied != null)
+            return denied;
         var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;
         using (_logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId }))
         {
@@ -101,6 +109,9 @@ public class ServersController : ControllerBase
     [HttpGet("servers/status")]
     public async Task<IActionResult> GetServerStatuses(CancellationToken cancellationToken = default)
     {
+        var denied = await CheckPermissionAsync(UserPermissions.ServersList, cancellationToken);
+        if (denied != null)
+            return denied;
         try
         {
             var statuses = await _serverStatus.GetActiveStatusesAsync(cancellationToken);
@@ -116,6 +127,9 @@ public class ServersController : ControllerBase
     [HttpGet("servers/{id:long}")]
     public async Task<IActionResult> GetServerDetails(long id)
     {
+        var denied = await CheckPermissionAsync(UserPermissions.ServersList, HttpContext.RequestAborted);
+        if (denied != null)
+            return denied;
         var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;
         using (_logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId }))
         {
@@ -191,6 +205,9 @@ public class ServersController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> GetBuildManifest(long id)
     {
+        var denied = await CheckPermissionAsync(UserPermissions.DownloadBuilds, HttpContext.RequestAborted);
+        if (denied != null)
+            return denied;
         var requestId = HttpContext.Items.ContainsKey("RequestId") ? HttpContext.Items["RequestId"]?.ToString() : null;
         using (_logger.BeginScope(new Dictionary<string, object?> { ["RequestId"] = requestId }))
         {
@@ -265,5 +282,25 @@ public class ServersController : ControllerBase
                 return StatusCode(500, new { Error = "INTERNAL_ERROR" });
             }
         }
+    }
+
+    private async Task<IActionResult?> CheckPermissionAsync(
+        string permission,
+        CancellationToken cancellationToken)
+    {
+        if (_accessGate == null || !_accessGate.IsEnabled)
+            return null;
+        var rawUserId = User.FindFirstValue("UserId")
+                        ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
+        long? userId = long.TryParse(rawUserId, out var parsed) && parsed > 0 ? parsed : null;
+        var result = await _accessGate.CheckAsync(userId, null, permission, cancellationToken);
+        if (result.Allowed)
+            return null;
+        return StatusCode(StatusCodes.Status403Forbidden, new
+        {
+            status = StatusCodes.Status403Forbidden,
+            error = result.ErrorCode ?? "ACCESS_GATE_REQUIRED",
+            message = result.Message ?? _accessGate.Message
+        });
     }
 }

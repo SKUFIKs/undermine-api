@@ -13,7 +13,8 @@ import (
 )
 
 const (
-	applicationEmptyListText   = "Сейчас нет открытых наборов и опросов."
+	applicationEmptyListText   = "Сейчас нет открытых наборов."
+	applicationEmptyAllText    = "Сейчас нет открытых наборов и опросов."
 	applicationEmptySurveyText = "Сейчас нет открытых опросов."
 	applicationStaleToast      = "Этот шаг уже неактуален"
 	applicationSubmitting      = "Заявка уже отправляется."
@@ -47,15 +48,35 @@ func (h *Handler) applicationSubmitting(userID int64) bool {
 }
 
 func (h *Handler) shouldShowApplyEntry(ctx context.Context, userID int64) bool {
-	if !h.commandAllowed(ctx, userID, commandApply) {
-		return false
+	showRecruitment, _ := h.applicationEntryVisibility(ctx, userID)
+	return showRecruitment
+}
+
+func (h *Handler) applicationEntryVisibility(
+	ctx context.Context,
+	userID int64,
+) (showRecruitment, showSurvey bool) {
+	availability := h.ApplicationAvailability(ctx)
+	showRecruitment = availability.HasRecruitment &&
+		h.commandAllowed(ctx, userID, commandApply)
+	showSurvey = availability.HasSurvey &&
+		h.commandAllowed(ctx, userID, commandSurvey)
+	return showRecruitment, showSurvey
+}
+
+func (h *Handler) applicationEntryButtons(
+	ctx context.Context,
+	userID int64,
+) []models.InlineKeyboardButton {
+	showRecruitment, showSurvey := h.applicationEntryVisibility(ctx, userID)
+	var buttons []models.InlineKeyboardButton
+	if showRecruitment {
+		buttons = append(buttons, callbackButton("Подать заявку", "app:list:recruitment"))
 	}
-	campaigns, err := h.api.GetOpenCampaigns(ctx, userID)
-	if err != nil {
-		h.logAPIError(ctx, commandApply, err)
-		return false
+	if showSurvey {
+		buttons = append(buttons, callbackButton("Пройти опрос", "app:list:survey"))
 	}
-	return campaigns != nil && len(campaigns.Campaigns) > 0
+	return buttons
 }
 
 // startApplyDeepLinkResult opens the campaign card for /start apply_<slug>. Closed or unknown
@@ -134,7 +155,7 @@ func (h *Handler) Apply(ctx context.Context, _ *bot.Bot, update *models.Update) 
 		return
 	}
 	h.clearSupportAdminAndApplicationFSMs(message.From.ID)
-	result := h.applicationListScreen(ctx, message.From.ID, "")
+	result := h.applicationListScreen(ctx, message.From.ID, "recruitment")
 	h.observeApplication("list", result.Result)
 	h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandApply, result.Result)
 }
@@ -177,7 +198,11 @@ func (h *Handler) HandleApplicationCallback(
 			return CallbackResult{SkipEdit: true, AnswerText: applicationSubmitting, Result: "user_error"}
 		}
 		h.clearSupportAdminAndApplicationFSMs(userID)
-		result := h.applicationListScreen(ctx, userID, "")
+		kindFilter := ""
+		if arg == "recruitment" || arg == "survey" {
+			kindFilter = arg
+		}
+		result := h.applicationListScreen(ctx, userID, kindFilter)
 		h.observeApplication("list", result.Result)
 		return result
 
@@ -355,9 +380,11 @@ func (h *Handler) applicationListScreen(
 		}
 	}
 	if len(items) == 0 {
-		emptyText := applicationEmptyListText
+		emptyText := applicationEmptyAllText
 		if kindFilter == "survey" {
 			emptyText = applicationEmptySurveyText
+		} else if kindFilter == "recruitment" {
+			emptyText = applicationEmptyListText
 		}
 		return CallbackResult{
 			Text:     emptyText,
@@ -381,6 +408,8 @@ func (h *Handler) applicationListScreen(
 	var b strings.Builder
 	if kindFilter == "survey" {
 		b.WriteString("Открытые опросы UnderMine\n\nВыбери опрос:")
+	} else if kindFilter == "recruitment" {
+		b.WriteString("Открытые наборы UnderMine\n\nВыбери набор:")
 	} else {
 		b.WriteString("Открытые наборы и опросы UnderMine\n\nВыбери:")
 	}

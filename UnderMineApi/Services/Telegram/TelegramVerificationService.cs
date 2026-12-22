@@ -271,7 +271,11 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
 
         if (_accessGate != null)
         {
-            var gate = await _accessGate.CheckAsync(user.Id, telegramId, cancellationToken);
+            var gate = await _accessGate.CheckAsync(
+                user.Id,
+                telegramId,
+                UserPermissions.AuthLogin,
+                cancellationToken);
             if (!gate.Allowed)
             {
                 AppMetrics.TelegramVerification("issue_code", "error");
@@ -419,7 +423,11 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
 
         if (_accessGate != null)
         {
-            var gate = await _accessGate.CheckAsync(user.Id, pendingTelegramId, cancellationToken);
+            var gate = await _accessGate.CheckAsync(
+                user.Id,
+                pendingTelegramId,
+                UserPermissions.AuthLogin,
+                cancellationToken);
             if (!gate.Allowed)
             {
                 AppMetrics.TelegramVerification("confirm", "error");

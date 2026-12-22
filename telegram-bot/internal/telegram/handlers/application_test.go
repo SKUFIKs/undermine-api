@@ -237,7 +237,7 @@ func TestStartApplyEntry_RespectsPolicyAndCampaignErrors(t *testing.T) {
 		apiClient.commandAccess = &api.TelegramCommandAccess{Role: "user"}
 
 		handler.Start(context.Background(), nil, updateWithText("/start"))
-		if !hasCallbackButton(lastSent(t, messenger).keyboard, "Подать заявку", "app:list") {
+		if !hasCallbackButton(lastSent(t, messenger).keyboard, "Подать заявку", "app:list:recruitment") {
 			t.Fatalf("apply button missing: %+v", lastSent(t, messenger).keyboard)
 		}
 
@@ -247,7 +247,7 @@ func TestStartApplyEntry_RespectsPolicyAndCampaignErrors(t *testing.T) {
 			DisabledCommands: []string{"apply"},
 		}
 		handler.Start(context.Background(), nil, updateWithText("/start"))
-		if hasCallbackButton(lastSent(t, messenger).keyboard, "Подать заявку", "app:list") {
+		if hasCallbackButton(lastSent(t, messenger).keyboard, "Подать заявку", "app:list:recruitment") {
 			t.Fatalf("disabled apply command must hide button")
 		}
 	})
@@ -257,13 +257,14 @@ func TestStartApplyEntry_RespectsPolicyAndCampaignErrors(t *testing.T) {
 		handler, apiClient, messenger, _ := newTestHandler()
 		apiClient.profile = &api.UserProfile{RealName: "Player", Username: "player"}
 		apiClient.openCampaignsErr = apiError(500, "INTERNAL_ERROR", "boom")
+		apiClient.appAvailabilityErr = apiError(500, "INTERNAL_ERROR", "boom")
 
 		handler.Start(context.Background(), nil, updateWithText("/start"))
 		message := lastSent(t, messenger)
 		if !strings.Contains(message.text, "Telegram привязан") {
 			t.Fatalf("start must still succeed: %s", message.text)
 		}
-		if hasCallbackButton(message.keyboard, "Подать заявку", "app:list") {
+		if hasCallbackButton(message.keyboard, "Подать заявку", "app:list:recruitment") {
 			t.Fatalf("campaign API error must hide apply button")
 		}
 	})
@@ -283,7 +284,7 @@ func TestStartLinkAccessGateRequiredShowsApplyButton(t *testing.T) {
 	if !strings.Contains(message.text, "Нужен допуск &lt;beta&gt;") {
 		t.Fatalf("gate message missing: %s", message.text)
 	}
-	if !hasCallbackButton(message.keyboard, "Подать заявку", "app:list") {
+	if !hasCallbackButton(message.keyboard, "Подать заявку", "app:list:recruitment") {
 		t.Fatalf("apply button missing: %+v", message.keyboard)
 	}
 
@@ -292,7 +293,7 @@ func TestStartLinkAccessGateRequiredShowsApplyButton(t *testing.T) {
 		Role: "user", DisabledCommands: []string{"apply"},
 	}
 	handler.Start(context.Background(), nil, updateWithText("/start link_secret"))
-	if hasCallbackButton(lastSent(t, messenger).keyboard, "Подать заявку", "app:list") {
+	if hasCallbackButton(lastSent(t, messenger).keyboard, "Подать заявку", "app:list:recruitment") {
 		t.Fatalf("disabled apply command must hide gate button")
 	}
 }
@@ -319,7 +320,7 @@ func TestDownloadAccessGateBlockedScreenAndMetrics(t *testing.T) {
 		strings.Contains(message.text, "secret.exe") {
 		t.Fatalf("unexpected gate screen: %s", message.text)
 	}
-	if !hasCallbackButton(message.keyboard, "Подать заявку", "app:list") ||
+	if !hasCallbackButton(message.keyboard, "Подать заявку", "app:list:recruitment") ||
 		!hasCallbackButton(message.keyboard, downloadRetryLabel, "dl:open") {
 		t.Fatalf("missing gate buttons: %+v", message.keyboard)
 	}
@@ -335,7 +336,7 @@ func TestDownloadAccessGateBlockedScreenAndMetrics(t *testing.T) {
 		Role: "user", DisabledCommands: []string{"apply"},
 	}
 	handler.Download(context.Background(), nil, updateWithText("/download"))
-	if hasCallbackButton(lastSent(t, messenger).keyboard, "Подать заявку", "app:list") {
+	if hasCallbackButton(lastSent(t, messenger).keyboard, "Подать заявку", "app:list:recruitment") {
 		t.Fatalf("disabled apply command must hide gate apply button")
 	}
 }

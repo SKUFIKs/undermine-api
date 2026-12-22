@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using UnderMineApi.DTOs;
 using UnderMineApi.Models;
 using UnderMineApi.Services;
+using UnderMineApi.Services.Telegram;
 using Xunit;
 
 namespace UnderMineApi.Tests;
@@ -447,6 +448,246 @@ public sealed class ApplicationSurveyAndSummaryTests
         Assert.Null(clone.AnnouncedAt);
         var clonedQuestion = Assert.Single(clone.Questions!);
         Assert.Equal(ApplicationQuestionTypes.Rating, clonedQuestion.QuestionType);
+    }
+
+    [Fact]
+    public async Task DeleteCampaign_RemovesResponsesAnswersQuestionsAndRevokesCampaignGrants()
+    {
+        using var env = new ApplicationTestEnvironment();
+        var campaign = await env.Campaigns.CreateCampaignAsync(new ApplicationCampaignWriteDto
+        {
+            Slug = "delete-with-data",
+            Title = "Delete with data",
+            Kind = ApplicationCampaignKinds.Recruitment,
+            Status = ApplicationCampaignStatuses.Draft,
+            Permissions = new List<string> { UserPermissions.DownloadLauncher }
+        }, "admin");
+        var question = await env.Campaigns.CreateQuestionAsync(campaign.Id, new ApplicationQuestionWriteDto
+        {
+            Title = "Q",
+            QuestionType = ApplicationQuestionTypes.Text,
+            IsRequired = true
+        }, "admin");
+        await env.Campaigns.SetStatusAsync(campaign.Id, ApplicationCampaignStatuses.Open, "admin");
+
+        var submitted = await env.Applications.SubmitAsync(new TelegramApplicationSubmitDto
+        {
+            TelegramId = 1001,
+            CampaignId = campaign.Id,
+            Answers = new()
+            {
+                new() { QuestionId = question.Id, Value = JsonSerializer.SerializeToElement("answer") }
+            }
+        });
+        var approved = await env.Applications.DecideAsync(
+            submitted.ApplicationId,
+            new ApplicationDecisionDto { Decision = "approved" },
+            "admin");
+        Assert.NotNull(approved?.GrantId);
+
+        var manual = await env.AccessGate.CreateGrantAsync(new AccessGrantCreateDto
+        {
+            TelegramId = 2002,
+            Permissions = new List<string> { UserPermissions.DownloadBuilds }
+        }, "admin");
+
+        Assert.True(await env.Campaigns.DeleteCampaignAsync(campaign.Id, "admin"));
+
+        Assert.False(await env.Context.ApplicationCampaigns.AsNoTracking()
+            .AnyAsync(c => c.Id == campaign.Id));
+        Assert.False(await env.Context.RecruitmentApplications.AsNoTracking()
+            .AnyAsync(a => a.CampaignId == campaign.Id));
+        Assert.False(await env.Context.ApplicationQuestions.AsNoTracking()
+            .AnyAsync(q => q.CampaignId == campaign.Id));
+        Assert.Equal(0, await env.Context.ApplicationAnswers.AsNoTracking().CountAsync());
+
+        var campaignGrant = await env.Context.AccessGrants.AsNoTracking()
+            .SingleAsync(g => g.Id == approved!.GrantId);
+        Assert.NotNull(campaignGrant.RevokedAt);
+        Assert.Contains(
+            UserPermissions.DownloadLauncher,
+            UserPermissions.ParseStored(campaignGrant.PermissionsJson, nullMeansAll: true));
+        var manualGrant = await env.Context.AccessGrants.AsNoTracking()
+            .SingleAsync(g => g.Id == manual.Id);
+        Assert.Null(manualGrant.RevokedAt);
+        Assert.Contains(
+            UserPermissions.DownloadBuilds,
+            UserPermissions.ParseStored(manualGrant.PermissionsJson, nullMeansAll: true));
+
+        var audit = await env.Context.AdminAudits.AsNoTracking()
+            .SingleAsync(a => a.Action == "delete_application_campaign" &&
+                              a.TargetId == campaign.Id);
+        Assert.Contains("applications=1", audit.Details ?? string.Empty);
+        Assert.Contains("revokedGrants=1", audit.Details ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task UserPermissions_AreCheckedPerProtectedSurface()
+    {
+        using var env = new ApplicationTestEnvironment();
+        await env.SetAccessGateAsync(enabled: true);
+        var user = await env.SeedUserAsync("scoped-player", telegramId: 3003);
+
+        var grant = await env.AccessGate.CreateGrantAsync(new AccessGrantCreateDto
+        {
+            UserId = user.Id,
+            Permissions = new List<string> { UserPermissions.DownloadLauncher }
+        }, "admin");
+        Assert.Contains(UserPermissions.DownloadLauncher, grant.Permissions);
+        Assert.True((await env.AccessGate.CheckAsync(
+            user.Id, null, UserPermissions.DownloadLauncher)).Allowed);
+        Assert.False((await env.AccessGate.CheckAsync(
+            user.Id, null, UserPermissions.DownloadBuilds)).Allowed);
+        Assert.False((await env.AccessGate.CheckAsync(
+            user.Id, null, UserPermissions.AuthLogin)).Allowed);
+
+        await env.AccessGate.UpdateGrantAsync(grant.Id, new AccessGrantUpdateDto
+        {
+            Permissions = new List<string> { UserPermissions.AuthLogin, UserPermissions.GameAuth }
+        }, "admin");
+        Assert.True((await env.AccessGate.CheckAsync(
+            user.Id, null, UserPermissions.AuthLogin)).Allowed);
+        Assert.True((await env.AccessGate.CheckAsync(
+            user.Id, null, UserPermissions.GameAuth)).Allowed);
+        Assert.False((await env.AccessGate.CheckAsync(
+            user.Id, null, UserPermissions.DownloadLauncher)).Allowed);
+    }
+
+    [Fact]
+    public async Task DefaultPermissions_AndApprovedRecruitmentPermissions_AreMerged()
+    {
+        using var env = new ApplicationTestEnvironment();
+        await env.SetAccessGateAsync(
+            true,
+            defaultPermissions: new[] { UserPermissions.AuthLogin, UserPermissions.ServersList });
+        var user = await env.SeedUserAsync("approved-player", telegramId: 4004);
+        var campaign = await env.Campaigns.CreateCampaignAsync(new ApplicationCampaignWriteDto
+        {
+            Slug = "permissions-merge",
+            Title = "Permissions merge",
+            Kind = ApplicationCampaignKinds.Recruitment,
+            Status = ApplicationCampaignStatuses.Draft,
+            Permissions = new List<string> { UserPermissions.DownloadLauncher }
+        }, "admin");
+        Assert.Equal(new[] { UserPermissions.DownloadLauncher }, campaign.Permissions);
+        var question = await env.Campaigns.CreateQuestionAsync(campaign.Id, new ApplicationQuestionWriteDto
+        {
+            Title = "Q",
+            QuestionType = ApplicationQuestionTypes.Text,
+            IsRequired = true
+        }, "admin");
+        await env.Campaigns.SetStatusAsync(campaign.Id, ApplicationCampaignStatuses.Open, "admin");
+
+        var before = await env.AccessGate.GetEffectivePermissionsAsync(user.Id, user.TelegramId);
+        Assert.Contains(UserPermissions.AuthLogin, before);
+        Assert.Contains(UserPermissions.ServersList, before);
+        Assert.DoesNotContain(UserPermissions.DownloadLauncher, before);
+
+        var submitted = await env.Applications.SubmitAsync(new TelegramApplicationSubmitDto
+        {
+            TelegramId = user.TelegramId!.Value,
+            CampaignId = campaign.Id,
+            Answers = new()
+            {
+                new() { QuestionId = question.Id, Value = JsonSerializer.SerializeToElement("ok") }
+            }
+        });
+        await env.Applications.DecideAsync(
+            submitted.ApplicationId,
+            new ApplicationDecisionDto { Decision = "approved" },
+            "admin");
+
+        var after = await env.AccessGate.GetEffectivePermissionsAsync(user.Id, user.TelegramId);
+        Assert.Contains(UserPermissions.DownloadLauncher, after);
+        Assert.DoesNotContain(UserPermissions.GameAuth, after);
+        Assert.True((await env.AccessGate.CheckAsync(
+            user.Id, null, UserPermissions.DownloadLauncher)).Allowed);
+    }
+
+    [Fact]
+    public async Task BotCommandPolicy_AppliesDefaultAndGrantedUserPermissions()
+    {
+        using var env = new ApplicationTestEnvironment();
+        await env.SetAccessGateAsync(
+            true,
+            defaultPermissions: new[]
+            {
+                UserPermissions.BotServers,
+                UserPermissions.ServersList,
+                UserPermissions.BotHelp
+            });
+        var policy = new TelegramBotCommandPolicyService(
+            env.Context,
+            NullLogger<TelegramBotCommandPolicyService>.Instance,
+            env.AccessGate);
+
+        var access = await policy.ResolveAccessAsync(6006);
+        Assert.DoesNotContain("servers", access.DisabledCommands);
+        Assert.Contains("download", access.DisabledCommands);
+        Assert.Contains("profile", access.DisabledCommands);
+        Assert.DoesNotContain("help", access.DisabledCommands);
+
+        env.Context.AccessGrants.Add(new AccessGrant
+        {
+            TelegramId = 6006,
+            SourceType = AccessGrantSourceTypes.Manual,
+            GrantedBy = "admin",
+            PermissionsJson = UserPermissions.Serialize(new[]
+            {
+                UserPermissions.BotProfile,
+                UserPermissions.BotDownload,
+                UserPermissions.DownloadLauncher
+            }),
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+        await env.Context.SaveChangesAsync();
+
+        access = await policy.ResolveAccessAsync(6006);
+        Assert.DoesNotContain("download", access.DisabledCommands);
+        Assert.DoesNotContain("profile", access.DisabledCommands);
+    }
+
+    [Fact]
+    public async Task ApplicationAvailability_CountsOnlyOpenCampaignsInsideTheirTimeWindow()
+    {
+        using var env = new ApplicationTestEnvironment();
+        await env.SeedCampaignAsync(
+            slug: "active-recruitment",
+            status: ApplicationCampaignStatuses.Open,
+            kind: ApplicationCampaignKinds.Recruitment);
+        await env.SeedCampaignAsync(
+            slug: "future-survey",
+            status: ApplicationCampaignStatuses.Open,
+            kind: ApplicationCampaignKinds.Survey,
+            startsAt: DateTimeOffset.UtcNow.AddHours(1));
+        await env.SeedCampaignAsync(
+            slug: "expired-survey",
+            status: ApplicationCampaignStatuses.Open,
+            kind: ApplicationCampaignKinds.Survey,
+            endsAt: DateTimeOffset.UtcNow.AddMinutes(-1));
+        await env.SeedCampaignAsync(
+            slug: "paused-survey",
+            status: ApplicationCampaignStatuses.Paused,
+            kind: ApplicationCampaignKinds.Survey);
+
+        var availability = await env.Applications.GetApplicationAvailabilityAsync();
+        Assert.True(availability.HasRecruitment);
+        Assert.False(availability.HasSurvey);
+        Assert.Equal(1, availability.RecruitmentCount);
+        Assert.Equal(0, availability.SurveyCount);
+
+        var open = await env.Applications.GetOpenCampaignsAsync(123);
+        var only = Assert.Single(open.Campaigns);
+        Assert.Equal("active-recruitment", only.Slug);
+
+        await env.SeedCampaignAsync(
+            slug: "active-survey",
+            status: ApplicationCampaignStatuses.Open,
+            kind: ApplicationCampaignKinds.Survey);
+        availability = await env.Applications.GetApplicationAvailabilityAsync();
+        Assert.True(availability.HasAny);
+        Assert.True(availability.HasSurvey);
+        Assert.Equal(1, availability.SurveyCount);
     }
 
     private static ApplicationAnnouncementService CreateAnnouncements(ApplicationTestEnvironment env) =>

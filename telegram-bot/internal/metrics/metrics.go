@@ -242,7 +242,7 @@ var (
 	}
 	allowedAPIEndpoints = map[string]struct{}{
 		"issue_code": {}, "get_user": {}, "get_bot_config": {}, "sync_chat": {}, "get_downloads": {}, "get_admin_downloads": {},
-		"get_open_campaigns": {}, "get_campaign_details": {},
+		"get_open_campaigns": {}, "get_application_availability": {}, "get_campaign_details": {},
 		"submit_application": {}, "withdraw_application": {},
 		"toggle_downloads": {}, "support_status": {}, "support_create_ticket": {},
 		"support_set_group_message": {}, "support_append_user_message": {},

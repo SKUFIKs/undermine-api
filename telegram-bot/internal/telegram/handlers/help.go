@@ -8,19 +8,87 @@ import (
 	"github.com/go-telegram/bot/models"
 )
 
-const helpMessage = "Команды:\n" +
-	"/download — скачать клиент\n" +
-	"/servers — статус игровых серверов\n" +
-	"/profile — профиль\n" +
-	"/settings — настройка уведомлений\n" +
-	"/support — обратиться в техподдержку\n" +
-	"/apply — подать заявку на участие\n" +
-	"/survey — пройти опрос\n" +
-	"/unlink — отвязать Telegram\n" +
-	"/start — подтверждение аккаунта\n" +
-	"/help — справка\n\n" +
-	"Для подтверждения аккаунта отправьте команду /start link_…, полученную при авторизации.\n\n" +
-	"Команды работают только в личных сообщениях."
+func (h *Handler) visibleCommandKeys(
+	ctx context.Context,
+	userID int64,
+	includeStart bool,
+) []string {
+	showRecruitment, showSurvey := h.applicationEntryVisibility(ctx, userID)
+	var commands []string
+	for _, command := range []string{commandDownload, commandServers, commandProfile, commandSettings, commandSupport} {
+		if h.commandAllowed(ctx, userID, command) {
+			commands = append(commands, command)
+		}
+	}
+	if showRecruitment {
+		commands = append(commands, commandApply)
+	}
+	if showSurvey {
+		commands = append(commands, commandSurvey)
+	}
+	if h.commandAllowed(ctx, userID, commandUnlink) {
+		commands = append(commands, commandUnlink)
+	}
+	if includeStart {
+		commands = append(commands, commandStart)
+	}
+	if h.commandAllowed(ctx, userID, commandHelp) {
+		commands = append(commands, commandHelp)
+	}
+	return commands
+}
+
+func commandDescription(command string) string {
+	switch command {
+	case commandDownload:
+		return "/download — скачать клиент"
+	case commandServers:
+		return "/servers — статус игровых серверов"
+	case commandProfile:
+		return "/profile — профиль"
+	case commandSettings:
+		return "/settings — настройка уведомлений"
+	case commandSupport:
+		return "/support — обратиться в техподдержку"
+	case commandApply:
+		return "/apply — подать заявку на участие"
+	case commandSurvey:
+		return "/survey — пройти опрос"
+	case commandUnlink:
+		return "/unlink — отвязать Telegram"
+	case commandStart:
+		return "/start — подтверждение аккаунта"
+	case commandHelp:
+		return "/help — справка"
+	default:
+		return ""
+	}
+}
+
+func (h *Handler) helpText(ctx context.Context, userID int64) string {
+	lines := []string{"Команды:"}
+	for _, command := range h.visibleCommandKeys(ctx, userID, true) {
+		if line := commandDescription(command); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines,
+		"",
+		"Для подтверждения аккаунта отправьте команду /start link_…, полученную при авторизации.",
+		"",
+		"Команды работают только в личных сообщениях.",
+	)
+	return strings.Join(lines, "\n")
+}
+
+func (h *Handler) availableCommandList(ctx context.Context, userID int64) string {
+	keys := h.visibleCommandKeys(ctx, userID, true)
+	commands := make([]string, 0, len(keys))
+	for _, key := range keys {
+		commands = append(commands, "/"+key)
+	}
+	return strings.Join(commands, ", ")
+}
 
 // Help handles /help.
 func (h *Handler) Help(ctx context.Context, _ *bot.Bot, update *models.Update) {
@@ -38,7 +106,7 @@ func (h *Handler) Help(ctx context.Context, _ *bot.Bot, update *models.Update) {
 		return
 	}
 
-	h.send(ctx, message.Chat.ID, helpMessage, commandHelp, "success")
+	h.send(ctx, message.Chat.ID, h.helpText(ctx, message.From.ID), commandHelp, "success")
 }
 
 // Default answers unknown commands and plain text without echoing user input.
@@ -67,8 +135,8 @@ func (h *Handler) Default(ctx context.Context, b *bot.Bot, update *models.Update
 		return
 	}
 
-	const text = "Неизвестная команда.\n\n" +
-		"Доступные команды: /download, /servers, /profile, /settings, /support, /apply, /survey, /unlink, /start, /help."
+	text := "Неизвестная команда.\n\n" +
+		"Доступные команды: " + h.availableCommandList(ctx, message.From.ID) + "."
 
 	h.send(ctx, message.Chat.ID, text, commandUnknown, "user_error")
 }

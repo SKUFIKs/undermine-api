@@ -138,6 +138,9 @@ type fakeAPI struct {
 	openCampaignsErr         error
 	openCampaignCalls        int
 	lastOpenCampaignTelegram int64
+	appAvailability          *api.ApplicationAvailability
+	appAvailabilityErr       error
+	appAvailabilityCalls     int
 	campaignDetails          map[int64]*api.TelegramApplicationCampaignResponse
 	campaignDetailsErr       error
 	campaignDetailCalls      int
@@ -182,6 +185,13 @@ func (f *fakeAPI) GetOpenCampaigns(
 	f.openCampaignCalls++
 	f.lastOpenCampaignTelegram = telegramID
 	return f.openCampaigns, f.openCampaignsErr
+}
+
+func (f *fakeAPI) GetApplicationAvailability(
+	_ context.Context,
+) (*api.ApplicationAvailability, error) {
+	f.appAvailabilityCalls++
+	return f.appAvailability, f.appAvailabilityErr
 }
 
 func (f *fakeAPI) GetCampaignDetails(
@@ -653,7 +663,13 @@ func (f *fakeObserver) SetFSMActive(count int) {
 }
 
 func newTestHandler() (*Handler, *fakeAPI, *fakeMessenger, *fakeObserver) {
-	apiClient := &fakeAPI{}
+	apiClient := &fakeAPI{
+		appAvailability: &api.ApplicationAvailability{
+			HasRecruitment: true,
+			HasSurvey:      true,
+			HasAny:         true,
+		},
+	}
 	messenger := &fakeMessenger{}
 	observer := &fakeObserver{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))

@@ -131,6 +131,9 @@ public sealed class AccessGateTests
         Assert.Equal("ACCESS_GATE_REQUIRED", ReadErrorCode(blockedResult.Value));
         Assert.Empty(await env.Context.McAuthAccounts.AsNoTracking().ToListAsync());
 
+        await env.SetAccessGateAsync(
+            true,
+            defaultPermissions: new[] { UserPermissions.AuthRegister });
         harness = CreateAuthHarness(env, verificationRequired: true);
         var allowed = await harness.Auth.Register(new RegRequestDto
         {
@@ -370,7 +373,7 @@ public sealed class AccessGateTests
 
         await env.SetAccessGateAsync(true, protectCleanArchives: false);
         SetPrincipal(controller, null);
-        Assert.IsType<OkObjectResult>(await controller.List());
+        Assert.Equal(403, Assert.IsType<ObjectResult>(await controller.List()).StatusCode);
     }
 
     [Fact]
@@ -410,8 +413,16 @@ public sealed class AccessGateTests
 
         await env.SetAccessGateAsync(true, protectDownloads: false);
         var notProtected = await service.GetPublicCatalogAsync(CancellationToken.None);
-        Assert.False(notProtected.AccessGateBlocked);
-        Assert.NotEmpty(notProtected.Platforms);
+        Assert.True(notProtected.AccessGateBlocked);
+        Assert.Empty(notProtected.Platforms);
+
+        await env.SetAccessGateAsync(
+            true,
+            protectDownloads: false,
+            defaultPermissions: new[] { UserPermissions.DownloadLauncher });
+        var defaultAllowed = await service.GetPublicCatalogAsync(5555, CancellationToken.None);
+        Assert.False(defaultAllowed.AccessGateBlocked);
+        Assert.NotEmpty(defaultAllowed.Platforms);
     }
 
     [Fact]

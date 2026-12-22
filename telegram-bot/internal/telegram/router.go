@@ -123,7 +123,11 @@ func (r CallbackRoute) MetricLabels() (string, string) {
 
 	if r.Module == "app" {
 		switch r.Action {
-		case "list", "back", "skip", "cancel", "submit", "restart":
+		case "list":
+			if r.Arg == "" || r.Arg == "recruitment" || r.Arg == "survey" {
+				return "app", "list"
+			}
+		case "back", "skip", "cancel", "submit", "restart":
 			if r.Arg == "" {
 				return "app", r.Action
 			}
@@ -370,6 +374,10 @@ func (r *CallbackRouter) matchApplicationRoute(
 	}
 	action := route.Action
 	switch action {
+	case "list":
+		if route.Arg != "" && route.Arg != "recruitment" && route.Arg != "survey" {
+			return callbackRouteEntry{}, false
+		}
 	case "open", "start", "wd_ask", "wd_ok":
 		if !isPositiveIntString(route.Arg) {
 			return callbackRouteEntry{}, false

@@ -99,16 +99,16 @@ public class AuthController : ControllerBase
                     return BadRequest(new { status = 400, message = "Invalid request data" });
                 }
 
-                // Without mandatory Telegram verification there is no later gate checkpoint
-                // between registration and login, so fail before creating an unusable account.
-                if (_accessGate?.IsEnabled == true &&
-                    !_telegramOptions.Value.VerificationRequired)
+                if (_accessGate?.IsEnabled == true)
                 {
-                    AppMetrics.Registration("access_gate");
-                    return AccessGateDenied(new AccessGateCheckResult(
-                        Allowed: false,
-                        ErrorCode: "ACCESS_GATE_REQUIRED",
-                        Message: _accessGate.Message));
+                    var registerGate = await _accessGate.CheckDefaultPermissionAsync(
+                        UserPermissions.AuthRegister,
+                        ct);
+                    if (!registerGate.Allowed)
+                    {
+                        AppMetrics.Registration("access_gate");
+                        return AccessGateDenied(registerGate);
+                    }
                 }
 
                 if (!LoginPolicy.TryNormalize(request.Login, out var normalizedLogin, out var loginError))
@@ -494,6 +494,7 @@ public class AuthController : ControllerBase
                     var gate = await _accessGate.CheckAsync(
                         dbUser.Id,
                         dbUser.TelegramId,
+                        UserPermissions.AuthLogin,
                         HttpContext.RequestAborted);
                     if (!gate.Allowed)
                     {
@@ -863,7 +864,11 @@ public class AuthController : ControllerBase
 
                 if (_accessGate != null)
                 {
-                    var gate = await _accessGate.CheckAsync(userId, null, HttpContext.RequestAborted);
+                    var gate = await _accessGate.CheckAsync(
+                        userId,
+                        null,
+                        UserPermissions.AuthLogin,
+                        HttpContext.RequestAborted);
                     if (!gate.Allowed)
                     {
                         _logger.LogWarning(

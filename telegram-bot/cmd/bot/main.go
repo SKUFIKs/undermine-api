@@ -133,6 +133,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 				return nil
 			case <-ticker.C:
 				syncTimeZone(groupCtx, apiClient, timeZone, logger)
+				botService.RefreshMyCommands(groupCtx)
 			}
 		}
 	})

@@ -61,15 +61,30 @@ func hUnlinkedKeyboard() *models.InlineKeyboardMarkup {
 	}}}
 }
 
-func (h *Handler) startKeyboard(linked, showApply bool) *models.InlineKeyboardMarkup {
+func (h *Handler) startKeyboard(
+	linked bool,
+	showRecruitment bool,
+	showSurvey bool,
+) *models.InlineKeyboardMarkup {
 	rows := [][]models.InlineKeyboardButton{{
 		callbackButton(downloadButtonLabel, "dl:open"),
 		callbackButton("Серверы", "servers:open"),
 	}}
-	if showApply {
-		rows = append(rows, []models.InlineKeyboardButton{
-			callbackButton("Подать заявку", "app:list"),
-		})
+	var applicationButtons []models.InlineKeyboardButton
+	if showRecruitment {
+		applicationButtons = append(
+			applicationButtons,
+			callbackButton("Подать заявку", "app:list:recruitment"),
+		)
+	}
+	if showSurvey {
+		applicationButtons = append(
+			applicationButtons,
+			callbackButton("Пройти опрос", "app:list:survey"),
+		)
+	}
+	if len(applicationButtons) > 0 {
+		rows = append(rows, applicationButtons)
 	}
 	if linked {
 		var row []models.InlineKeyboardButton

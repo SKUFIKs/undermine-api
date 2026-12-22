@@ -249,3 +249,69 @@ func TestServersPassivelySyncsOrdinaryGroupsWithDebounceAndTTL(t *testing.T) {
 		t.Fatal("/servers response must still succeed when passive sync fails")
 	}
 }
+
+func TestInactiveApplicationCommandsHiddenFromStartHelpDefaultAndDownloads(t *testing.T) {
+	t.Parallel()
+
+	handler, apiClient, messenger, _ := newTestHandler()
+	apiClient.profile = &api.UserProfile{RealName: "Player", Username: "player", Role: "user"}
+	apiClient.downloads = &api.DownloadsResponse{
+		Enabled:           true,
+		AccessGateBlocked: true,
+		DisabledMessage:   "Access required",
+	}
+	apiClient.appAvailability = &api.ApplicationAvailability{}
+
+	handler.Start(context.Background(), nil, updateWithText("/start"))
+	start := latestSent(t, messenger)
+	if strings.Contains(start.text, "/apply") || strings.Contains(start.text, "/survey") ||
+		hasCallbackButton(start.keyboard, "Подать заявку", "app:list:recruitment") ||
+		hasCallbackButton(start.keyboard, "Пройти опрос", "app:list:survey") {
+		t.Fatalf("inactive commands leaked into start: %+v", start)
+	}
+
+	messenger.messages = nil
+	handler.Help(context.Background(), nil, updateWithText("/help"))
+	help := latestSent(t, messenger)
+	if strings.Contains(help.text, "/apply") || strings.Contains(help.text, "/survey") {
+		t.Fatalf("inactive commands leaked into help: %s", help.text)
+	}
+
+	messenger.messages = nil
+	handler.Default(context.Background(), nil, updateWithText("hello"))
+	fallback := latestSent(t, messenger)
+	if strings.Contains(fallback.text, "/apply") || strings.Contains(fallback.text, "/survey") {
+		t.Fatalf("inactive commands leaked into default: %s", fallback.text)
+	}
+
+	messenger.messages = nil
+	handler.Download(context.Background(), nil, updateWithText("/download"))
+	gate := latestSent(t, messenger)
+	if hasCallbackButton(gate.keyboard, "Подать заявку", "app:list:recruitment") ||
+		hasCallbackButton(gate.keyboard, "Пройти опрос", "app:list:survey") {
+		t.Fatalf("inactive commands leaked into download gate: %+v", gate.keyboard)
+	}
+	if !hasCallbackButton(gate.keyboard, downloadRetryLabel, "dl:open") {
+		t.Fatalf("retry button missing: %+v", gate.keyboard)
+	}
+
+	recruitmentHandler, recruitmentAPI, recruitmentMessenger, _ := newTestHandler()
+	recruitmentAPI.profile = &api.UserProfile{RealName: "Player", Username: "player", Role: "user"}
+	recruitmentAPI.appAvailability = &api.ApplicationAvailability{HasRecruitment: true, HasAny: true}
+	recruitmentHandler.Start(context.Background(), nil, updateWithText("/start"))
+	recruitment := latestSent(t, recruitmentMessenger)
+	if !hasCallbackButton(recruitment.keyboard, "Подать заявку", "app:list:recruitment") ||
+		hasCallbackButton(recruitment.keyboard, "Пройти опрос", "app:list:survey") {
+		t.Fatalf("recruitment-only start = %+v", recruitment.keyboard)
+	}
+
+	surveyHandler, surveyAPI, surveyMessenger, _ := newTestHandler()
+	surveyAPI.profile = &api.UserProfile{RealName: "Player", Username: "player", Role: "user"}
+	surveyAPI.appAvailability = &api.ApplicationAvailability{HasSurvey: true, HasAny: true}
+	surveyHandler.Start(context.Background(), nil, updateWithText("/start"))
+	survey := latestSent(t, surveyMessenger)
+	if hasCallbackButton(survey.keyboard, "Подать заявку", "app:list:recruitment") ||
+		!hasCallbackButton(survey.keyboard, "Пройти опрос", "app:list:survey") {
+		t.Fatalf("survey-only start = %+v", survey.keyboard)
+	}
+}

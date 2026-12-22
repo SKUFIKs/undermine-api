@@ -59,7 +59,7 @@
                         <span class="nav-txt">Reports</span></a></li>
                     <li><a href="#" data-page="applications">
                         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>
-                        <span class="nav-txt">Наборы</span></a></li>
+                        <span class="nav-txt">Recruitments &amp; Surveys</span></a></li>
                     <li><a href="#" data-page="activity">
                         <svg class="nav-ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
                         <span class="nav-txt">Activity</span></a></li>
@@ -450,26 +450,26 @@
                 <section id="page-applications" class="page">
                     <div class="page-head">
                         <div>
-                            <h2>Наборы и опросы</h2>
-                            <p class="page-sub">Наборы игроков, опросы, заявки и допуски Access Gate</p>
+                            <h2>Recruitments &amp; Surveys</h2>
+                            <p class="page-sub">Recruitments, quality surveys, responses and user permissions</p>
                         </div>
                         <div class="page-actions">
-                            <button id="applications-refresh-btn" class="btn">Обновить</button>
+                            <button id="applications-refresh-btn" class="btn">Refresh</button>
                         </div>
                     </div>
 
                     <div class="mp-tabs applications-tabs" role="tablist">
-                        <button type="button" class="mp-tab active" data-action="applications-tab" data-tab="campaigns">Наборы и опросы</button>
-                        <button type="button" class="mp-tab" data-action="applications-tab" data-tab="submissions">Заявки</button>
-                        <button type="button" class="mp-tab" data-action="applications-tab" data-tab="access">Доступ / белый список</button>
+                        <button type="button" class="mp-tab active" data-action="applications-tab" data-tab="campaigns">Recruitments &amp; Surveys</button>
+                        <button type="button" class="mp-tab" data-action="applications-tab" data-tab="submissions">Applications</button>
+                        <button type="button" class="mp-tab" data-action="applications-tab" data-tab="access">User Permissions</button>
                     </div>
 
                     <div id="applications-panel-campaigns" class="mp-panel">
                         <div class="section-toolbar">
-                            <span class="muted">Наборы проводят отбор с модерацией, опросы собирают оценки и ответы без модерации.</span>
+                            <span class="muted">Recruitments use manual moderation; surveys collect ratings and answers without moderation.</span>
                             <div class="btn-group">
-                                <button id="add-application-campaign-btn" class="btn btn-primary">+ Создать набор</button>
-                                <button id="add-application-survey-btn" class="btn">+ Создать опрос</button>
+                                <button id="add-application-campaign-btn" class="btn btn-primary">+ New Recruitment</button>
+                                <button id="add-application-survey-btn" class="btn">+ New Survey</button>
                             </div>
                         </div>
                         <div class="table-card">
@@ -477,17 +477,17 @@
                                 <thead>
                                     <tr>
                                         <th>ID</th>
-                                        <th>Название</th>
-                                        <th>Тип</th>
-                                        <th>Статус</th>
-                                        <th>Вопросы</th>
-                                        <th>Заявки</th>
-                                        <th>Даёт доступ</th>
-                                        <th>Обновлён</th>
-                                        <th>Действия</th>
+                                        <th>Title</th>
+                                        <th>Type</th>
+                                        <th>Status</th>
+                                        <th>Questions</th>
+                                        <th>Applications</th>
+                                        <th>Permissions</th>
+                                        <th>Updated</th>
+                                        <th>Actions</th>
                                     </tr>
                                 </thead>
-                                <tbody><tr><td colspan="8" class="muted">Загрузка…</td></tr></tbody>
+                                <tbody><tr><td colspan="9" class="muted">Loading…</td></tr></tbody>
                             </table>
                         </div>
                     </div>
@@ -496,101 +496,58 @@
                         <div class="table-card">
                             <div class="activity-toolbar applications-toolbar">
                                 <div class="search-bar activity-search">
-                                    <input type="text" id="applications-search" placeholder="Поиск по игроку, набору или Telegram ID...">
+                                    <input type="text" id="applications-search" placeholder="Search by player, recruitment or Telegram ID...">
                                 </div>
                                 <select id="applications-campaign-filter" class="activity-select">
-                                    <option value="">Все наборы и опросы</option>
+                                    <option value="">All recruitments and surveys</option>
                                 </select>
                                 <select id="applications-status-filter" class="activity-select">
-                                    <option value="">Все статусы</option>
-                                    <option value="pending">На рассмотрении</option>
-                                    <option value="in_review">На проверке</option>
-                                    <option value="approved">Одобрено</option>
-                                    <option value="rejected">Отклонено</option>
-                                    <option value="withdrawn">Отозвано</option>
-                                    <option value="completed">Опрос пройден</option>
+                                    <option value="">All statuses</option>
+                                    <option value="pending">Pending</option>
+                                    <option value="in_review">In review</option>
+                                    <option value="approved">Approved</option>
+                                    <option value="rejected">Rejected</option>
+                                    <option value="withdrawn">Withdrawn</option>
+                                    <option value="completed">Survey completed</option>
                                 </select>
-                                <button id="applications-export-btn" class="btn">Экспорт CSV</button>
+                                <button id="applications-export-btn" class="btn">Export CSV</button>
                             </div>
                             <table id="applications-table">
                                 <thead>
                                     <tr>
                                         <th>ID</th>
-                                        <th>Игрок</th>
-                                        <th>Набор</th>
-                                        <th>Статус</th>
-                                        <th>Создан</th>
-                                        <th>Проверен</th>
-                                        <th>Действия</th>
+                                        <th>Player</th>
+                                        <th>Recruitment / Survey</th>
+                                        <th>Status</th>
+                                        <th>Created</th>
+                                        <th>Reviewed</th>
+                                        <th>Actions</th>
                                     </tr>
                                 </thead>
-                                <tbody><tr><td colspan="7" class="muted">Загрузка…</td></tr></tbody>
+                                <tbody><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
                             </table>
                             <div class="table-pager">
-                                <button id="applications-prev" class="btn btn-sm" disabled>Назад</button>
-                                <span id="applications-page-info" class="muted">Страница 1</span>
-                                <button id="applications-next" class="btn btn-sm" disabled>Вперёд</button>
+                                <button id="applications-prev" class="btn btn-sm" disabled>Previous</button>
+                                <span id="applications-page-info" class="muted">Page 1</span>
+                                <button id="applications-next" class="btn btn-sm" disabled>Next</button>
                             </div>
                         </div>
                     </div>
 
                     <div id="applications-panel-access" class="mp-panel" hidden>
                         <div id="access-gate-settings-group" class="settings-group">
-                            <h3>Access Gate</h3>
-                            <p class="hint">Менять переключатели могут только администраторы. Роли admin и moderator проходят Access Gate автоматически.</p>
+                            <h3>User Permissions</h3>
+                            <p class="hint">These defaults apply to every regular user. Matching permissions selected in a recruitment are added after approval. Admin and moderator roles bypass permission checks automatically.</p>
                             <div class="settings-checks">
-                                <label class="check-inline"><input type="checkbox" id="access-gate-enabled"> Включён</label>
-                                <label class="check-inline"><input type="checkbox" id="access-gate-protect-downloads"> Защищать загрузки бота</label>
-                                <label class="check-inline"><input type="checkbox" id="access-gate-protect-clean-archives"> Защищать чистые сборки</label>
+                                <label class="check-inline"><input type="checkbox" id="access-gate-enabled"> Enforce user permissions</label>
                             </div>
+                            <div id="access-gate-default-permissions" class="permission-groups"></div>
                             <div class="downloads-setting-field">
-                                <label for="access-gate-message">Сообщение Access Gate (до 1000 символов)</label>
+                                <label for="access-gate-message">Access denied message (up to 1000 characters)</label>
                                 <textarea id="access-gate-message" maxlength="1000" rows="3"></textarea>
                             </div>
                             <div class="downloads-settings-actions">
-                                <button id="access-gate-save-btn" class="btn btn-primary">Сохранить Access Gate</button>
-                            </div>
-                        </div>
-
-                        <div class="section-toolbar">
-                            <span class="muted">Ручные допуски и допуски, выданные за одобрение заявки. Отзыв действует сразу.</span>
-                            <button id="add-access-grant-btn" class="btn btn-primary">+ Выдать доступ</button>
-                        </div>
-                        <div class="table-card">
-                            <div class="activity-toolbar applications-grants-toolbar">
-                                <div class="search-bar activity-search">
-                                    <input type="text" id="access-grants-search" placeholder="Поиск по игроку, набору или ID...">
-                                </div>
-                                <select id="access-grants-status-filter" class="activity-select">
-                                    <option value="">Все состояния</option>
-                                    <option value="active">Активен</option>
-                                    <option value="expired">Истёк</option>
-                                    <option value="revoked">Отозван</option>
-                                </select>
-                                <select id="access-grants-source-filter" class="activity-select">
-                                    <option value="">Все источники</option>
-                                    <option value="manual">Вручную</option>
-                                    <option value="campaign">За заявку</option>
-                                </select>
-                            </div>
-                            <table id="access-grants-table">
-                                <thead>
-                                    <tr>
-                                        <th>ID</th>
-                                        <th>Игрок</th>
-                                        <th>Источник</th>
-                                        <th>Кто выдал</th>
-                                        <th>Истекает</th>
-                                        <th>Состояние</th>
-                                        <th>Действия</th>
-                                    </tr>
-                                </thead>
-                                <tbody><tr><td colspan="7" class="muted">Загрузка…</td></tr></tbody>
-                            </table>
-                            <div class="table-pager">
-                                <button id="access-grants-prev" class="btn btn-sm" disabled>Назад</button>
-                                <span id="access-grants-page-info" class="muted">Страница 1</span>
-                                <button id="access-grants-next" class="btn btn-sm" disabled>Вперёд</button>
+                                <button id="access-gate-save-btn" class="btn btn-primary">Save permissions</button>
                             </div>
                         </div>
                     </div>

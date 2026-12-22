@@ -245,39 +245,55 @@ public sealed class ApplicationCampaignService
         string actor,
         CancellationToken cancellationToken = default)
     {
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        if (_context.Database.IsNpgsql())
+        {
+            await _context.Database.ExecuteSqlRawAsync(
+                "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
+                new object[] { $"applications:campaign:{id}" },
+                cancellationToken);
+        }
+
         var campaign = await _context.ApplicationCampaigns
+            .AsNoTracking()
             .FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
         if (campaign == null)
+        {
+            await transaction.RollbackAsync(cancellationToken);
             return false;
-
-        if (!string.Equals(campaign.Status, ApplicationCampaignStatuses.Draft, StringComparison.Ordinal))
-        {
-            throw new ApplicationOperationException(
-                StatusCodes.Status409Conflict,
-                "CAMPAIGN_NOT_DELETABLE",
-                "Only a draft campaign without applications can be deleted.");
         }
 
-        var hasApplications = await _context.RecruitmentApplications
+        var applicationIds = await _context.RecruitmentApplications
             .AsNoTracking()
-            .AnyAsync(a => a.CampaignId == id, cancellationToken);
-        if (hasApplications)
-        {
-            throw new ApplicationOperationException(
-                StatusCodes.Status409Conflict,
-                "CAMPAIGN_NOT_DELETABLE",
-                "A campaign with applications cannot be deleted; archive it instead.");
-        }
+            .Where(a => a.CampaignId == id)
+            .Select(a => a.Id)
+            .ToListAsync(cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        var grants = await _context.AccessGrants
+            .Where(g => g.RevokedAt == null &&
+                        (g.CampaignId == id ||
+                         (g.ApplicationId.HasValue && applicationIds.Contains(g.ApplicationId.Value))))
+            .ToListAsync(cancellationToken);
+        foreach (var grant in grants)
+            grant.RevokedAt = now;
+        if (grants.Count > 0)
+            await _context.SaveChangesAsync(cancellationToken);
 
-        _context.ApplicationCampaigns.Remove(campaign);
-        await _context.SaveChangesAsync(cancellationToken);
+        var deletedApplications = await _context.RecruitmentApplications
+            .Where(a => a.CampaignId == id)
+            .ExecuteDeleteAsync(cancellationToken);
+        await _context.ApplicationCampaigns
+            .Where(c => c.Id == id)
+            .ExecuteDeleteAsync(cancellationToken);
 
-        await AuditAsync(
+        await _audit.LogAsync(
             NormalizeActor(actor),
             "delete_application_campaign",
+            "application_campaign",
             id,
-            "deleted=true",
+            $"deleted=true; kind={campaign.Kind}; status={campaign.Status}; applications={deletedApplications}; revokedGrants={grants.Count}",
             cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return true;
     }
 
@@ -307,6 +323,7 @@ public sealed class ApplicationCampaignService
             Status = ApplicationCampaignStatuses.Draft,
             Kind = source.Kind,
             GrantsAccess = source.GrantsAccess,
+            PermissionsJson = source.PermissionsJson,
             RequireLinkedAccount = source.RequireLinkedAccount,
             MaxApproved = source.MaxApproved,
             AllowResubmitAfterReject = source.AllowResubmitAfterReject,
@@ -723,7 +740,11 @@ public sealed class ApplicationCampaignService
         campaign.Status = status;
         campaign.Kind = kind;
         var isRecruitment = string.Equals(kind, ApplicationCampaignKinds.Recruitment, StringComparison.Ordinal);
-        campaign.GrantsAccess = isRecruitment && request.GrantsAccess;
+        var permissions = isRecruitment
+            ? ResolveCampaignPermissions(request)
+            : new List<string>();
+        campaign.GrantsAccess = permissions.Count > 0;
+        campaign.PermissionsJson = UserPermissions.Serialize(permissions);
         campaign.RequireLinkedAccount = request.RequireLinkedAccount;
         campaign.MaxApproved = isRecruitment ? request.MaxApproved : null;
         campaign.AllowResubmitAfterReject = isRecruitment && request.AllowResubmitAfterReject;
@@ -843,6 +864,22 @@ public sealed class ApplicationCampaignService
         return kind;
     }
 
+    private static List<string> ResolveCampaignPermissions(ApplicationCampaignWriteDto request)
+    {
+        try
+        {
+            if (request.Permissions != null)
+                return UserPermissions.Normalize(request.Permissions, nullMeansAll: false);
+            return request.GrantsAccess
+                ? UserPermissions.All.ToList()
+                : new List<string>();
+        }
+        catch (ArgumentException ex)
+        {
+            throw Invalid(ex.Message);
+        }
+    }
+
     private static void EnsureNotArchived(ApplicationCampaign campaign)
     {
         if (string.Equals(campaign.Status, ApplicationCampaignStatuses.Archived, StringComparison.Ordinal))
@@ -889,6 +926,7 @@ public sealed class ApplicationCampaignService
         Status = campaign.Status,
         Kind = campaign.Kind,
         GrantsAccess = campaign.GrantsAccess,
+        Permissions = UserPermissions.ParseStored(campaign.PermissionsJson, campaign.GrantsAccess),
         RequireLinkedAccount = campaign.RequireLinkedAccount,
         MaxApproved = campaign.MaxApproved,
         AllowResubmitAfterReject = campaign.AllowResubmitAfterReject,

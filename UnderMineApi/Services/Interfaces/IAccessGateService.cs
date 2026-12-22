@@ -24,7 +24,28 @@ public interface IAccessGateService
         long? telegramId,
         CancellationToken cancellationToken = default);
 
+    Task<AccessGateCheckResult> CheckAsync(
+        long? userId,
+        long? telegramId,
+        string? requiredScope,
+        CancellationToken cancellationToken = default);
+
     Task<bool> HasActiveGrantAsync(
+        long? userId,
+        long? telegramId,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> HasActiveGrantAsync(
+        long? userId,
+        long? telegramId,
+        string? requiredScope,
+        CancellationToken cancellationToken = default);
+
+    Task<AccessGateCheckResult> CheckDefaultPermissionAsync(
+        string permission,
+        CancellationToken cancellationToken = default);
+
+    Task<List<string>> GetEffectivePermissionsAsync(
         long? userId,
         long? telegramId,
         CancellationToken cancellationToken = default);

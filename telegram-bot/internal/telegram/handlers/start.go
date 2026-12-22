@@ -51,7 +51,7 @@ func (h *Handler) Start(ctx context.Context, _ *bot.Bot, update *models.Update) 
 }
 
 func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
-	showApply := h.shouldShowApplyEntry(ctx, message.From.ID)
+	showRecruitment, showSurvey := h.applicationEntryVisibility(ctx, message.From.ID)
 	profile, err := h.api.GetUserByTelegramID(ctx, message.From.ID)
 	if err != nil {
 		h.logAPIError(ctx, commandStart, err)
@@ -59,7 +59,7 @@ func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
 		switch {
 		case isAPIErrorCode(err, "USER_NOT_FOUND"):
 			h.sendWithKeyboard(ctx, message.Chat.ID, startUnlinkedMessage,
-				h.startKeyboard(false, showApply), commandStart, "user_error")
+				h.startKeyboard(false, showRecruitment, showSurvey), commandStart, "user_error")
 		case isMaintenance(err):
 			h.send(ctx, message.Chat.ID, maintenanceMessage, commandStart, "api_error")
 		default:
@@ -74,21 +74,26 @@ func (h *Handler) startGreeting(ctx context.Context, message *models.Message) {
 		return
 	}
 
+	var commandLines []string
+	for _, command := range h.visibleCommandKeys(ctx, message.From.ID, false) {
+		if line := commandDescription(command); line != "" {
+			commandLines = append(commandLines, line)
+		}
+	}
 	text := fmt.Sprintf(
-		"Telegram привязан к аккаунту %s.\n\n"+
-			"Команды:\n"+
-			"/download — скачать клиент\n"+
-			"/servers — статус серверов\n"+
-			"/profile — профиль\n"+
-			"/settings — настройка уведомлений\n"+
-			"/apply — подать заявку на участие\n"+
-			"/survey — пройти опрос\n"+
-			"/unlink — отвязать Telegram\n"+
-			"/help — справка",
+		"Telegram привязан к аккаунту %s.\n\nКоманды:\n%s",
 		escapedName(profile.RealName, profile.Username),
+		strings.Join(commandLines, "\n"),
 	)
 
-	h.sendWithKeyboard(ctx, message.Chat.ID, text, h.startKeyboard(true, showApply), commandStart, "success")
+	h.sendWithKeyboard(
+		ctx,
+		message.Chat.ID,
+		text,
+		h.startKeyboard(true, showRecruitment, showSurvey),
+		commandStart,
+		"success",
+	)
 }
 
 func (h *Handler) startLink(ctx context.Context, message *models.Message, payload string) {
@@ -139,10 +144,8 @@ func (h *Handler) startLink(ctx context.Context, message *models.Message, payloa
 				gateMessage = apiErr.Message
 			}
 			var buttons [][]models.InlineKeyboardButton
-			if h.shouldShowApplyEntry(ctx, message.From.ID) {
-				buttons = append(buttons, []models.InlineKeyboardButton{
-					callbackButton("Подать заявку", "app:list"),
-				})
+			for _, entry := range h.applicationEntryButtons(ctx, message.From.ID) {
+				buttons = append(buttons, []models.InlineKeyboardButton{entry})
 			}
 			var keyboard *models.InlineKeyboardMarkup
 			if len(buttons) > 0 {

@@ -115,6 +115,7 @@ public sealed class ApplicationService
         {
             Id = item.Id,
             CampaignId = item.CampaignId,
+            CampaignKind = item.CampaignKind,
             CampaignSlug = item.CampaignSlug,
             CampaignTitle = item.CampaignTitle,
             TelegramId = item.TelegramId,
@@ -306,11 +307,15 @@ public sealed class ApplicationService
                 if (linked != null)
                     application.UserId = linked.Id;
 
+                var permissions = UserPermissions.ParseStored(
+                    campaign.PermissionsJson,
+                    campaign.GrantsAccess);
                 var grant = new AccessGrant
                 {
                     TelegramId = application.TelegramId > 0 ? application.TelegramId : null,
                     UserId = application.UserId,
                     SourceType = AccessGrantSourceTypes.Campaign,
+                    PermissionsJson = UserPermissions.Serialize(permissions),
                     CampaignId = campaign.Id,
                     ApplicationId = application.Id,
                     GrantedBy = actorText,
@@ -669,11 +674,14 @@ public sealed class ApplicationService
 
         var linked = await FindLinkedAccountAsync(null, telegramId, cancellationToken);
         var banned = await IsBannedAsync(linked?.Id, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
         var campaigns = await _context.ApplicationCampaigns
             .AsNoTracking()
             .Where(c => c.Status == ApplicationCampaignStatuses.Open)
             .ToListAsync(cancellationToken);
         campaigns = campaigns
+            .Where(c => (!c.StartsAt.HasValue || c.StartsAt.Value <= now) &&
+                        (!c.EndsAt.HasValue || c.EndsAt.Value > now))
             .OrderByDescending(c => c.UpdatedAt)
             .ThenByDescending(c => c.Id)
             .ToList();
@@ -687,6 +695,33 @@ public sealed class ApplicationService
         }
 
         return response;
+    }
+
+    public async Task<TelegramApplicationAvailabilityDto> GetApplicationAvailabilityAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var campaigns = await _context.ApplicationCampaigns
+            .AsNoTracking()
+            .Where(c => c.Status == ApplicationCampaignStatuses.Open)
+            .Select(c => new { c.Kind, c.StartsAt, c.EndsAt })
+            .ToListAsync(cancellationToken);
+        var active = campaigns
+            .Where(c => (!c.StartsAt.HasValue || c.StartsAt.Value <= now) &&
+                        (!c.EndsAt.HasValue || c.EndsAt.Value > now))
+            .ToList();
+        var surveyCount = active.Count(c =>
+            string.Equals(c.Kind, ApplicationCampaignKinds.Survey, StringComparison.Ordinal));
+        var recruitmentCount = active.Count - surveyCount;
+        return new TelegramApplicationAvailabilityDto
+        {
+            HasRecruitment = recruitmentCount > 0,
+            HasSurvey = surveyCount > 0,
+            HasAny = active.Count > 0,
+            RecruitmentCount = recruitmentCount,
+            SurveyCount = surveyCount,
+            CheckedAt = now
+        };
     }
 
     public async Task<TelegramApplicationCampaignDto?> GetCampaignForTelegramAsync(
@@ -1207,6 +1242,7 @@ public sealed class ApplicationService
     {
         Id = application.Id,
         CampaignId = application.CampaignId,
+        CampaignKind = application.Campaign?.Kind ?? ApplicationCampaignKinds.Recruitment,
         CampaignSlug = application.Campaign?.Slug ?? string.Empty,
         CampaignTitle = application.Campaign?.Title ?? string.Empty,
         TelegramId = application.TelegramId,

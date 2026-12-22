@@ -36,6 +36,9 @@ public class ApplicationCampaign
     [Column("grants_access")]
     public bool GrantsAccess { get; set; }
 
+    [Column("permissions_json")]
+    public string? PermissionsJson { get; set; }
+
     [Column("require_linked_account")]
     public bool RequireLinkedAccount { get; set; }
 

@@ -118,6 +118,16 @@ type TelegramOpenCampaignsResponse struct {
 	Campaigns []TelegramOpenCampaign `json:"campaigns"`
 }
 
+// ApplicationAvailability is the global bot-menu snapshot of active campaign kinds.
+type ApplicationAvailability struct {
+	HasRecruitment   bool       `json:"hasRecruitment"`
+	HasSurvey        bool       `json:"hasSurvey"`
+	HasAny           bool       `json:"hasAny"`
+	RecruitmentCount int        `json:"recruitmentCount"`
+	SurveyCount      int        `json:"surveyCount"`
+	CheckedAt        *time.Time `json:"checkedAt"`
+}
+
 // TelegramCurrentApplication describes the player's latest application in a campaign.
 type TelegramCurrentApplication struct {
 	ID              int64      `json:"id"`
