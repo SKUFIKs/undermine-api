@@ -81,11 +81,44 @@ public class AdminCleanBuildsController : ControllerBase
         }
         catch (CleanBuildArchiveException ex)
         {
+            _logger.LogWarning(
+                ex,
+                "Admin {Actor} failed to build clean archive for server {ServerId} (status={Status}, code={ErrorCode}, force={Force}).",
+                Actor,
+                serverId,
+                ex.StatusCode,
+                ex.ErrorCode,
+                force);
             return StatusCode(ex.StatusCode, new
             {
                 status = ex.StatusCode,
                 error = ex.ErrorCode,
                 message = ex.Message
+            });
+        }
+        catch (OperationCanceledException ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Clean archive build request for server {ServerId} was cancelled (actor={Actor}, force={Force}).",
+                serverId,
+                Actor,
+                force);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Unexpected error building clean archive for server {ServerId} (actor={Actor}, force={Force}).",
+                serverId,
+                Actor,
+                force);
+            return StatusCode(StatusCodes.Status500InternalServerError, new
+            {
+                status = StatusCodes.Status500InternalServerError,
+                error = "CLEAN_ARCHIVE_FAILED",
+                message = "Could not prepare the clean archive."
             });
         }
     }
