@@ -474,6 +474,83 @@ public sealed class TelegramNotificationService
         }
     }
 
+    /// <summary>
+    /// Queues one information announcement for a known group/channel through the outbox.
+    /// The optional topic thread id travels in the payload so the bot worker can pass it as
+    /// message_thread_id without a dedicated outbox column.
+    /// </summary>
+    public async Task<bool> NotifyInformationAnnouncementGroupAsync(
+        InformationAnnouncement announcement,
+        TelegramKnownChat chat,
+        string dedupKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Enabled || announcement == null || chat == null)
+            return false;
+
+        try
+        {
+            var title = Truncate(announcement.Title, 200) ?? string.Empty;
+            var text = Truncate(announcement.Text, 3500) ?? string.Empty;
+
+            var notification = CreateNotification(
+                TelegramNotificationEventTypes.AnnouncementGroup,
+                userId: null,
+                chatId: chat.ChatId,
+                payload: new
+                {
+                    announcementId = announcement.Id,
+                    title,
+                    messageText = text,
+                    threadId = chat.DefaultThreadId
+                },
+                dedupKey: NormalizeDedupKey(dedupKey));
+
+            return await InsertNotificationAsync(notification, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to enqueue group information announcement");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Queues one direct information announcement for a linked player account. Announcements
+    /// ignore subscription preferences but still skip users who blocked the bot.
+    /// </summary>
+    public async Task<TelegramUserNotificationResult> NotifyInformationAnnouncementDirectAsync(
+        UserAccount user,
+        InformationAnnouncement announcement,
+        string dedupKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Enabled)
+            return TelegramUserNotificationResult.NotQueued("telegram_disabled");
+        if (announcement == null || user == null)
+            return TelegramUserNotificationResult.NotQueued("invalid");
+
+        var title = Truncate(announcement.Title, 200) ?? string.Empty;
+        var text = Truncate(announcement.Text, 3500) ?? string.Empty;
+
+        return await EnqueueUserNotificationDetailedAsync(
+            user,
+            TelegramNotificationEventTypes.AnnouncementDirect,
+            preference: TelegramNotificationPrefsSelect.Announcements,
+            payload: new
+            {
+                announcementId = announcement.Id,
+                title,
+                messageText = text
+            },
+            dedupKey: dedupKey,
+            cancellationToken);
+    }
+
     private async Task<TelegramUserNotificationResult> EnqueueApplicationUserNotificationAsync(
         RecruitmentApplication application,
         string eventType,
@@ -972,7 +1049,8 @@ public sealed class TelegramNotificationService
         LoginNewIp,
         PasswordChanged,
         BanEvents,
-        ReportUpdates
+        ReportUpdates,
+        Announcements
     }
 
     private async Task<bool> EnqueueUserNotificationAsync(
@@ -1017,6 +1095,7 @@ public sealed class TelegramNotificationService
                 TelegramNotificationPrefsSelect.PasswordChanged => prefs?.PasswordChanged ?? true,
                 TelegramNotificationPrefsSelect.BanEvents => prefs?.BanEvents ?? true,
                 TelegramNotificationPrefsSelect.ReportUpdates => true,
+                TelegramNotificationPrefsSelect.Announcements => true,
                 _ => false
             };
             if (!allowed)

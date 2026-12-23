@@ -429,7 +429,7 @@ func (r *CallbackRouter) matchAdminRoute(
 						return r.handler.HandleAdminReportsCallback(ctx, userID, "list", arg)
 					},
 				}, true
-			case "view", "note":
+			case "view", "note", "reply":
 				if len(parts) != 2 || !isPositiveIntString(parts[1]) {
 					return callbackRouteEntry{}, false
 				}

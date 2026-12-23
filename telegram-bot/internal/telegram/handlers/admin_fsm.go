@@ -14,6 +14,7 @@ const (
 	adminFSMBanFiles
 	adminFSMBanConfirm
 	adminFSMReportNote
+	adminFSMReportReply
 )
 
 type adminEvidenceFile struct {

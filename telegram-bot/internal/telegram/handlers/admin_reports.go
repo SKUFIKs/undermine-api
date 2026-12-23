@@ -124,6 +124,30 @@ func (h *Handler) HandleAdminReportsCallback(
 			Keyboard: singleCallbackKeyboard(supportCancelLabel, "adm:fsm:cancel"),
 			Result:   "success",
 		}
+
+	case "reply":
+		reportID, ok := parseAdminID(arg)
+		if !ok {
+			return CallbackResult{Text: "Кнопка устарела.", Result: "user_error"}
+		}
+		if !h.adminHasPermission(ctx, userID, "reports.manage") {
+			h.observeAdmin("report_reply", "denied")
+			return CallbackResult{Text: adminDeniedText, Result: "user_error"}
+		}
+		h.supportState.clearState(userID)
+		h.clearApplicationFSMForUser(userID)
+		h.adminFSM.Start(userID, adminFSMState{
+			Step:     adminFSMReportReply,
+			ReportID: reportID,
+		}, h.now())
+		return CallbackResult{
+			Text: fmt.Sprintf(
+				"Ответ игроку по краш-репорту #%d\n\nОтправьте текст ответа одним сообщением (от 1 до 2000 символов).",
+				reportID,
+			),
+			Keyboard: singleCallbackKeyboard(supportCancelLabel, "adm:fsm:cancel"),
+			Result:   "success",
+		}
 	}
 
 	return CallbackResult{Text: "Кнопка устарела.", Result: "user_error"}
@@ -241,6 +265,67 @@ func (h *Handler) handleAdminReportNoteMessage(
 	h.sendWithKeyboard(ctx, message.Chat.ID, screen.Text, screen.Keyboard, commandReports, "success")
 }
 
+func (h *Handler) handleAdminReportReplyMessage(
+	ctx context.Context,
+	message *models.Message,
+	state adminFSMState,
+) {
+	if state.Step != adminFSMReportReply || state.ReportID <= 0 {
+		h.send(ctx, message.Chat.ID, adminExpiredAdminSessionResult().Text, commandReports, "user_error")
+		return
+	}
+	if !h.adminHasPermission(ctx, message.From.ID, "reports.manage") {
+		h.adminFSM.Clear(message.From.ID, h.now())
+		h.observeAdmin("report_reply", "denied")
+		h.send(ctx, message.Chat.ID, adminDeniedText, commandReports, "user_error")
+		return
+	}
+
+	text := strings.TrimSpace(message.Text)
+	if message.Photo != nil || message.Document != nil ||
+		message.Sticker != nil || message.Voice != nil ||
+		message.Video != nil || message.VideoNote != nil ||
+		message.Audio != nil || message.Animation != nil ||
+		text == "" || utf8.RuneCountInString(text) > 2000 {
+		h.send(ctx, message.Chat.ID,
+			"Отправьте ответ игроку текстом от 1 до 2000 символов.",
+			commandReports, "user_error")
+		return
+	}
+
+	now := h.now()
+	_, mutated := h.adminFSM.Mutate(message.From.ID, now, func(current *adminFSMState) bool {
+		if current.Step != adminFSMReportReply || current.ReportID != state.ReportID ||
+			current.ReportID <= 0 || current.Submitting {
+			return false
+		}
+		current.Submitting = true
+		return true
+	})
+	if !mutated {
+		h.send(ctx, message.Chat.ID, adminExpiredAdminSessionResult().Text, commandReports, "user_error")
+		return
+	}
+	h.adminFSM.Clear(message.From.ID, now)
+
+	updated, err := h.api.UpdateAdminReport(ctx, message.From.ID, state.ReportID,
+		api.UpdateAdminReportRequest{AdminReply: &text})
+	if err != nil {
+		h.observeAdmin("report_reply", adminFailureMetricResult(err))
+		result := h.adminErrorResult(ctx, err)
+		h.sendWithKeyboard(ctx, message.Chat.ID, result.Text, result.Keyboard, commandReports, result.Result)
+		return
+	}
+	if updated == nil {
+		h.observeAdmin("report_reply", "api_error")
+		h.send(ctx, message.Chat.ID, temporaryMessage, commandReports, "api_error")
+		return
+	}
+	h.observeAdmin("report_reply", "success")
+	screen := renderAdminReportCard(updated, true, h.location())
+	h.sendWithKeyboard(ctx, message.Chat.ID, screen.Text, screen.Keyboard, commandReports, "success")
+}
+
 func renderAdminReportCard(report *api.AdminReportDetails, canManage bool, location *time.Location) CallbackResult {
 	if report == nil {
 		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
@@ -311,6 +396,7 @@ func renderAdminReportCard(report *api.AdminReportDetails, canManage bool, locat
 			},
 			[]models.InlineKeyboardButton{
 				callbackButton("Добавить заметку", fmt.Sprintf("adm:rep:note:%d", report.ID)),
+				callbackButton("Ответить игроку", fmt.Sprintf("adm:rep:reply:%d", report.ID)),
 			},
 		)
 	}

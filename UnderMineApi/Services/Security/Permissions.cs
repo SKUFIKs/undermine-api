@@ -37,6 +37,8 @@ public static class Permissions
     public const string ReportsManage = "reports.manage";
     public const string ApplicationsView = "applications.view";
     public const string ApplicationsManage = "applications.manage";
+    public const string AnnouncementsView = "announcements.view";
+    public const string AnnouncementsManage = "announcements.manage";
 
     /// <summary>
     /// Pseudo-policy for "can open the Users page". A role needs at least one of the user
@@ -65,7 +67,9 @@ public static class Permissions
         new PermissionDescriptor(ReportsView, "View crash reports", "Read player crash reports and download their logs."),
         new PermissionDescriptor(ReportsManage, "Manage crash reports", "Change report status, leave admin notes and delete reports."),
         new PermissionDescriptor(ApplicationsView, "View applications", "Read recruitment campaigns, applications and access grants."),
-        new PermissionDescriptor(ApplicationsManage, "Manage applications", "Manage campaigns, questions, application decisions and manual access grants.")
+        new PermissionDescriptor(ApplicationsManage, "Manage applications", "Manage campaigns, questions, application decisions and manual access grants."),
+        new PermissionDescriptor(AnnouncementsView, "View information announcements", "Read information announcements and known Telegram chats."),
+        new PermissionDescriptor(AnnouncementsManage, "Manage information announcements", "Create, edit, delete and send information announcements and manage announcement chats.")
     };
 
     public static readonly IReadOnlySet<string> AllKeys =

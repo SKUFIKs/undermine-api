@@ -60,6 +60,11 @@ let accessGrantsSearchTimer = null;
 let accessGrantsCache = new Map();
 let accessGateCurrentSettings = {};
 
+// Information announcements state.
+let informationAnnouncements = [];
+let announcementKnownChats = [];
+let announcementEditor = null;
+
 // In-game chat filtering/live refresh state.
 let chatPage = 1;
 let chatTotalPages = 0;
@@ -183,6 +188,10 @@ const ACTIVITY_ACTION_LABELS = {
     reorder_application_questions: 'Question order changed',
     announce_application_campaign: 'Recruitment announcement queued',
     announce_application_campaign_on_open: 'Recruitment opening announcement',
+    create_information_announcement: 'Information announcement created',
+    update_information_announcement: 'Information announcement updated',
+    delete_information_announcement: 'Information announcement deleted',
+    send_information_announcement: 'Information announcement sent',
     update_announcement_chat: 'Announcement chat updated',
     delete_announcement_chat: 'Announcement chat removed',
     submit_application: 'Application submitted',
@@ -547,6 +556,7 @@ function pageAllowed(page) {
         case 'users': return can('users.view');
         case 'reports': return can('reports.view');
         case 'applications': return can('applications.view');
+        case 'announcements': return can('announcements.view');
         case 'activity': return can('activity.view');
         case 'settings': return isAdmin;
         default: return false;
@@ -583,6 +593,7 @@ function applyAccess() {
     toggle('add-application-campaign-btn', can('applications.manage'));
     toggle('add-application-survey-btn', can('applications.manage'));
     toggle('add-access-grant-btn', can('applications.manage'));
+    toggle('add-announcement-btn', can('announcements.manage'));
     toggle('access-gate-save-btn', isAdmin);
 
     if (!pageAllowed(currentPage)) {
@@ -617,6 +628,7 @@ async function loadPage(page) {
         case 'users': await loadUsers(); break;
         case 'reports': await loadReports(); break;
         case 'applications': await loadApplications(); break;
+        case 'announcements': await loadAnnouncements(); break;
         case 'activity': await loadActivity(); break;
         case 'settings': await loadSettings(); break;
     }
@@ -4415,6 +4427,10 @@ function permissionShortLabel(permission) {
         case 'bot.support': return '/support';
         case 'bot.unlink': return '/unlink';
         case 'bot.help': return '/help';
+        case 'applications.view': return 'Recruitments view';
+        case 'applications.manage': return 'Recruitments manage';
+        case 'announcements.view': return 'Announcements view';
+        case 'announcements.manage': return 'Announcements manage';
         default: return String(permission || '').replace(/_/g, ' ');
     }
 }
@@ -6461,6 +6477,411 @@ async function revokeAccessGrant(id) {
     }
 }
 
+// ---------- information announcements ----------
+
+const ANNOUNCEMENT_ROLE_OPTIONS = [
+    { value: 'user', label: 'Users' },
+    { value: 'moderator', label: 'Moderators' },
+    { value: 'admin', label: 'Admins' }
+];
+
+function normalizeAnnouncementKind(kind) {
+    return String(kind || '').toLowerCase() === 'direct' ? 'direct' : 'group';
+}
+
+function normalizeAnnouncementRole(role) {
+    const key = String(role || '').trim().toLowerCase();
+    if (key === 'users' || key === 'user') return 'user';
+    if (key === 'moderators' || key === 'moderator') return 'moderator';
+    if (key === 'admins' || key === 'admin') return 'admin';
+    return key;
+}
+
+function announcementRoleLabel(role) {
+    const key = normalizeAnnouncementRole(role);
+    const option = ANNOUNCEMENT_ROLE_OPTIONS.find(item => item.value === key);
+    return option ? option.label : String(role || '');
+}
+
+function announcementKindBadge(kind) {
+    const normalized = normalizeAnnouncementKind(kind);
+    return `<span class="status announcement-kind announcement-kind-${normalized}">${normalized === 'direct' ? 'Direct' : 'Group'}</span>`;
+}
+
+function announcementTargetSummary(announcement) {
+    const kind = normalizeAnnouncementKind(announcement?.kind);
+    if (kind === 'group') {
+        const count = Array.isArray(announcement?.chatIds) ? announcement.chatIds.length : 0;
+        return count === 0 ? 'No chats' : `${count} chat${count === 1 ? '' : 's'}`;
+    }
+    const roles = Array.isArray(announcement?.targetRoles)
+        ? Array.from(new Set(announcement.targetRoles.map(normalizeAnnouncementRole).filter(Boolean)))
+        : [];
+    const roleSummary = roles.length
+        ? roles.map(announcementRoleLabel).join(', ')
+        : 'All roles';
+    return announcement?.excludeBanned ? `${roleSummary} · excluding banned` : roleSummary;
+}
+
+function formatAnnouncementSentAt(value) {
+    if (value === null || value === undefined || value === '') return 'Never';
+    const numeric = typeof value === 'number' || /^\d+$/.test(String(value).trim());
+    if (numeric) {
+        const raw = Number(value);
+        if (!Number.isFinite(raw) || raw <= 0) return 'Never';
+        const seconds = raw > 1e12 ? raw / 1000 : raw;
+        return fmtDate(seconds);
+    }
+    const formatted = fmtTimestamp(value);
+    return formatted && formatted !== '—' ? formatted : 'Never';
+}
+
+function renderAnnouncements() {
+    const tbody = document.querySelector('#announcements-table tbody');
+    if (!tbody) return;
+    if (!informationAnnouncements.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">No information announcements yet.</td></tr>';
+        return;
+    }
+
+    const manage = can('announcements.manage');
+    tbody.innerHTML = informationAnnouncements.map(announcement => {
+        const id = esc(announcement.id);
+        const isEnabled = !!announcement.isEnabled;
+        const statusBadge = isEnabled
+            ? '<span class="status status-active">Enabled</span>'
+            : '<span class="status status-inactive">Disabled</span>';
+        const sentAt = formatAnnouncementSentAt(announcement.lastSentAt);
+        const sentCount = Number(announcement.lastSentCount) || 0;
+        const lastSent = sentAt === 'Never'
+            ? '<span class="muted">Never</span>'
+            : `<div>${esc(sentAt)}</div>${sentCount ? `<div class="muted">${esc(sentCount)} sent</div>` : ''}`;
+        const actions = manage
+            ? `<button type="button" class="btn btn-sm" data-action="edit-information-announcement" data-id="${id}">Edit</button>
+               <button type="button" class="btn btn-sm" data-action="send-information-announcement" data-id="${id}" ${isEnabled ? '' : 'disabled title="Enable this announcement before sending"'}>Send now</button>
+               <button type="button" class="btn btn-sm btn-danger" data-action="delete-information-announcement" data-id="${id}">Delete</button>`
+            : '<span class="muted">—</span>';
+        return `<tr>
+            <td>${id}</td>
+            <td><strong>${esc(announcement.title || 'Untitled')}</strong></td>
+            <td>${announcementKindBadge(announcement.kind)}</td>
+            <td>${statusBadge}</td>
+            <td>${esc(announcementTargetSummary(announcement))}</td>
+            <td>${lastSent}</td>
+            <td><div class="btn-group">${actions}</div></td>
+        </tr>`;
+    }).join('');
+}
+
+async function loadAnnouncements() {
+    if (!can('announcements.view')) {
+        toast('error', 'The announcements.view permission is required.');
+        return;
+    }
+
+    const tbody = document.querySelector('#announcements-table tbody');
+    if (tbody) tbody.innerHTML = '<tr><td colspan="7" class="muted">Loading…</td></tr>';
+
+    try {
+        const [announcements, chats] = await Promise.all([
+            api('/admin/announcements'),
+            api('/admin/announcements/chats')
+        ]);
+        informationAnnouncements = Array.isArray(announcements) ? announcements : [];
+        announcementKnownChats = Array.isArray(chats) ? chats : [];
+        if (document.getElementById('announcement-chat-list')) renderAnnouncementChats();
+        renderAnnouncements();
+    } catch (e) {
+        if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="muted">${esc(e.message)}</td></tr>`;
+        toast('error', e.message);
+    }
+}
+
+function setAnnouncementEditorNotice(type, message) {
+    const host = document.getElementById('announcement-editor-notice');
+    if (!host) {
+        if (message) toast(type || 'error', message);
+        return;
+    }
+    host.className = `modal-notice modal-notice-${type || 'error'}`;
+    host.textContent = message || '';
+    host.hidden = !message;
+}
+
+function updateAnnouncementKindSections() {
+    const kindEl = document.getElementById('announcement-kind');
+    if (!kindEl) return;
+    const kind = normalizeAnnouncementKind(kindEl.value);
+    const groupSection = document.getElementById('announcement-group-section');
+    const directSection = document.getElementById('announcement-direct-section');
+    if (groupSection) groupSection.hidden = kind !== 'group';
+    if (directSection) directSection.hidden = kind !== 'direct';
+}
+
+function renderAnnouncementChats() {
+    const host = document.getElementById('announcement-chat-list');
+    if (!host) return;
+    const selected = announcementEditor?.selectedChatIds || new Set();
+    if (!announcementKnownChats.length) {
+        host.innerHTML = '<p class="muted">No known chats yet. Add the bot to a group/channel or enter a chat ID below.</p>';
+        return;
+    }
+    host.innerHTML = announcementKnownChats.map(chat => {
+        const botStatus = String(chat.botStatus || '').toLowerCase();
+        const available = !!chat.isAnnouncementEnabled &&
+            (botStatus === 'member' || botStatus === 'administrator');
+        const checked = selected.has(Number(chat.chatId)) ? 'checked' : '';
+        return `<div class="announcement-chat-row${available ? '' : ' is-disabled'}">
+            <label class="announcement-chat-label">
+                <input type="checkbox" class="announcement-chat" value="${esc(chat.chatId)}" ${checked} ${available ? '' : 'disabled'}>
+                <span>
+                    <strong>${esc(chat.title || `Chat ${chat.chatId}`)}</strong>
+                    <small>${esc(chatTypeLabel(chat.chatType))} · ID ${esc(chat.chatId)}${chat.defaultThreadId ? ` · topic ${esc(chat.defaultThreadId)}` : ''} · ${esc(chatBotStatusLabel(chat.botStatus))}${chat.isAnnouncementEnabled ? '' : ' · announcements disabled'}</small>
+                </span>
+            </label>
+            ${can('announcements.manage') ? `<button type="button" class="btn btn-sm btn-danger" data-action="remove-information-announcement-chat" data-chat="${esc(chat.chatId)}" title="Remove chat from the list">×</button>` : ''}
+        </div>`;
+    }).join('');
+}
+
+function openAnnouncementEditor(id = null) {
+    if (!can('announcements.manage')) {
+        toast('error', 'The announcements.manage permission is required.');
+        return;
+    }
+
+    const existing = id === null || id === undefined
+        ? null
+        : informationAnnouncements.find(item => Number(item.id) === Number(id));
+    if (id !== null && id !== undefined && !existing) {
+        toast('error', 'Announcement not found.');
+        return;
+    }
+
+    const selectedChatIds = new Set(
+        (existing?.chatIds || [])
+            .map(Number)
+            .filter(chatId => Number.isFinite(chatId) && chatId !== 0)
+    );
+    announcementEditor = {
+        id: existing ? Number(existing.id) : null,
+        selectedChatIds
+    };
+
+    const kind = normalizeAnnouncementKind(existing?.kind);
+    const selectedRoles = new Set(
+        (existing?.targetRoles || []).map(normalizeAnnouncementRole).filter(Boolean)
+    );
+    const title = existing?.title || '';
+    const text = existing?.text || '';
+    const isEnabled = existing ? !!existing.isEnabled : true;
+    const excludeBanned = existing ? !!existing.excludeBanned : true;
+
+    showModal(`<div class="wide-dialog announcement-editor-dialog">
+        <h3>${existing ? `Edit announcement #${esc(existing.id)}` : 'New announcement'}</h3>
+        <div id="announcement-editor-notice" class="modal-notice" role="alert" hidden></div>
+        <div class="form-group">
+            <label for="announcement-title">Title</label>
+            <input id="announcement-title" type="text" value="${esc(title)}" placeholder="Maintenance notice">
+        </div>
+        <div class="form-group">
+            <label for="announcement-kind">Kind</label>
+            <select id="announcement-kind">
+                <option value="group" ${kind === 'group' ? 'selected' : ''}>Group broadcast</option>
+                <option value="direct" ${kind === 'direct' ? 'selected' : ''}>Direct messages via bot</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="announcement-text">Text (up to 3500 characters)</label>
+            <textarea id="announcement-text" rows="7" maxlength="3500" placeholder="Enter the announcement text...">${esc(text)}</textarea>
+            <div class="hint"><span id="announcement-text-count">${text.length}</span> / 3500 characters</div>
+        </div>
+        <div class="form-group check-row">
+            <input type="checkbox" id="announcement-enabled" ${isEnabled ? 'checked' : ''}>
+            <label for="announcement-enabled" class="inline">Enabled</label>
+        </div>
+        <div id="announcement-group-section" class="announcement-modal-section" ${kind === 'group' ? '' : 'hidden'}>
+            <h4>Group broadcast targets</h4>
+            <p class="hint">Select the known chats that should receive this announcement. Unavailable chats are disabled.</p>
+            <div id="announcement-chat-list" class="announcement-chat-list"></div>
+            <div class="announcement-chat-add">
+                <div class="form-group"><label for="announcement-chat-id">Chat ID</label><input id="announcement-chat-id" type="text" placeholder="-1001234567890"></div>
+                <div class="form-group"><label for="announcement-thread-id">Topic (thread ID, optional)</label><input id="announcement-thread-id" type="number" min="1" placeholder="42"></div>
+                <button type="button" class="btn" data-action="add-information-announcement-chat">Add chat</button>
+            </div>
+        </div>
+        <div id="announcement-direct-section" class="announcement-modal-section" ${kind === 'direct' ? '' : 'hidden'}>
+            <h4>Direct message targets</h4>
+            <p class="hint">Select target roles. If none are selected, the announcement is sent to all roles.</p>
+            <div class="settings-checks announcement-role-list">
+                ${ANNOUNCEMENT_ROLE_OPTIONS.map(option => `<label class="check-inline">
+                    <input type="checkbox" class="announcement-role" value="${option.value}" ${selectedRoles.has(option.value) ? 'checked' : ''}>
+                    ${esc(option.label)}
+                </label>`).join('')}
+            </div>
+            <div class="settings-checks">
+                <label class="check-inline"><input type="checkbox" id="announcement-exclude-banned" ${excludeBanned ? 'checked' : ''}> Exclude banned users</label>
+            </div>
+        </div>
+        <div class="btn-group">
+            <button type="button" class="btn" data-action="close-modal">Cancel</button>
+            <button type="button" class="btn btn-primary" data-action="save-information-announcement">${existing ? 'Save announcement' : 'Create announcement'}</button>
+        </div>
+    </div>`);
+
+    renderAnnouncementChats();
+    updateAnnouncementKindSections();
+}
+
+async function addAnnouncementChat() {
+    if (!can('announcements.manage')) return;
+    const chatIdRaw = val('announcement-chat-id');
+    const chatId = Number(chatIdRaw);
+    if (!chatIdRaw || !Number.isFinite(chatId) || chatId === 0) {
+        toast('error', 'Enter a valid chat ID, for example -1001234567890.');
+        return;
+    }
+    const threadIdRaw = val('announcement-thread-id');
+    const threadId = threadIdRaw ? Number(threadIdRaw) : null;
+    if (threadIdRaw && (!Number.isInteger(threadId) || threadId <= 0)) {
+        toast('error', 'Topic ID must be a positive whole number.');
+        return;
+    }
+    try {
+        const existingChat = announcementKnownChats.find(item => Number(item.chatId) === chatId);
+        const chatType = existingChat?.chatType || 'supergroup';
+        const chat = await api('/admin/announcements/chats', {
+            method: 'POST',
+            body: JSON.stringify({
+                chatId,
+                defaultThreadId: threadId || null,
+                chatType
+            })
+        });
+        const savedChat = chat && typeof chat === 'object' && Number.isFinite(Number(chat.chatId))
+            ? chat
+            : {
+                chatId,
+                defaultThreadId: threadId || null,
+                chatType,
+                botStatus: 'member',
+                isAnnouncementEnabled: true
+            };
+        const existingIndex = announcementKnownChats.findIndex(item => Number(item.chatId) === Number(savedChat.chatId));
+        if (existingIndex >= 0) announcementKnownChats[existingIndex] = savedChat;
+        else announcementKnownChats.push(savedChat);
+        if (announcementEditor) {
+            announcementEditor.selectedChatIds.add(Number(savedChat.chatId));
+        }
+        renderAnnouncementChats();
+        const chatInput = document.getElementById('announcement-chat-id');
+        const threadInput = document.getElementById('announcement-thread-id');
+        if (chatInput) chatInput.value = '';
+        if (threadInput) threadInput.value = '';
+        toast('success', 'Chat added to the list.');
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function removeAnnouncementChat(chatId) {
+    if (!can('announcements.manage')) return;
+    if (!confirm(`Remove chat ${chatId} from known chats?`)) return;
+    try {
+        await api(`/admin/announcements/chats/${encodeURIComponent(chatId)}`, { method: 'DELETE' });
+        announcementKnownChats = announcementKnownChats
+            .filter(chat => Number(chat.chatId) !== Number(chatId));
+        if (announcementEditor) {
+            announcementEditor.selectedChatIds.delete(Number(chatId));
+        }
+        renderAnnouncementChats();
+        toast('success', 'Chat removed.');
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function saveAnnouncement() {
+    if (!can('announcements.manage') || !announcementEditor) return;
+    const id = announcementEditor.id;
+    const title = val('announcement-title');
+    const textEl = document.getElementById('announcement-text');
+    const text = textEl ? String(textEl.value || '').trim() : '';
+    const kind = normalizeAnnouncementKind(val('announcement-kind'));
+    const isEnabled = !!document.getElementById('announcement-enabled')?.checked;
+    if (!title) {
+        toast('error', 'Enter an announcement title.');
+        return;
+    }
+    if (!text) {
+        toast('error', 'Enter the announcement text.');
+        return;
+    }
+    const chatIds = kind === 'group'
+        ? Array.from(announcementEditor.selectedChatIds || [])
+            .map(Number)
+            .filter(chatId => Number.isFinite(chatId) && chatId !== 0)
+        : [];
+    const targetRoles = kind === 'direct'
+        ? Array.from(document.querySelectorAll('.announcement-role:checked'))
+            .map(input => normalizeAnnouncementRole(input.value))
+            .filter(Boolean)
+        : [];
+    const excludeBanned = kind === 'direct' &&
+        !!document.getElementById('announcement-exclude-banned')?.checked;
+    const payload = { title, text, kind, isEnabled, chatIds, targetRoles, excludeBanned };
+
+    const saveBtn = document.querySelector('#modal-body [data-action="save-information-announcement"]');
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+        await api(`/admin/announcements${id ? `/${id}` : ''}`, {
+            method: id ? 'PUT' : 'POST',
+            body: JSON.stringify(payload)
+        });
+        closeModal();
+        toast('success', id ? 'Announcement updated.' : 'Announcement created.');
+        await loadAnnouncements();
+    } catch (e) {
+        if (saveBtn) saveBtn.disabled = false;
+        setAnnouncementEditorNotice('error', e.message);
+    }
+}
+
+async function deleteAnnouncement(id) {
+    if (!can('announcements.manage')) return;
+    const announcement = informationAnnouncements.find(item => Number(item.id) === Number(id));
+    if (!confirm(`Delete announcement "${announcement?.title || `#${id}`}"?`)) return;
+    try {
+        await api(`/admin/announcements/${id}`, { method: 'DELETE' });
+        toast('success', 'Announcement deleted.');
+        await loadAnnouncements();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+async function sendAnnouncement(id) {
+    if (!can('announcements.manage')) return;
+    const announcement = informationAnnouncements.find(item => Number(item.id) === Number(id));
+    if (!announcement) {
+        toast('error', 'Announcement not found.');
+        return;
+    }
+    if (!announcement.isEnabled) {
+        toast('error', 'Enable the announcement before sending.');
+        return;
+    }
+    if (!confirm(`Send announcement "${announcement.title || `#${id}`}" now?`)) return;
+    try {
+        const result = await api(`/admin/announcements/${id}/send`, { method: 'POST' });
+        const message = result?.message || `Queued: ${Number(result?.queued) || 0}`;
+        toast('success', message);
+        await loadAnnouncements();
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
 // ---------- modal ----------
 
 function showModal(html) {
@@ -7194,6 +7615,12 @@ document.addEventListener('click', (event) => {
         case 'add-announcement-chat': addCampaignAnnouncementChat(); break;
         case 'remove-announcement-chat': removeCampaignAnnouncementChat(button.dataset.chat); break;
         case 'send-campaign-announcement': sendCampaignAnnouncement(button.dataset.id ? Number(button.dataset.id) : null); break;
+        case 'edit-information-announcement': openAnnouncementEditor(Number(button.dataset.id)); break;
+        case 'delete-information-announcement': deleteAnnouncement(Number(button.dataset.id)); break;
+        case 'send-information-announcement': sendAnnouncement(Number(button.dataset.id)); break;
+        case 'save-information-announcement': saveAnnouncement(); break;
+        case 'add-information-announcement-chat': addAnnouncementChat(); break;
+        case 'remove-information-announcement-chat': removeAnnouncementChat(button.dataset.chat); break;
         case 'view-application': viewApplication(Number(button.dataset.id)); break;
         case 'save-application-note': saveApplicationNote(Number(button.dataset.id)); break;
         case 'review-application': reviewApplication(Number(button.dataset.id)); break;
@@ -7443,6 +7870,31 @@ document.getElementById('access-grants-next')?.addEventListener('click', () => {
     if (accessGrantsTotalPages > 0 && accessGrantsPage < accessGrantsTotalPages) {
         accessGrantsPage++;
         loadAccessGrants();
+    }
+});
+
+// Information announcements controls.
+document.getElementById('announcements-refresh-btn')?.addEventListener('click', () => loadAnnouncements());
+document.getElementById('add-announcement-btn')?.addEventListener('click', () => openAnnouncementEditor(null));
+
+document.addEventListener('change', (e) => {
+    if (e.target?.id === 'announcement-kind') {
+        updateAnnouncementKindSections();
+        return;
+    }
+    if (e.target?.classList?.contains('announcement-chat') && announcementEditor) {
+        const chatId = Number(e.target.value);
+        if (Number.isFinite(chatId) && chatId !== 0) {
+            if (e.target.checked) announcementEditor.selectedChatIds.add(chatId);
+            else announcementEditor.selectedChatIds.delete(chatId);
+        }
+    }
+});
+
+document.addEventListener('input', (e) => {
+    if (e.target?.id === 'announcement-text') {
+        const counter = document.getElementById('announcement-text-count');
+        if (counter) counter.textContent = String(String(e.target.value || '').length);
     }
 });
 

@@ -44,6 +44,7 @@ namespace UnderMineApi.Data
         public DbSet<RecruitmentApplication> RecruitmentApplications => Set<RecruitmentApplication>();
         public DbSet<ApplicationAnswer> ApplicationAnswers => Set<ApplicationAnswer>();
         public DbSet<AccessGrant> AccessGrants => Set<AccessGrant>();
+        public DbSet<InformationAnnouncement> InformationAnnouncements => Set<InformationAnnouncement>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -690,6 +691,34 @@ namespace UnderMineApi.Data
                       .WithMany(a => a.Grants)
                       .HasForeignKey(e => e.ApplicationId)
                       .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            modelBuilder.Entity<InformationAnnouncement>(entity =>
+            {
+                entity.ToTable("information_announcements", table =>
+                {
+                    table.HasCheckConstraint(
+                        "CK_information_announcements_kind",
+                        "kind IN ('group', 'direct')");
+                });
+
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
+                entity.Property(e => e.Text).HasColumnType("text").IsRequired();
+                entity.Property(e => e.Kind)
+                    .HasMaxLength(16)
+                    .IsRequired()
+                    .HasDefaultValue(InformationAnnouncementKinds.Group);
+                entity.Property(e => e.IsEnabled).HasDefaultValue(true);
+                entity.Property(e => e.ChatIdsJson).HasColumnType("text");
+                entity.Property(e => e.TargetRolesJson).HasColumnType("text");
+                entity.Property(e => e.ExcludeBanned).HasDefaultValue(true);
+                entity.Property(e => e.LastSentCount).HasDefaultValue(0);
+                entity.Property(e => e.CreatedAt).IsRequired();
+                entity.Property(e => e.UpdatedAt).IsRequired();
+
+                entity.HasIndex(e => e.UpdatedAt);
+                entity.HasIndex(e => new { e.IsEnabled, e.Kind });
             });
         }
     }
