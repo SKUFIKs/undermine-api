@@ -132,6 +132,24 @@ jobs:
         run: |
           ansible-playbook -i inventory.ini backup.yml
 
+      - name: Apply production host network tuning
+        working-directory: ansible
+        env:
+          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
+        run: |
+          ansible-playbook -i inventory.ini playbook.yml \
+            --tags network_tuning \
+            -l prod_primary,prod_standby,prod_dr
+
+      - name: Roll out production nginx vhost
+        working-directory: ansible
+        env:
+          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
+        run: |
+          ansible-playbook -i inventory.ini playbook.yml \
+            --tags nginx \
+            -l prod_primary,prod_standby
+
       - name: Deploy production
         working-directory: ansible
         env:
