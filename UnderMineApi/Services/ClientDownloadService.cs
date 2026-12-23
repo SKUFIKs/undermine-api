@@ -33,6 +33,7 @@ public class ClientDownloadService
     private readonly IHostEnvironment _environment;
     private readonly ILogger<ClientDownloadService> _logger;
     private readonly IAccessGateService? _accessGate;
+    private readonly CleanBuildArchiveService? _cleanBuilds;
 
     public ClientDownloadService(
         AppDbContext context,
@@ -42,7 +43,8 @@ public class ClientDownloadService
         IHttpClientFactory httpClientFactory,
         IHostEnvironment environment,
         ILogger<ClientDownloadService> logger,
-        IAccessGateService? accessGate = null)
+        IAccessGateService? accessGate = null,
+        CleanBuildArchiveService? cleanBuilds = null)
     {
         _context = context;
         _s3 = s3;
@@ -52,6 +54,7 @@ public class ClientDownloadService
         _environment = environment;
         _logger = logger;
         _accessGate = accessGate;
+        _cleanBuilds = cleanBuilds;
     }
 
     public Task<ClientDownloadsDto> GetPublicCatalogAsync(CancellationToken ct = default) =>
@@ -61,14 +64,23 @@ public class ClientDownloadService
         long? telegramId,
         CancellationToken ct = default)
     {
+        var launcherAllowed = true;
+        var cleanBuildsAllowed = true;
         if (_accessGate is { IsEnabled: true })
         {
-            var access = await _accessGate.CheckAsync(
+            var launcherAccess = await _accessGate.CheckAsync(
                 userId: null,
                 telegramId: telegramId is > 0 ? telegramId : null,
                 requiredScope: UserPermissions.DownloadLauncher,
                 ct);
-            if (!access.Allowed)
+            var cleanAccess = await _accessGate.CheckAsync(
+                userId: null,
+                telegramId: telegramId is > 0 ? telegramId : null,
+                requiredScope: UserPermissions.DownloadBuilds,
+                ct);
+            launcherAllowed = launcherAccess.Allowed;
+            cleanBuildsAllowed = cleanAccess.Allowed;
+            if (!launcherAllowed && !cleanBuildsAllowed)
             {
                 return new ClientDownloadsDto
                 {
@@ -95,44 +107,99 @@ public class ClientDownloadService
             return catalog;
 
         var allowHttp = _environment.IsDevelopment();
-        var platforms = _cache.CachedDownloadArtifacts
-            .Where(a =>
-                a.IsEnabled &&
-                ClientDownloadDefaults.IsKnownVariant(a.Platform, a.Variant) &&
-                TryValidateDownloadUrl(a.DownloadUrl, allowHttp, out _))
-            .GroupBy(a => a.Platform, StringComparer.Ordinal)
-            .OrderBy(g => ClientDownloadDefaults.PlatformRank(g.Key))
-            .ThenBy(g => g.Key, StringComparer.Ordinal);
-
-        foreach (var group in platforms)
+        if (launcherAllowed)
         {
-            var ordered = group
-                .OrderBy(a => a.SortOrder)
-                .ThenBy(a => a.Id)
-                .ToList();
+            var platforms = _cache.CachedDownloadArtifacts
+                .Where(a =>
+                    a.IsEnabled &&
+                    ClientDownloadDefaults.IsKnownVariant(a.Platform, a.Variant) &&
+                    TryValidateDownloadUrl(a.DownloadUrl, allowHttp, out _))
+                .GroupBy(a => a.Platform, StringComparer.Ordinal)
+                .OrderBy(g => ClientDownloadDefaults.PlatformRank(g.Key))
+                .ThenBy(g => g.Key, StringComparer.Ordinal);
 
-            var notes = ordered
-                .Select(a => a.Notes?.Trim())
-                .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
-
-            var platform = new ClientDownloadPlatformDto
+            foreach (var group in platforms)
             {
-                Platform = group.Key,
-                Notes = notes,
-                Artifacts = ordered.Select(a => new ClientDownloadArtifactDto
-                {
-                    Variant = a.Variant,
-                    Title = string.IsNullOrWhiteSpace(a.Title) ? DefaultTitle(a.Variant) : a.Title,
-                    Version = a.Version,
-                    DownloadUrl = a.DownloadUrl.Trim(),
-                    MirrorUrl = TryValidateDownloadUrl(a.MirrorUrl, allowHttp, out var mirror) ? mirror : null,
-                    FileName = a.FileName,
-                    SizeBytes = a.SizeBytes,
-                    Sha256 = a.Sha256
-                }).ToList()
-            };
+                var ordered = group
+                    .OrderBy(a => a.SortOrder)
+                    .ThenBy(a => a.Id)
+                    .ToList();
 
-            catalog.Platforms.Add(platform);
+                var notes = ordered
+                    .Select(a => a.Notes?.Trim())
+                    .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+
+                var platform = new ClientDownloadPlatformDto
+                {
+                    Platform = group.Key,
+                    Notes = notes,
+                    Artifacts = ordered.Select(a => new ClientDownloadArtifactDto
+                    {
+                        Variant = a.Variant,
+                        Title = string.IsNullOrWhiteSpace(a.Title) ? DefaultTitle(a.Variant) : a.Title,
+                        Version = a.Version,
+                        DownloadUrl = a.DownloadUrl.Trim(),
+                        MirrorUrl = TryValidateDownloadUrl(a.MirrorUrl, allowHttp, out var mirror) ? mirror : null,
+                        FileName = a.FileName,
+                        SizeBytes = a.SizeBytes,
+                        Sha256 = a.Sha256
+                    }).ToList()
+                };
+
+                catalog.Platforms.Add(platform);
+            }
+        }
+
+        if (enabled && _cache.CleanBuildDownloadsEnabled && cleanBuildsAllowed && _cleanBuilds != null)
+        {
+            try
+            {
+                var archives = await _cleanBuilds.ListActiveAsync(ct);
+                var artifacts = new List<ClientDownloadArtifactDto>();
+                foreach (var archive in archives)
+                {
+                    if (!string.Equals(archive.Status, "ready", StringComparison.OrdinalIgnoreCase) ||
+                        !TryValidateDownloadUrl(archive.DirectUrl, allowHttp, out var directUrl))
+                    {
+                        continue;
+                    }
+
+                    var title = string.IsNullOrWhiteSpace(archive.ServerName)
+                        ? $"Server {archive.ServerId}"
+                        : archive.ServerName.Trim();
+                    var version = !string.IsNullOrWhiteSpace(archive.BuildName)
+                        ? archive.BuildName.Trim()
+                        : archive.GameVersion;
+                    artifacts.Add(new ClientDownloadArtifactDto
+                    {
+                        Variant = "clean_archive",
+                        Title = title,
+                        Version = version,
+                        DownloadUrl = directUrl,
+                        FileName = archive.FileName,
+                        SizeBytes = archive.SizeBytes,
+                        Sha256 = archive.Sha256
+                    });
+                }
+
+                if (artifacts.Count > 0)
+                {
+                    catalog.Platforms.Add(new ClientDownloadPlatformDto
+                    {
+                        Platform = ClientDownloadDefaults.CleanBuildPlatform,
+                        Notes = "Чистые сборки клиента UnderMine для запуска без лаунчера. Выберите свой сервер и распакуйте архив в отдельную папку.",
+                        Artifacts = artifacts
+                    });
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to add clean build archives to the download catalog");
+            }
         }
 
         return catalog;
@@ -148,6 +215,7 @@ public class ClientDownloadService
         return new ClientDownloadsAdminDto
         {
             Enabled = settings.Enabled,
+            CleanBuildDownloadsEnabled = settings.CleanBuildDownloadsEnabled,
             DisabledMessage = settings.DisabledMessage,
             Artifacts = artifacts
                 .OrderBy(a => ClientDownloadDefaults.PlatformRank(a.Platform))
@@ -164,6 +232,7 @@ public class ClientDownloadService
         var status = new TelegramAdminDownloadsStatusDto
         {
             Enabled = _cache.ClientDownloadsEnabled,
+            CleanBuildDownloadsEnabled = _cache.CleanBuildDownloadsEnabled,
             DisabledMessage = string.IsNullOrWhiteSpace(_cache.ClientDownloadsDisabledMessage)
                 ? ClientDownloadDefaults.DefaultDisabledMessage
                 : _cache.ClientDownloadsDisabledMessage,
@@ -178,6 +247,7 @@ public class ClientDownloadService
         string? disabledMessage,
         string actor,
         bool viaTelegram,
+        bool? cleanBuildDownloadsEnabled = null,
         CancellationToken ct = default)
     {
         string? normalizedMessage = null;
@@ -228,6 +298,26 @@ public class ClientDownloadService
             }
         }
 
+        if (cleanBuildDownloadsEnabled.HasValue)
+        {
+            var cleanBuildsSetting = await _context.GlobalSettings
+                .FirstOrDefaultAsync(
+                    s => s.Key == ClientDownloadDefaults.CleanBuildDownloadsEnabledSettingKey,
+                    ct);
+            if (cleanBuildsSetting == null)
+            {
+                _context.GlobalSettings.Add(new GlobalSetting
+                {
+                    Key = ClientDownloadDefaults.CleanBuildDownloadsEnabledSettingKey,
+                    Value = cleanBuildDownloadsEnabled.Value ? "true" : "false"
+                });
+            }
+            else
+            {
+                cleanBuildsSetting.Value = cleanBuildDownloadsEnabled.Value ? "true" : "false";
+            }
+        }
+
         await _context.SaveChangesAsync(ct);
         var settings = await ReadSettingsAsync(ct);
 
@@ -236,7 +326,7 @@ public class ClientDownloadService
             "set_client_downloads",
             "global_settings",
             null,
-            $"via={Via(viaTelegram)}; enabled={settings.Enabled.ToString().ToLowerInvariant()}; disabledMessageChars={settings.DisabledMessage.Length}",
+            $"via={Via(viaTelegram)}; enabled={settings.Enabled.ToString().ToLowerInvariant()}; cleanBuildDownloadsEnabled={settings.CleanBuildDownloadsEnabled.ToString().ToLowerInvariant()}; disabledMessageChars={settings.DisabledMessage.Length}",
             ct);
 
         await _cache.RefreshAndNotifyAsync(ct);
@@ -648,7 +738,8 @@ public class ClientDownloadService
         var settings = await _context.GlobalSettings
             .AsNoTracking()
             .Where(s => s.Key == ClientDownloadDefaults.EnabledSettingKey ||
-                        s.Key == ClientDownloadDefaults.DisabledMessageSettingKey)
+                        s.Key == ClientDownloadDefaults.DisabledMessageSettingKey ||
+                        s.Key == ClientDownloadDefaults.CleanBuildDownloadsEnabledSettingKey)
             .ToDictionaryAsync(s => s.Key, s => s.Value, ct);
 
         var enabled = settings.TryGetValue(ClientDownloadDefaults.EnabledSettingKey, out var enabledValue) &&
@@ -657,10 +748,16 @@ public class ClientDownloadService
         var disabledMessage = settings.TryGetValue(ClientDownloadDefaults.DisabledMessageSettingKey, out var message)
             ? message
             : ClientDownloadDefaults.DefaultDisabledMessage;
+        var cleanBuildDownloadsEnabled = !settings.TryGetValue(
+            ClientDownloadDefaults.CleanBuildDownloadsEnabledSettingKey,
+            out var cleanBuildValue) ||
+            !bool.TryParse(cleanBuildValue, out var parsedCleanBuildValue) ||
+            parsedCleanBuildValue;
 
         return new ClientDownloadsSettingsDto
         {
             Enabled = enabled,
+            CleanBuildDownloadsEnabled = cleanBuildDownloadsEnabled,
             DisabledMessage = disabledMessage
         };
     }

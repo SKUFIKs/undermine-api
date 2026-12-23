@@ -138,7 +138,7 @@ func (h *Handler) downloadScreen(
 			if intel != nil {
 				return h.downloadPlatformScreen(catalog, "macos_x64")
 			}
-		case "windows", "macos_arm64", "macos_x64", "linux", "manual":
+		case "windows", "macos_arm64", "macos_x64", "linux", "manual", "clean_build":
 			if platform := findDownloadPlatform(catalog, arg); platform != nil {
 				return h.downloadPlatformScreen(catalog, arg)
 			}
@@ -159,6 +159,7 @@ func (h *Handler) downloadMenuScreen(catalog *api.DownloadsResponse) CallbackRes
 	intel := findDownloadPlatform(catalog, "macos_x64")
 	linux := findDownloadPlatform(catalog, "linux")
 	manual := findDownloadPlatform(catalog, "manual")
+	cleanBuilds := findDownloadPlatform(catalog, "clean_build")
 
 	var rows [][]models.InlineKeyboardButton
 
@@ -182,6 +183,11 @@ func (h *Handler) downloadMenuScreen(catalog *api.DownloadsResponse) CallbackRes
 	if manual != nil {
 		rows = append(rows, []models.InlineKeyboardButton{
 			callbackButton("Чистая сборка (без лаунчера)", "dl:os:manual"),
+		})
+	}
+	if cleanBuilds != nil {
+		rows = append(rows, []models.InlineKeyboardButton{
+			callbackButton("Чистые сборки серверов", "dl:os:clean_build"),
 		})
 	}
 
@@ -360,6 +366,8 @@ func downloadPlatformHeader(platform string) string {
 		return "UnderMine Launcher — Linux (x64)"
 	case "manual":
 		return "Чистая сборка UnderMine (самостоятельная установка)"
+	case "clean_build":
+		return "Чистые сборки UnderMine (запуск без лаунчера)"
 	default:
 		return "UnderMine Launcher"
 	}
@@ -381,6 +389,8 @@ func downloadArtifactTitle(artifact api.DownloadArtifact) string {
 	case "appimage":
 		return "Скачать .AppImage"
 	case "archive":
+		return "Скачать сборку"
+	case "clean_archive":
 		return "Скачать сборку"
 	default:
 		return "Скачать"

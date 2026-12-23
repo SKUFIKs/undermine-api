@@ -362,7 +362,7 @@ public class InternalTelegramController : ControllerBase
                 request.DisabledMessage,
                 actor.Username,
                 viaTelegram: true,
-                cancellationToken);
+                ct: cancellationToken);
 
             _logger.LogInformation(
                 "Telegram admin {Actor} changed client downloads (enabled={Enabled}).",

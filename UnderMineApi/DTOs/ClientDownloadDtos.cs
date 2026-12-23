@@ -32,6 +32,7 @@ public sealed class ClientDownloadArtifactDto
 public sealed class ClientDownloadsAdminDto
 {
     public bool Enabled { get; set; }
+    public bool CleanBuildDownloadsEnabled { get; set; } = true;
     public string DisabledMessage { get; set; } = string.Empty;
     public List<ClientDownloadArtifactAdminDto> Artifacts { get; set; } = new();
 }
@@ -59,12 +60,14 @@ public sealed class ClientDownloadArtifactAdminDto
 public sealed class ClientDownloadsSettingsUpdateDto
 {
     public bool Enabled { get; set; }
+    public bool? CleanBuildDownloadsEnabled { get; set; }
     public string? DisabledMessage { get; set; }
 }
 
 public sealed class ClientDownloadsSettingsDto
 {
     public bool Enabled { get; set; }
+    public bool CleanBuildDownloadsEnabled { get; set; } = true;
     public string DisabledMessage { get; set; } = string.Empty;
 }
 
@@ -95,6 +98,7 @@ public sealed class GitHubSyncResultDto
 public sealed class TelegramAdminDownloadsStatusDto
 {
     public bool Enabled { get; set; }
+    public bool CleanBuildDownloadsEnabled { get; set; } = true;
     public string DisabledMessage { get; set; } = string.Empty;
     public int ActivePlatformsCount { get; set; }
 }

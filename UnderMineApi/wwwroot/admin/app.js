@@ -3319,6 +3319,8 @@ async function loadDownloads() {
 
         const message = document.getElementById('downloads-disabled-message');
         if (message) message.value = downloadsData.disabledMessage || '';
+        const cleanBuildsToggle = document.getElementById('downloads-clean-builds-toggle');
+        if (cleanBuildsToggle) cleanBuildsToggle.checked = downloadsData.cleanBuildDownloadsEnabled !== false;
 
         renderDownloadsTable(downloadsData.artifacts || []);
     } catch (e) {
@@ -3365,10 +3367,11 @@ function renderDownloadsTable(items) {
 async function saveDownloadSettings() {
     const enabled = !!document.getElementById('downloads-enabled-toggle')?.checked;
     const message = document.getElementById('downloads-disabled-message')?.value?.trim() || '';
+    const cleanBuildDownloadsEnabled = !!document.getElementById('downloads-clean-builds-toggle')?.checked;
     try {
         await api('/admin/downloads/settings', {
             method: 'PUT',
-            body: JSON.stringify({ enabled, disabledMessage: message })
+            body: JSON.stringify({ enabled, disabledMessage: message, cleanBuildDownloadsEnabled })
         });
         toast('success', 'Download settings saved.');
         await loadDownloads();

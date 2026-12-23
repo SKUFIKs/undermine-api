@@ -18,6 +18,7 @@ namespace UnderMineApi.Services
         public virtual bool SupportAllowDuringMaintenance { get; set; } = true;
         public virtual bool IsApiLocked { get; set; }
         public virtual bool ClientDownloadsEnabled { get; set; }
+        public virtual bool CleanBuildDownloadsEnabled { get; set; } = true;
         public virtual string ClientDownloadsDisabledMessage { get; set; } =
             ClientDownloadDefaults.DefaultDisabledMessage;
         public virtual List<ClientDownloadArtifact> CachedDownloadArtifacts { get; set; } = new();
@@ -61,6 +62,10 @@ namespace UnderMineApi.Services
                         settings.FirstOrDefault(s => s.Key == ClientDownloadDefaults.EnabledSettingKey)?.Value,
                         "true",
                         StringComparison.OrdinalIgnoreCase);
+                    CleanBuildDownloadsEnabled = ReadSettingBool(
+                        settings,
+                        ClientDownloadDefaults.CleanBuildDownloadsEnabledSettingKey,
+                        defaultValue: true);
                     ClientDownloadsDisabledMessage =
                         settings.FirstOrDefault(s => s.Key == ClientDownloadDefaults.DisabledMessageSettingKey)?.Value
                         ?? ClientDownloadDefaults.DefaultDisabledMessage;

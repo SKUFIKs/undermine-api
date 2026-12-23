@@ -202,7 +202,7 @@ var (
 	}
 	allowedDownloadViews = map[string]struct{}{
 		"menu": {}, "closed": {}, "windows": {}, "macos_arm64": {},
-		"macos_x64": {}, "linux": {}, "manual": {},
+		"macos_x64": {}, "linux": {}, "manual": {}, "clean_build": {},
 	}
 	allowedSupportActions = map[string]struct{}{
 		"create": {}, "append": {}, "admin_reply": {}, "close": {}, "unknown": {},
