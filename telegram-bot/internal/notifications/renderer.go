@@ -89,6 +89,7 @@ type notificationPayload struct {
 	PreviousStatus  string   `json:"previousStatus"`
 	Status          string   `json:"status"`
 	Reply           string   `json:"reply"`
+	AnnouncementID  int64    `json:"announcementId"`
 	ApplicationID   int64    `json:"applicationId"`
 	CampaignID      int64    `json:"campaignId"`
 	CampaignTitle   string   `json:"campaignTitle"`
@@ -115,7 +116,8 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 		"build.completed", "build.failed", "report.created",
 		"report.status_changed", "report.reply",
 		"application.submitted", "application.approved", "application.rejected",
-		"application.campaign_announced":
+		"application.campaign_announced",
+		"announcement.group", "announcement.direct":
 	default:
 		return RenderedMessage{}, ErrUnknownEventType
 	}
@@ -284,6 +286,13 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 			date,
 		))
 
+	case "announcement.group", "announcement.direct":
+		message := renderAnnouncement(data)
+		if eventType == "announcement.group" && data.ThreadID != nil && *data.ThreadID > 0 {
+			message.ThreadID = *data.ThreadID
+		}
+		return message, nil
+
 	case "application.submitted":
 		player := "не указан"
 		if strings.TrimSpace(data.Username) != "" {
@@ -411,6 +420,60 @@ func displayName(realName, username string) string {
 
 func escapeValue(value string, maxRunes int) string {
 	return html.EscapeString(truncateRunes(strings.TrimSpace(value), maxRunes))
+}
+
+// escapeValueWithin returns HTML-escaped text bounded to maxRunes runes. Truncation
+// happens before escaping so entities such as &lt; are never cut in half.
+func escapeValueWithin(value string, maxRunes int) string {
+	value = strings.TrimSpace(value)
+	if value == "" || maxRunes <= 0 {
+		return ""
+	}
+	full := html.EscapeString(value)
+	if utf8.RuneCountInString(full) <= maxRunes {
+		return full
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+
+	runes := []rune(value)
+	budget := maxRunes - 1
+	low, high := 0, len(runes)
+	for low < high {
+		mid := (low + high + 1) / 2
+		candidate := html.EscapeString(string(runes[:mid]))
+		if utf8.RuneCountInString(candidate) <= budget {
+			low = mid
+		} else {
+			high = mid - 1
+		}
+	}
+	if low == 0 {
+		return "…"
+	}
+	return html.EscapeString(string(runes[:low])) + "…"
+}
+
+func renderAnnouncement(data notificationPayload) RenderedMessage {
+	title := strings.TrimSpace(data.Title)
+	body := strings.TrimSpace(data.MessageText)
+
+	var text string
+	switch {
+	case title == "":
+		text = escapeValueWithin(body, maxTelegramMessageRunes)
+	case body == "":
+		text = "<b>" + escapeValueWithin(title, maxTelegramMessageRunes-7) + "</b>"
+	default:
+		// Reserve at least one rune for the body so both requested parts are shown.
+		titleHTML := escapeValueWithin(title, maxTelegramMessageRunes-10)
+		bodyBudget := maxTelegramMessageRunes - 9 - utf8.RuneCountInString(titleHTML)
+		bodyHTML := escapeValueWithin(body, bodyBudget)
+		text = "<b>" + titleHTML + "</b>\n\n" + bodyHTML
+	}
+
+	return RenderedMessage{Text: safeMessage(text)}
 }
 
 func optionalText(value, fallback string) string {

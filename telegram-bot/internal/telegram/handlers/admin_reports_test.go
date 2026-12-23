@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-telegram/bot/models"
+
 	"github.com/SKUFIKs/undermine-api/telegram-bot/internal/api"
 )
 
@@ -165,7 +167,8 @@ func TestReportsCardHidesManageActionsWithoutPermission(t *testing.T) {
 	}
 	if hasCallbackButton(viewOnly.Keyboard, "Взять в работу", "adm:rep:st:112:inv") ||
 		hasCallbackButton(viewOnly.Keyboard, "Решён", "adm:rep:st:112:res") ||
-		hasCallbackButton(viewOnly.Keyboard, "Добавить заметку", "adm:rep:note:112") {
+		hasCallbackButton(viewOnly.Keyboard, "Добавить заметку", "adm:rep:note:112") ||
+		hasCallbackButton(viewOnly.Keyboard, "Ответить игроку", "adm:rep:reply:112") {
 		t.Fatalf("view-only card must hide manage actions: %+v", viewOnly.Keyboard)
 	}
 	if !hasCallbackButton(viewOnly.Keyboard, "К списку", "adm:rep:list:new:1") ||
@@ -182,6 +185,7 @@ func TestReportsCardHidesManageActionsWithoutPermission(t *testing.T) {
 		{"Взять в работу", "adm:rep:st:112:inv"},
 		{"Решён", "adm:rep:st:112:res"},
 		{"Добавить заметку", "adm:rep:note:112"},
+		{"Ответить игроку", "adm:rep:reply:112"},
 	} {
 		if !hasCallbackButton(manage.Keyboard, button.label, button.data) {
 			t.Fatalf("manage card missing %s/%s: %+v", button.label, button.data, manage.Keyboard)
@@ -353,6 +357,192 @@ func TestReportsNoteFSM(t *testing.T) {
 		}
 		if len(observer.events) != 1 || observer.events[0] != (observedCommand{"reports", "user_error"}) {
 			t.Fatalf("command events = %+v", observer.events)
+		}
+	})
+}
+
+func TestReportsReplyFSM(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	t.Run("valid reply updates report", func(t *testing.T) {
+		t.Parallel()
+		handler, apiClient, messenger, observer, _ := newAdminTestHandler(t)
+		fixAdminClock(handler)
+		apiClient.adminMe = &api.AdminMe{
+			Role:        "moderator",
+			Permissions: []string{"reports.view", "reports.manage"},
+		}
+		apiClient.updatedAdminReport = reportDetailsFixture("investigating")
+		apiClient.updatedAdminReport.AdminReply = stringPtr("We fixed it <soon>")
+		handler.supportState.setState(123, supportFSMCreate, 0, time.Minute, handler.now())
+
+		start := handler.HandleAdminReportsCallback(ctx, 123, "reply", "112")
+		if start.Result != "success" ||
+			!strings.Contains(start.Text, "Ответ игроку по краш-репорту #112") ||
+			!strings.Contains(start.Text, "от 1 до 2000 символов") ||
+			!hasCallbackButton(start.Keyboard, "Отмена", "adm:fsm:cancel") {
+			t.Fatalf("reply prompt = %+v", start)
+		}
+		if _, ok := handler.supportState.getState(123, handler.now()); ok {
+			t.Fatal("support FSM must be cleared when report reply FSM starts")
+		}
+		if state, ok := handler.adminFSM.Get(123, handler.now()); !ok ||
+			state.Step != adminFSMReportReply || state.ReportID != 112 {
+			t.Fatalf("reply FSM state = %+v ok=%v", state, ok)
+		}
+		if observer.fsmActive != 1 {
+			t.Fatalf("gauge = %d, want 1", observer.fsmActive)
+		}
+
+		for _, update := range []*models.Update{
+			updateWithText(""),
+			updateWithText(strings.Repeat("x", 2001)),
+			updateWithPhoto("reply-photo", 10),
+			updateWithDocument("reply-doc", "reply.txt", 10),
+		} {
+			handler.Default(ctx, nil, update)
+			if msg := latestSent(t, messenger); !strings.Contains(
+				msg.text,
+				"Отправьте ответ игроку текстом от 1 до 2000 символов.",
+			) {
+				t.Fatalf("reply validation error = %q", msg.text)
+			}
+			if state, ok := handler.adminFSM.Get(123, handler.now()); !ok ||
+				state.Step != adminFSMReportReply {
+				t.Fatalf("reply session after validation error = %+v ok=%v", state, ok)
+			}
+		}
+		if apiClient.updateAdminReportCalls != 0 {
+			t.Fatalf("validation errors must not call API: calls=%d", apiClient.updateAdminReportCalls)
+		}
+
+		handler.Default(ctx, nil, updateWithText("  We fixed it <soon>  "))
+		if state, ok := handler.adminFSM.Get(123, handler.now()); ok || observer.fsmActive != 0 {
+			t.Fatalf("reply session after success = %+v gauge=%d", state, observer.fsmActive)
+		}
+		if apiClient.updateAdminReportCalls != 1 ||
+			apiClient.lastReportID != 112 ||
+			apiClient.lastUpdateReportRequest.AdminReply == nil ||
+			*apiClient.lastUpdateReportRequest.AdminReply != "We fixed it <soon>" ||
+			apiClient.lastUpdateReportRequest.Status != nil ||
+			apiClient.lastUpdateReportRequest.AdminNote != nil {
+			t.Fatalf("reply update request = %+v", apiClient.lastUpdateReportRequest)
+		}
+		msg := latestSent(t, messenger)
+		if !strings.Contains(msg.text, "Краш-репорт #112 [investigating]") ||
+			!strings.Contains(msg.text, "Ответ игроку: We fixed it &lt;soon&gt;") ||
+			strings.Contains(msg.text, "We fixed it <soon>") {
+			t.Fatalf("reply result card = %q", msg.text)
+		}
+		requireAdminEvent(t, observer, "report_reply", "success")
+	})
+
+	t.Run("reply API failure clears session", func(t *testing.T) {
+		t.Parallel()
+		handler, apiClient, messenger, observer, _ := newAdminTestHandler(t)
+		fixAdminClock(handler)
+		apiClient.adminMe = &api.AdminMe{
+			Role:        "moderator",
+			Permissions: []string{"reports.view", "reports.manage"},
+		}
+		handler.HandleAdminReportsCallback(ctx, 123, "reply", "112")
+		apiClient.updateAdminReportErr = apiError(403, "FORBIDDEN", "forbidden")
+
+		handler.Default(ctx, nil, updateWithText("Ответ игроку"))
+
+		if _, ok := handler.adminFSM.Get(123, handler.now()); ok || observer.fsmActive != 0 {
+			t.Fatalf("session after failure = ok=%v gauge=%d", ok, observer.fsmActive)
+		}
+		if msg := latestSent(t, messenger); msg.text != adminDeniedText {
+			t.Fatalf("reply error text = %q", msg.text)
+		}
+		requireAdminEvent(t, observer, "report_reply", "denied")
+	})
+
+	t.Run("reply requires reports.manage", func(t *testing.T) {
+		t.Parallel()
+		handler, apiClient, _, observer, _ := newAdminTestHandler(t)
+		fixAdminClock(handler)
+		apiClient.adminMe = &api.AdminMe{
+			Role:        "moderator",
+			Permissions: []string{"reports.view"},
+		}
+
+		result := handler.HandleAdminReportsCallback(ctx, 123, "reply", "112")
+		if result.Result != "user_error" || result.Text != adminDeniedText {
+			t.Fatalf("reply denied = %+v", result)
+		}
+		if _, ok := handler.adminFSM.Get(123, handler.now()); ok || observer.fsmActive != 0 {
+			t.Fatalf("denied reply started FSM: ok=%v gauge=%d", ok, observer.fsmActive)
+		}
+		requireAdminEvent(t, observer, "report_reply", "denied")
+	})
+
+	t.Run("reply rechecks permission and stale state", func(t *testing.T) {
+		t.Parallel()
+		handler, apiClient, messenger, observer, _ := newAdminTestHandler(t)
+		fixAdminClock(handler)
+		apiClient.adminMe = &api.AdminMe{
+			Role:        "moderator",
+			Permissions: []string{"reports.view", "reports.manage"},
+		}
+		handler.HandleAdminReportsCallback(ctx, 123, "reply", "112")
+		apiClient.adminMe = &api.AdminMe{
+			Role:        "moderator",
+			Permissions: []string{"reports.view"},
+		}
+
+		handler.Default(ctx, nil, updateWithText("Ответ игроку"))
+
+		if apiClient.updateAdminReportCalls != 0 {
+			t.Fatalf("denied reply called API: calls=%d", apiClient.updateAdminReportCalls)
+		}
+		if _, ok := handler.adminFSM.Get(123, handler.now()); ok || observer.fsmActive != 0 {
+			t.Fatalf("denied reply kept session: ok=%v gauge=%d", ok, observer.fsmActive)
+		}
+		if msg := latestSent(t, messenger); msg.text != adminDeniedText {
+			t.Fatalf("reply permission error = %q", msg.text)
+		}
+
+		apiClient.adminMe = &api.AdminMe{
+			Role:        "moderator",
+			Permissions: []string{"reports.view", "reports.manage"},
+		}
+		handler.handleAdminReportReplyMessage(
+			ctx,
+			updateWithText("Ответ игроку").Message,
+			adminFSMState{Step: adminFSMReportReply, ReportID: 112},
+		)
+		if apiClient.updateAdminReportCalls != 0 {
+			t.Fatalf("stale reply called API: calls=%d", apiClient.updateAdminReportCalls)
+		}
+		if msg := latestSent(t, messenger); !strings.Contains(msg.text, "Сессия истекла") {
+			t.Fatalf("stale reply error = %q", msg.text)
+		}
+	})
+
+	t.Run("cancel clears reply session", func(t *testing.T) {
+		t.Parallel()
+		handler, apiClient, _, observer, _ := newAdminTestHandler(t)
+		fixAdminClock(handler)
+		apiClient.adminMe = &api.AdminMe{
+			Role:        "moderator",
+			Permissions: []string{"reports.view", "reports.manage"},
+		}
+		handler.HandleAdminReportsCallback(ctx, 123, "reply", "112")
+
+		cancelled := handler.HandleAdminBanCallback(ctx, 123, "cancel", "")
+		if cancelled.Result != "success" || cancelled.Text != supportCancelDone {
+			t.Fatalf("cancel reply = %+v", cancelled)
+		}
+		if _, ok := handler.adminFSM.Get(123, handler.now()); ok || observer.fsmActive != 0 {
+			t.Fatalf("cancel kept reply session: ok=%v gauge=%d", ok, observer.fsmActive)
+		}
+		handler.Default(ctx, nil, updateWithText("Поздний ответ"))
+		if apiClient.updateAdminReportCalls != 0 {
+			t.Fatalf("cancelled reply called API: calls=%d", apiClient.updateAdminReportCalls)
 		}
 	})
 }

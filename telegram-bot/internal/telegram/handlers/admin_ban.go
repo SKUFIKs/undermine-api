@@ -340,6 +340,10 @@ func (h *Handler) handleAdminFSMMessage(
 		h.handleAdminReportNoteMessage(ctx, message, state)
 		return true
 
+	case adminFSMReportReply:
+		h.handleAdminReportReplyMessage(ctx, message, state)
+		return true
+
 	case adminFSMBanDuration:
 		h.sendWithKeyboard(ctx, message.Chat.ID,
 			"Выберите срок блокировки кнопками ниже.",

@@ -3205,6 +3205,29 @@ input:checked + .slider:before {
     margin-top: 4px;
 }
 
+.announcement-kind-group {
+    background: rgba(95, 145, 255, 0.18);
+    color: #a9c9ff;
+}
+
+.announcement-kind-direct {
+    background: var(--accent-soft);
+    color: var(--accent-hover);
+}
+
+.announcement-modal-section {
+    margin-top: 14px;
+}
+
+.announcement-modal-section[hidden] {
+    display: none;
+}
+
+.announcement-role-list {
+    margin-top: 10px;
+    margin-bottom: 12px;
+}
+
 .announcement-chat-list {
     display: flex;
     flex-direction: column;

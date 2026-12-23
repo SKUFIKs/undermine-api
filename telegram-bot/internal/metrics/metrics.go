@@ -217,7 +217,8 @@ var (
 		"report.status_changed": {}, "report.reply": {},
 		"application.submitted": {}, "application.approved": {}, "application.rejected": {},
 		"application.campaign_announced": {},
-		"unknown":                        {},
+		"announcement.group":             {}, "announcement.direct": {},
+		"unknown": {},
 	}
 	allowedApplicationActions = map[string]struct{}{
 		"list": {}, "open": {}, "start": {}, "answer": {}, "toggle": {}, "skip": {},
@@ -234,7 +235,7 @@ var (
 		"sent": {}, "retry": {}, "blocked": {}, "failed": {}, "unknown": {},
 	}
 	allowedAdminActions = map[string]struct{}{
-		"ban": {}, "unban": {}, "report_status": {}, "report_note": {},
+		"ban": {}, "unban": {}, "report_status": {}, "report_note": {}, "report_reply": {},
 		"maintenance": {}, "chat_view": {}, "user_search": {}, "unknown": {},
 	}
 	allowedAdminResults = map[string]struct{}{
