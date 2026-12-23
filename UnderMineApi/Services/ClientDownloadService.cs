@@ -158,7 +158,8 @@ public class ClientDownloadService
                 var artifacts = new List<ClientDownloadArtifactDto>();
                 foreach (var archive in archives)
                 {
-                    if (!string.Equals(archive.Status, "ready", StringComparison.OrdinalIgnoreCase) ||
+                    if (!archive.DistributionEnabled ||
+                        !string.Equals(archive.Status, "ready", StringComparison.OrdinalIgnoreCase) ||
                         !TryValidateDownloadUrl(archive.DirectUrl, allowHttp, out var directUrl))
                     {
                         continue;

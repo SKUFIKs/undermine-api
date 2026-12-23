@@ -121,6 +121,9 @@ jobs:
           require("hashicorp_vault_app_path: undermine-api/app-staging" in
                   Path(".github/workflows/deploy-staging.yml").read_text(),
                   "Deploy staging must pin undermine-api/app-staging")
+          require("--tags nginx" in
+                  Path(".github/workflows/deploy-staging.yml").read_text(),
+                  "Deploy staging must roll out the nginx vhost template")
           for template in ("env.production.j2", "env.staging.j2"):
               body = Path(f"ansible/roles/app/templates/{template}").read_text()
               require("'API_UPLOAD_TIMEOUT'" in body and "'FSM_TTL'" in body,

@@ -67,6 +67,58 @@ public class AdminCleanBuildsController : ControllerBase
     }
 
     /// <summary>
+    /// Enables or hides the clean archive of an active server in the bot catalog and public
+    /// third-party launcher API. Distribution is enabled per server by default.
+    /// </summary>
+    [HttpPut("{serverId:long}/distribution")]
+    [Authorize(Policy = Permissions.CleanBuildsIssue)]
+    public async Task<IActionResult> SetDistribution(
+        long serverId,
+        [FromBody] CleanBuildDistributionUpdateDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request == null)
+        {
+            return BadRequest(new
+            {
+                status = StatusCodes.Status400BadRequest,
+                error = "INVALID_REQUEST",
+                message = "Request body is required."
+            });
+        }
+
+        var archive = await _archives.SetDistributionEnabledAsync(
+            serverId,
+            request.Enabled,
+            cancellationToken);
+        if (archive == null)
+        {
+            return NotFound(new
+            {
+                status = StatusCodes.Status404NotFound,
+                error = "SERVER_NOT_FOUND",
+                message = "Active server not found."
+            });
+        }
+
+        await _audit.LogAsync(
+            Actor,
+            "set_clean_archive_distribution",
+            "server",
+            serverId,
+            $"enabled={(request.Enabled ? "true" : "false")}; build={LogSanitizer.Clean(archive.BuildId)}",
+            cancellationToken);
+
+        _logger.LogInformation(
+            "Admin {Actor} set clean archive distribution for server {ServerId} to {Enabled}.",
+            Actor,
+            serverId,
+            request.Enabled);
+
+        return Ok(ToAdminDto(archive));
+    }
+
+    /// <summary>
     /// Builds the current archive for an active server. <c>force=true</c> rebuilds even when
     /// the cached archive for the current build fingerprint already exists.
     /// </summary>

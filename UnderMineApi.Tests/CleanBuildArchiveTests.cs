@@ -432,6 +432,117 @@ public sealed class CleanBuildArchiveTests : IDisposable
     }
 
     [Fact]
+    public async Task Distribution_DefaultEnabled_CanBeDisabledAndHidesArchiveFromPublicApi()
+    {
+        var generated = await _service.GenerateAsync(_server.Id);
+        Assert.True(generated.DistributionEnabled);
+
+        var controller = new CleanBuildArchivesController(_service)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext()
+            }
+        };
+
+        var initialList = Assert.IsType<OkObjectResult>(
+            await controller.List(CancellationToken.None));
+        var initialItems = Assert.IsAssignableFrom<IEnumerable<CleanBuildArchiveDto>>(initialList.Value);
+        Assert.Contains(initialItems, item => item.ServerId == _server.Id);
+
+        var disabled = await _service.SetDistributionEnabledAsync(_server.Id, enabled: false);
+        Assert.NotNull(disabled);
+        Assert.False(disabled!.DistributionEnabled);
+
+        var setting = await _context.GlobalSettings
+            .AsNoTracking()
+            .SingleAsync(s => s.Key == CleanBuildDistributionDefaults.DisabledServersSettingKey);
+        Assert.Contains(_server.Id.ToString(), setting.Value);
+
+        var listed = await _service.ListActiveAsync();
+        Assert.False(Assert.Single(listed, item => item.ServerId == _server.Id).DistributionEnabled);
+
+        var hiddenList = Assert.IsType<OkObjectResult>(
+            await controller.List(CancellationToken.None));
+        var publicItems = Assert.IsAssignableFrom<IEnumerable<CleanBuildArchiveDto>>(hiddenList.Value);
+        Assert.DoesNotContain(publicItems, item => item.ServerId == _server.Id);
+
+        var getHidden = await controller.Get(_server.Id, CancellationToken.None);
+        var getNotFound = Assert.IsType<NotFoundObjectResult>(getHidden);
+        var getPayload = JsonSerializer.SerializeToElement(
+            getNotFound.Value,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("CLEAN_ARCHIVE_DISABLED", getPayload.GetProperty("error").GetString());
+
+        var downloadHidden = await controller.Download(_server.Id, CancellationToken.None);
+        var downloadObject = Assert.IsType<ObjectResult>(downloadHidden);
+        Assert.Equal(StatusCodes.Status404NotFound, downloadObject.StatusCode);
+        var downloadPayload = JsonSerializer.SerializeToElement(
+            downloadObject.Value,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("CLEAN_ARCHIVE_DISABLED", downloadPayload.GetProperty("error").GetString());
+
+        var exception = await Assert.ThrowsAsync<CleanBuildArchiveException>(
+            () => _service.PrepareDownloadAsync(_server.Id));
+        Assert.Equal(StatusCodes.Status404NotFound, exception.StatusCode);
+        Assert.Equal("CLEAN_ARCHIVE_DISABLED", exception.ErrorCode);
+
+        var enabled = await _service.SetDistributionEnabledAsync(_server.Id, enabled: true);
+        Assert.NotNull(enabled);
+        Assert.True(enabled!.DistributionEnabled);
+        Assert.IsType<OkObjectResult>(await controller.Get(_server.Id, CancellationToken.None));
+        Assert.IsType<RedirectResult>(await controller.Download(_server.Id, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task AdminSetDistribution_AuditsChange_AndRejectsUnknownServer()
+    {
+        var audit = new AdminAuditService(
+            _context,
+            NullLogger<AdminAuditService>.Instance,
+            new HttpContextAccessor());
+        var controller = new AdminCleanBuildsController(
+            _service,
+            audit,
+            NullLogger<AdminCleanBuildsController>.Instance)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim(ClaimTypes.Name, "web_admin")
+                    }, "test"))
+                }
+            }
+        };
+
+        var result = await controller.SetDistribution(
+            _server.Id,
+            new CleanBuildDistributionUpdateDto { Enabled = false },
+            CancellationToken.None);
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var payload = JsonSerializer.SerializeToElement(
+            ok.Value,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.False(payload.GetProperty("distributionEnabled").GetBoolean());
+
+        var row = await _context.AdminAudits.AsNoTracking().SingleAsync();
+        Assert.Equal("web_admin", row.Actor);
+        Assert.Equal("set_clean_archive_distribution", row.Action);
+        Assert.Equal("server", row.TargetType);
+        Assert.Equal(_server.Id, row.TargetId);
+        Assert.Contains("enabled=false", row.Details);
+
+        var missing = await controller.SetDistribution(
+            999999,
+            new CleanBuildDistributionUpdateDto { Enabled = true },
+            CancellationToken.None);
+        Assert.IsType<NotFoundObjectResult>(missing);
+    }
+
+    [Fact]
     public async Task AdminBuild_AuditsAction()
     {
         var audit = new AdminAuditService(
@@ -539,7 +650,8 @@ public sealed class CleanBuildArchiveTests : IDisposable
         foreach (var methodName in new[]
                  {
                      nameof(AdminCleanBuildsController.Get),
-                     nameof(AdminCleanBuildsController.Build)
+                     nameof(AdminCleanBuildsController.Build),
+                     nameof(AdminCleanBuildsController.SetDistribution)
                  })
         {
             var method = typeof(AdminCleanBuildsController).GetMethod(methodName);

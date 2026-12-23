@@ -29,6 +29,13 @@ public class CleanBuildArchiveDto
 public sealed class CleanBuildArchiveAdminDto : CleanBuildArchiveDto
 {
     public bool IsActive { get; set; }
+    public bool DistributionEnabled { get; set; } = true;
     public string? DirectUrl { get; set; }
     public string? Error { get; set; }
+}
+
+/// <summary>Request to enable or hide the clean archive of one active server from distribution.</summary>
+public sealed class CleanBuildDistributionUpdateDto
+{
+    public bool Enabled { get; set; }
 }

@@ -589,6 +589,7 @@ function applyAccess() {
     toggle('downloads-sync-btn', can('builds.upload'));
     toggle('downloads-add-btn', can('builds.upload'));
     toggle('downloads-settings-group', isAdmin);
+    toggle('downloads-clean-builds-section', can('clean_builds.issue'));
     toggle('add-preset-btn', can('presets.create'));
     toggle('add-application-campaign-btn', can('applications.manage'));
     toggle('add-application-survey-btn', can('applications.manage'));
@@ -622,7 +623,10 @@ async function loadPage(page) {
             }
             break;
         case 'builds': await loadBuilds(); startBuildsRefresh(); break;
-        case 'downloads': await loadDownloads(); break;
+        case 'downloads':
+            await loadDownloads();
+            if (can('clean_builds.issue')) await loadCleanBuilds();
+            break;
         case 'clean-builds': await loadCleanBuilds(); break;
         case 'presets': await loadPresets(); break;
         case 'users': await loadUsers(); break;
@@ -3543,12 +3547,12 @@ function cleanArchiveStatusBadge(status) {
     }
 }
 
-function renderCleanBuildsTable(items) {
-    const tbody = document.querySelector('#clean-builds-table tbody');
+function renderCleanBuildsTable(items, tbodySelector = '#clean-builds-table tbody') {
+    const tbody = document.querySelector(tbodySelector);
     if (!tbody) return;
 
     if (!items.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="muted">No active servers. Add or activate a server first.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">No active servers. Add or activate a server first.</td></tr>';
         return;
     }
 
@@ -3570,6 +3574,11 @@ function renderCleanBuildsTable(items) {
             : '<span class="muted">—</span>';
 
         const actions = [];
+        const distributed = a.distributionEnabled !== false;
+        const distribution = distributed
+            ? '<span class="status status-active">Enabled</span>'
+            : '<span class="status status-inactive">Disabled</span>';
+        actions.push(`<button class="btn btn-sm" data-action="toggle-clean-archive-distribution" data-id="${a.serverId}" data-enabled="${distributed ? 'false' : 'true'}">${distributed ? 'Disable' : 'Enable'}</button>`);
         if (a.status === 'ready' || a.status === 'missing' || a.status === 'failed') {
             const force = a.status === 'ready';
             actions.push(`<button class="btn btn-sm" data-action="generate-clean-archive" data-id="${a.serverId}" data-force="${force ? 'true' : 'false'}">${force ? 'Rebuild' : 'Generate'}</button>`);
@@ -3587,6 +3596,7 @@ function renderCleanBuildsTable(items) {
             <td>${build}</td>
             <td>${archiveLines.join('')}</td>
             <td>${sha}</td>
+            <td>${distribution}</td>
             <td><div class="btn-group">${actions.length ? actions.join('') : '—'}</div></td>
         </tr>`;
     }).join('');
@@ -3605,16 +3615,36 @@ function scheduleCleanBuildsPoll() {
 async function loadCleanBuilds() {
     try {
         const items = await api('/admin/clean-builds');
-        renderCleanBuildsTable(items || []);
+        renderCleanBuildsTable(items || [], '#clean-builds-table tbody');
+        renderCleanBuildsTable(items || [], '#downloads-clean-builds-table tbody');
         if ((items || []).some(a => a.status === 'queued' || a.status === 'generating')) {
             scheduleCleanBuildsPoll();
         }
     } catch (e) {
-        const tbody = document.querySelector('#clean-builds-table tbody');
-        if (tbody) {
-            tbody.innerHTML = `<tr><td colspan="6" class="muted">Failed to load clean builds: ${esc(e.message)}</td></tr>`;
+        for (const selector of ['#clean-builds-table tbody', '#downloads-clean-builds-table tbody']) {
+            const tbody = document.querySelector(selector);
+            if (tbody) {
+                tbody.innerHTML = `<tr><td colspan="7" class="muted">Failed to load clean builds: ${esc(e.message)}</td></tr>`;
+            }
         }
         toast('error', 'Failed to load clean builds: ' + e.message);
+    }
+}
+
+async function toggleCleanArchiveDistribution(serverId, enabled, button) {
+    if (button) button.disabled = true;
+    try {
+        await api(`/admin/clean-builds/${serverId}/distribution`, {
+            method: 'PUT',
+            body: JSON.stringify({ enabled })
+        });
+        toast('success', enabled
+            ? 'Clean archive is now available for distribution.'
+            : 'Clean archive is hidden from distribution.');
+        await loadCleanBuilds();
+    } catch (e) {
+        if (button) button.disabled = false;
+        toast('error', 'Failed to update clean archive distribution: ' + e.message);
     }
 }
 
@@ -7449,6 +7479,7 @@ document.getElementById('downloads-save-settings-btn')?.addEventListener('click'
 document.getElementById('downloads-sync-btn')?.addEventListener('click', syncDownloadsFromGitHub);
 document.getElementById('downloads-add-btn')?.addEventListener('click', () => showDownloadArtifactModal(null));
 document.getElementById('clean-builds-refresh-btn')?.addEventListener('click', loadCleanBuilds);
+document.getElementById('downloads-clean-builds-refresh-btn')?.addEventListener('click', loadCleanBuilds);
 document.getElementById('downloads-enabled-toggle')?.addEventListener('change', (e) => {
     downloadStateLabel(!!e.target.checked);
 });
@@ -7650,6 +7681,7 @@ document.addEventListener('click', (event) => {
         case 'delete-download-artifact': deleteDownloadArtifact(Number(button.dataset.id)); break;
         case 'generate-clean-archive': generateCleanArchive(Number(button.dataset.id), button.dataset.force === 'true'); break;
         case 'copy-clean-archive-link': copyCleanArchiveLink(button); break;
+        case 'toggle-clean-archive-distribution': toggleCleanArchiveDistribution(Number(button.dataset.id), button.dataset.enabled === 'true', button); break;
         case 'close-modal': closeModal(); break;
         case 'view-build': viewBuild(button); break;
         case 'view-logs': viewBuildLogs(button); break;

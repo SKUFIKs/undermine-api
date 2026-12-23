@@ -137,6 +137,13 @@ jobs:
           DEPLOY_GHCR_USERNAME: ${{ github.actor }}
           DEPLOY_GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Keep the staging host's nginx vhost in sync with the repository template
+          # (for example /downloads/ for clean build archives). The app-only deploy
+          # below uses --tags staging, which does not apply the nginx role.
+          ansible-playbook -i inventory.ini playbook.yml \
+            --tags nginx \
+            -l prod_standby
+
           ansible-playbook -i inventory.ini playbook.yml \
             --tags staging \
             -e "api_image=ghcr.io/skufiks/undermine-api:${IMAGE_TAG}" \

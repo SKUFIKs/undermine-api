@@ -42,7 +42,9 @@ public class CleanBuildArchivesController : ControllerBase
 
         var archives = await _archives.ListActiveAsync(cancellationToken);
         Response.Headers.CacheControl = "no-store";
-        return Ok(archives.Select(ToPublicDto));
+        return Ok(archives
+            .Where(archive => archive.DistributionEnabled)
+            .Select(ToPublicDto));
     }
 
     [HttpGet("servers/{id:long}/clean-archive")]
@@ -57,6 +59,11 @@ public class CleanBuildArchivesController : ControllerBase
         var archive = await _archives.GetActiveAsync(id, cancellationToken);
         if (archive == null)
             return NotFound(new { Error = "SERVER_NOT_FOUND" });
+        if (!archive.DistributionEnabled)
+        {
+            Response.Headers.CacheControl = "no-store";
+            return NotFound(new { Error = "CLEAN_ARCHIVE_DISABLED" });
+        }
 
         Response.Headers.CacheControl = "no-store";
         return Ok(ToPublicDto(archive));
