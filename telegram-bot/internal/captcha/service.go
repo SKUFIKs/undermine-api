@@ -20,7 +20,6 @@ const (
 	CallbackPrefix = "cap:"
 
 	challengePrompt = "Для вступления в чат подтвердите, что вы не бот. Что изображено на фото?"
-	passedCaption   = "Проверка пройдена. Добро пожаловать в чат!"
 	failedCaption   = "Проверка не пройдена. Заявка отклонена — вы можете подать её снова."
 	expiredCaption  = "Время проверки истекло. Заявка отклонена — вы можете подать её снова."
 
@@ -456,9 +455,8 @@ func (s *Service) handleCorrectAnswer(
 	}
 
 	session.Status = SessionStatusPassed
-	if err := tg.EditCaption(
-		ctx, session.UserChatID, session.MessageID, passedCaption, emptyKeyboard()); err != nil {
-		s.logger.DebugContext(ctx, "failed to update passed captcha message",
+	if err := tg.DeleteMessage(ctx, session.UserChatID, session.MessageID); err != nil {
+		s.logger.DebugContext(ctx, "failed to delete passed captcha message",
 			"session_id", session.ID, "error", err)
 	}
 	answer("Проверка пройдена.", false)
