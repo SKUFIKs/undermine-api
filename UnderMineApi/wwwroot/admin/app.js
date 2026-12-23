@@ -3279,6 +3279,7 @@ const DOWNLOAD_VARIANTS = {
 
 let downloadsData = null;
 let pendingDownloadUploadId = null;
+let cleanBuildsData = [];
 
 function downloadPlatformLabel(value) {
     const entry = DOWNLOAD_PLATFORMS.find(p => p.value === value);
@@ -3579,6 +3580,7 @@ function renderCleanBuildsTable(items, tbodySelector = '#clean-builds-table tbod
         const distribution = distributed
             ? '<span class="status status-active">Enabled</span>'
             : '<span class="status status-inactive">Disabled</span>';
+        actions.push(`<button class="btn btn-sm" data-action="edit-clean-archive-description" data-id="${a.serverId}">Description</button>`);
         actions.push(`<button class="btn btn-sm" data-action="toggle-clean-archive-distribution" data-id="${a.serverId}" data-enabled="${distributed ? 'false' : 'true'}">${distributed ? 'Disable' : 'Enable'}</button>`);
         if (a.status === 'ready' || a.status === 'missing' || a.status === 'failed') {
             const force = a.status === 'ready';
@@ -3616,6 +3618,7 @@ function scheduleCleanBuildsPoll() {
 async function loadCleanBuilds() {
     try {
         const items = await api('/admin/clean-builds');
+        cleanBuildsData = items || [];
         renderCleanBuildsTable(items || [], '#clean-builds-table tbody');
         renderCleanBuildsTable(items || [], '#downloads-clean-builds-table tbody');
         if ((items || []).some(a => a.status === 'queued' || a.status === 'generating')) {
@@ -3629,6 +3632,102 @@ async function loadCleanBuilds() {
             }
         }
         toast('error', 'Failed to load clean builds: ' + e.message);
+    }
+}
+
+function showCleanArchiveDescriptionModal(serverId) {
+    const item = (cleanBuildsData || []).find(entry => Number(entry.serverId) === Number(serverId));
+    if (!item) {
+        toast('error', 'Clean build archive not found.');
+        return;
+    }
+    const currentDescription = item.descriptionHtml || '';
+    showModal(`
+        <h3>Edit clean build description</h3>
+        <p class="hint">
+            ${esc(item.serverId)} · ${esc(item.serverName || '')}
+            ${item.descriptionIsCustom ? '· custom description' : '· generated default template'}
+        </p>
+        <p class="hint">Shown in the bot before the download button. Telegram supports bold, italic, underline, strikethrough, links, code, quotes and lists.</p>
+        <div class="rich-editor">
+            <div class="rich-toolbar">
+                <button type="button" class="btn btn-sm" data-action="rte-cmd" data-cmd="bold" title="Bold"><b>B</b></button>
+                <button type="button" class="btn btn-sm" data-action="rte-cmd" data-cmd="italic" title="Italic"><i>I</i></button>
+                <button type="button" class="btn btn-sm" data-action="rte-cmd" data-cmd="underline" title="Underline"><u>U</u></button>
+                <button type="button" class="btn btn-sm" data-action="rte-cmd" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+                <button type="button" class="btn btn-sm" data-action="rte-cmd" data-cmd="createLink" title="Insert link">Link</button>
+                <button type="button" class="btn btn-sm" data-action="rte-cmd" data-cmd="formatBlock" data-value="pre" title="Code block">Code</button>
+                <button type="button" class="btn btn-sm" data-action="rte-cmd" data-cmd="formatBlock" data-value="blockquote" title="Quote">Quote</button>
+                <button type="button" class="btn btn-sm" data-action="rte-cmd" data-cmd="insertUnorderedList" title="Bulleted list">• List</button>
+                <button type="button" class="btn btn-sm" data-action="rte-cmd" data-cmd="insertOrderedList" title="Numbered list">1. List</button>
+                <button type="button" class="btn btn-sm" data-action="rte-cmd" data-cmd="removeFormat" title="Clear formatting">Clear</button>
+            </div>
+            <div id="clean-description-editor" class="rich-editor-surface" contenteditable="true" spellcheck="false">${currentDescription}</div>
+        </div>
+        <div class="btn-group">
+            <button class="btn btn-primary" data-action="save-clean-archive-description" data-id="${item.serverId}">Save description</button>
+            <button class="btn" data-action="reset-clean-archive-description" data-id="${item.serverId}">Reset to default</button>
+            <button class="btn" data-action="close-modal">Cancel</button>
+        </div>
+    `);
+    document.querySelectorAll('#modal-body [data-action="rte-cmd"]').forEach(button => {
+        button.addEventListener('mousedown', event => event.preventDefault());
+    });
+    const editor = document.getElementById('clean-description-editor');
+    if (editor) editor.focus();
+}
+
+function applyCleanDescriptionCommand(command, value) {
+    const editor = document.getElementById('clean-description-editor');
+    if (!editor) return;
+    editor.focus();
+    if (command === 'createLink') {
+        const url = window.prompt('Link URL (http:// or https://):', 'https://');
+        if (!url) return;
+        const trimmed = url.trim();
+        if (!/^https?:\/\//i.test(trimmed)) {
+            toast('error', 'Only http:// and https:// links are allowed.');
+            return;
+        }
+        document.execCommand('createLink', false, trimmed);
+        return;
+    }
+    if (command === 'formatBlock') {
+        document.execCommand('formatBlock', false, value || 'div');
+        return;
+    }
+    document.execCommand(command, false, value || null);
+}
+
+async function saveCleanArchiveDescription(serverId) {
+    const editor = document.getElementById('clean-description-editor');
+    if (!editor) return;
+    const descriptionHtml = editor.innerHTML.trim();
+    try {
+        await api(`/admin/clean-builds/${serverId}/description`, {
+            method: 'PUT',
+            body: JSON.stringify({ descriptionHtml: descriptionHtml.length ? descriptionHtml : null })
+        });
+        closeModal();
+        toast('success', 'Clean build description saved.');
+        await loadCleanBuilds();
+    } catch (e) {
+        toast('error', 'Failed to save clean build description: ' + e.message);
+    }
+}
+
+async function resetCleanArchiveDescription(serverId) {
+    if (!window.confirm('Reset this server description to the generated default template?')) return;
+    try {
+        await api(`/admin/clean-builds/${serverId}/description`, {
+            method: 'PUT',
+            body: JSON.stringify({ descriptionHtml: null })
+        });
+        closeModal();
+        toast('success', 'Clean build description reset to default.');
+        await loadCleanBuilds();
+    } catch (e) {
+        toast('error', 'Failed to reset clean build description: ' + e.message);
     }
 }
 
@@ -7769,6 +7868,10 @@ document.addEventListener('click', (event) => {
         case 'generate-clean-archive': generateCleanArchive(Number(button.dataset.id), button.dataset.force === 'true'); break;
         case 'copy-clean-archive-link': copyCleanArchiveLink(button); break;
         case 'toggle-clean-archive-distribution': toggleCleanArchiveDistribution(Number(button.dataset.id), button.dataset.enabled === 'true', button); break;
+        case 'edit-clean-archive-description': showCleanArchiveDescriptionModal(Number(button.dataset.id)); break;
+        case 'save-clean-archive-description': saveCleanArchiveDescription(Number(button.dataset.id)); break;
+        case 'reset-clean-archive-description': resetCleanArchiveDescription(Number(button.dataset.id)); break;
+        case 'rte-cmd': applyCleanDescriptionCommand(button.dataset.cmd, button.dataset.value); break;
         case 'close-modal': closeModal(); break;
         case 'view-build': viewBuild(button); break;
         case 'view-logs': viewBuildLogs(button); break;

@@ -112,14 +112,20 @@ type DownloadPlatform struct {
 
 // DownloadArtifact is one downloadable file with its public HTTPS URL.
 type DownloadArtifact struct {
-	Variant     string  `json:"variant"`
-	Title       string  `json:"title"`
-	Version     string  `json:"version"`
-	DownloadURL string  `json:"downloadUrl"`
-	MirrorURL   *string `json:"mirrorUrl"`
-	FileName    *string `json:"fileName"`
-	SizeBytes   *int64  `json:"sizeBytes"`
-	Sha256      *string `json:"sha256"`
+	Variant         string  `json:"variant"`
+	Title           string  `json:"title"`
+	Version         string  `json:"version"`
+	DownloadURL     string  `json:"downloadUrl"`
+	MirrorURL       *string `json:"mirrorUrl"`
+	FileName        *string `json:"fileName"`
+	SizeBytes       *int64  `json:"sizeBytes"`
+	Sha256          *string `json:"sha256"`
+	DescriptionHTML string  `json:"descriptionHtml"`
+	ServerName      string  `json:"serverName"`
+	BuildName       string  `json:"buildName"`
+	GameVersion     string  `json:"gameVersion"`
+	LoaderType      string  `json:"loaderType"`
+	LoaderVersion   string  `json:"loaderVersion"`
 }
 
 // TelegramOpenCampaignsResponse is the bot-facing list of open application campaigns.

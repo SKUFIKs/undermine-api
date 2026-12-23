@@ -7,4 +7,5 @@ namespace UnderMineApi.Models;
 public static class CleanBuildDistributionDefaults
 {
     public const string DisabledServersSettingKey = "CleanBuildDistributionDisabledServers";
+    public const string DescriptionSettingPrefix = "CleanBuildDescription:";
 }

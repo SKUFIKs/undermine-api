@@ -109,6 +109,7 @@ func TestParseCallbackRoute(t *testing.T) {
 		{"dl:os:windows", "dl", "os", "windows", "dl", "windows"},
 		{"dl:os:macos_arm64", "dl", "os", "macos_arm64", "dl", "macos_arm64"},
 		{"dl:os:clean_build", "dl", "os", "clean_build", "dl", "clean_build"},
+		{"dl:cb:0", "dl", "cb", "0", "dl", "cb"},
 		{"adm:dl:view", "adm", "dl", "view", "adm", "view"},
 		{"adm:dl:ask:on", "adm", "dl", "ask:on", "adm", "ask_on"},
 		{"adm:dl:set:off", "adm", "dl", "set:off", "adm", "set_off"},

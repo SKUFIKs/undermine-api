@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/go-telegram/bot"
@@ -14,7 +15,7 @@ import (
 )
 
 const (
-	downloadMenuText = "Скачать клиент UnderMine\n\n" +
+	downloadMenuText = "Скачать клиент\n\n" +
 		"Выберите вашу операционную систему или чистую сборку для самостоятельной установки.\n" +
 		"Регистрация аккаунта выполняется внутри лаунчера."
 	downloadDisabledHeader   = "Выдача клиента временно закрыта"
@@ -25,10 +26,14 @@ const (
 	downloadButtonLabel      = "Скачать клиент"
 	downloadMirrorLabel      = "Зеркало"
 	downloadAccessGateHeader = "Доступ к проекту ограничен"
-	downloadMacOSChooserText = "UnderMine Launcher — macOS\n\n" +
+	downloadMacOSChooserText = "Лаунчер — macOS\n\n" +
 		"Выберите процессор вашего Mac:\n" +
 		"• Apple Silicon — Mac на чипах M1 / M2 / M3 / M4 (2020 и новее)\n" +
 		"• Intel — более старые Mac на процессорах Intel"
+	downloadCleanBuildsChooseText   = "Чистые сборки серверов\n\nВыберите сервер:"
+	downloadCleanBuildsBackLabel    = "← Назад"
+	downloadCleanBuildsServerLabel  = "← Выбрать сервер"
+	downloadCleanBuildDownloadLabel = "Скачать сборку"
 )
 
 // Download handles /download.
@@ -138,16 +143,22 @@ func (h *Handler) downloadScreen(
 			if intel != nil {
 				return h.downloadPlatformScreen(catalog, "macos_x64")
 			}
-		case "windows", "macos_arm64", "macos_x64", "linux", "manual", "clean_build":
+		case "windows", "macos_arm64", "macos_x64", "linux", "manual":
 			if platform := findDownloadPlatform(catalog, arg); platform != nil {
 				return h.downloadPlatformScreen(catalog, arg)
 			}
+		case "clean_build":
+			return h.cleanBuildsScreen(catalog)
 		}
 
 		screen := h.downloadMenuScreen(catalog)
 		screen.AnswerText = "Этот вариант сейчас недоступен."
 		screen.Result = "user_error"
 		return screen
+	}
+
+	if action == "cb" {
+		return h.cleanBuildDetailByIndex(catalog, arg)
 	}
 
 	return h.downloadMenuScreen(catalog)
@@ -338,6 +349,157 @@ func downloadMacOSChooser() CallbackResult {
 	}
 }
 
+func (h *Handler) cleanBuildsScreen(catalog *api.DownloadsResponse) CallbackResult {
+	entry := findDownloadPlatform(catalog, "clean_build")
+	if entry == nil {
+		screen := h.downloadMenuScreen(catalog)
+		screen.AnswerText = "Этот вариант сейчас недоступен."
+		screen.Result = "user_error"
+		return screen
+	}
+
+	type cleanBuildChoice struct {
+		index    int
+		artifact api.DownloadArtifact
+	}
+	choices := make([]cleanBuildChoice, 0, len(entry.Artifacts))
+	for index, artifact := range entry.Artifacts {
+		if isSafeButtonURL(strings.TrimSpace(artifact.DownloadURL)) {
+			choices = append(choices, cleanBuildChoice{index: index, artifact: artifact})
+		}
+	}
+	if len(choices) == 0 {
+		screen := h.downloadMenuScreen(catalog)
+		screen.AnswerText = "Этот вариант сейчас недоступен."
+		screen.Result = "user_error"
+		return screen
+	}
+	if len(choices) == 1 {
+		return h.cleanBuildDetailScreen(choices[0].artifact, false)
+	}
+
+	rows := make([][]models.InlineKeyboardButton, 0, len(choices)+1)
+	for _, choice := range choices {
+		label := cleanBuildServerLabel(choice.artifact, choice.index)
+		rows = append(rows, []models.InlineKeyboardButton{
+			callbackButton(truncateRunes(label, 60), fmt.Sprintf("dl:cb:%d", choice.index)),
+		})
+	}
+	rows = append(rows, []models.InlineKeyboardButton{
+		callbackButton(downloadCleanBuildsBackLabel, "dl:open"),
+	})
+	h.observeDownloadsView("clean_build")
+	return CallbackResult{
+		Text:     downloadCleanBuildsChooseText,
+		Keyboard: &models.InlineKeyboardMarkup{InlineKeyboard: rows},
+		Result:   "success",
+	}
+}
+
+func (h *Handler) cleanBuildDetailByIndex(catalog *api.DownloadsResponse, arg string) CallbackResult {
+	entry := findDownloadPlatform(catalog, "clean_build")
+	index, err := strconv.Atoi(strings.TrimSpace(arg))
+	if entry == nil || err != nil || index < 0 || index >= len(entry.Artifacts) {
+		screen := h.downloadMenuScreen(catalog)
+		screen.AnswerText = "Этот вариант сейчас недоступен."
+		screen.Result = "user_error"
+		return screen
+	}
+	artifact := entry.Artifacts[index]
+	if !isSafeButtonURL(strings.TrimSpace(artifact.DownloadURL)) {
+		screen := h.downloadMenuScreen(catalog)
+		screen.AnswerText = "Этот вариант сейчас недоступен."
+		screen.Result = "user_error"
+		return screen
+	}
+	multiple := countCleanBuildChoices(entry.Artifacts) > 1
+	return h.cleanBuildDetailScreen(artifact, multiple)
+}
+
+func (h *Handler) cleanBuildDetailScreen(
+	artifact api.DownloadArtifact,
+	multiple bool,
+) CallbackResult {
+	rows := [][]models.InlineKeyboardButton{
+		{
+			{
+				Text: downloadCleanBuildDownloadLabel,
+				URL:  strings.TrimSpace(artifact.DownloadURL),
+			},
+		},
+	}
+	if multiple {
+		rows = append(rows, []models.InlineKeyboardButton{
+			callbackButton(downloadCleanBuildsServerLabel, "dl:os:clean_build"),
+		})
+	} else {
+		rows = append(rows, []models.InlineKeyboardButton{
+			callbackButton(downloadCleanBuildsBackLabel, "dl:open"),
+		})
+	}
+	h.observeDownloadsView("clean_build")
+	return CallbackResult{
+		Text:     cleanBuildDescription(artifact),
+		Keyboard: &models.InlineKeyboardMarkup{InlineKeyboard: rows},
+		Result:   "success",
+	}
+}
+
+func countCleanBuildChoices(artifacts []api.DownloadArtifact) int {
+	count := 0
+	for _, artifact := range artifacts {
+		if isSafeButtonURL(strings.TrimSpace(artifact.DownloadURL)) {
+			count++
+		}
+	}
+	return count
+}
+
+func cleanBuildServerLabel(artifact api.DownloadArtifact, index int) string {
+	for _, value := range []string{artifact.ServerName, artifact.Title, artifact.BuildName} {
+		if label := strings.TrimSpace(value); label != "" {
+			return label
+		}
+	}
+	return fmt.Sprintf("Сервер %d", index+1)
+}
+
+func cleanBuildDescription(artifact api.DownloadArtifact) string {
+	if description := strings.TrimSpace(artifact.DescriptionHTML); description != "" {
+		return description
+	}
+	name := firstNonEmptyText(artifact.BuildName, artifact.ServerName, artifact.Title, "—")
+	gameVersion := firstNonEmptyText(artifact.GameVersion, artifact.Version, "—")
+	loader := strings.TrimSpace(strings.Join(
+		nonEmptyTexts(artifact.LoaderType, artifact.LoaderVersion), " "))
+	if loader == "" {
+		loader = "—"
+	}
+	return "<b>Чистая сборка для сторонних лаунчеров:</b>\n" +
+		"Название сборки: " + html.EscapeString(name) + "\n" +
+		"Версия игры: " + html.EscapeString(gameVersion) + "\n" +
+		"Версия загрузчика: " + html.EscapeString(loader)
+}
+
+func firstNonEmptyText(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func nonEmptyTexts(values ...string) []string {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
+}
+
 func disabledDownloadText(message string) string {
 	body := strings.TrimSpace(message)
 	if body == "" {
@@ -357,19 +519,19 @@ func accessGateBlockedText(message string) string {
 func downloadPlatformHeader(platform string) string {
 	switch platform {
 	case "windows":
-		return "UnderMine Launcher — Windows (x64)"
+		return "Лаунчер — Windows (x64)"
 	case "macos_arm64":
-		return "UnderMine Launcher — macOS Apple Silicon (arm64)"
+		return "Лаунчер — macOS Apple Silicon (arm64)"
 	case "macos_x64":
-		return "UnderMine Launcher — macOS Intel (x64)"
+		return "Лаунчер — macOS Intel (x64)"
 	case "linux":
-		return "UnderMine Launcher — Linux (x64)"
+		return "Лаунчер — Linux (x64)"
 	case "manual":
-		return "Чистая сборка UnderMine (самостоятельная установка)"
+		return "Чистая сборка (самостоятельная установка)"
 	case "clean_build":
-		return "Чистые сборки UnderMine (запуск без лаунчера)"
+		return "Чистые сборки серверов"
 	default:
-		return "UnderMine Launcher"
+		return "Лаунчер"
 	}
 }
 

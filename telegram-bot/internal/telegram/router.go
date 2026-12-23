@@ -67,6 +67,9 @@ func (r CallbackRoute) MetricLabels() (string, string) {
 				return "dl", r.Arg
 			}
 		}
+		if r.Action == "cb" && isNonNegativeIntString(r.Arg) {
+			return "dl", "cb"
+		}
 	}
 
 	if r.Module == "adm" {
@@ -587,6 +590,18 @@ func (r *CallbackRouter) Handle(ctx context.Context, _ *bot.Bot, update *models.
 	}
 
 	entry, found := r.routes[callback.Data]
+	if !found && r.handler != nil && route.Module == "dl" && route.Action == "cb" &&
+		isNonNegativeIntString(route.Arg) {
+		indexArg := route.Arg
+		entry = callbackRouteEntry{
+			module: "dl",
+			action: "cb",
+			run: func(ctx context.Context, userID int64) handlers.CallbackResult {
+				return r.handler.HandleDownloadCallback(ctx, userID, "cb", indexArg)
+			},
+		}
+		found = true
+	}
 	if !found && r.handler != nil && route.Module == "adm" {
 		entry, found = r.matchAdminRoute(route, callback)
 	}

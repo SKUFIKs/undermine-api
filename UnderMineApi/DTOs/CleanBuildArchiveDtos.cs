@@ -23,6 +23,7 @@ public class CleanBuildArchiveDto
     public string? Sha256 { get; set; }
     public int? FileCount { get; set; }
     public string? DownloadUrl { get; set; }
+    public string? DescriptionHtml { get; set; }
 }
 
 /// <summary>Admin view of a clean server archive, including storage details and the stable link.</summary>
@@ -30,6 +31,7 @@ public sealed class CleanBuildArchiveAdminDto : CleanBuildArchiveDto
 {
     public bool IsActive { get; set; }
     public bool DistributionEnabled { get; set; } = true;
+    public bool DescriptionIsCustom { get; set; }
     public string? DirectUrl { get; set; }
     public string? Error { get; set; }
 }
@@ -38,4 +40,11 @@ public sealed class CleanBuildArchiveAdminDto : CleanBuildArchiveDto
 public sealed class CleanBuildDistributionUpdateDto
 {
     public bool Enabled { get; set; }
+}
+
+/// <summary>Request to replace or reset the rich-text description of one clean server archive.</summary>
+public sealed class CleanBuildDescriptionUpdateDto
+{
+    /// <summary>Telegram-safe HTML; null or blank resets to the generated default template.</summary>
+    public string? DescriptionHtml { get; set; }
 }

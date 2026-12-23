@@ -131,7 +131,8 @@ public class ClientDownloadTests : IDisposable
             AppVersion = "1.21.1",
             IpAddress = "127.0.0.1",
             IsActive = true,
-            BuildId = buildId
+            BuildId = buildId,
+            Config = new ServerConfigDetails { TypeVersion = "21.1.1" }
         };
         _context.ServerManifests.Add(server);
         await _context.SaveChangesAsync();
@@ -293,6 +294,20 @@ public class ClientDownloadTests : IDisposable
             Assert.EndsWith(".zip", artifact.FileName);
             Assert.NotNull(artifact.SizeBytes);
             Assert.NotNull(artifact.Sha256);
+            Assert.Equal("UnderMine Create(dev-server)", artifact.ServerName);
+            Assert.Equal("Fast MC", artifact.BuildName);
+            Assert.Equal("1.21.1", artifact.GameVersion);
+            Assert.Equal("neoforge", artifact.LoaderType);
+            Assert.Equal("21.1.1", artifact.LoaderVersion);
+            Assert.Contains("Название сборки: Fast MC", artifact.DescriptionHtml);
+            Assert.Contains("Версия игры: 1.21.1", artifact.DescriptionHtml);
+            Assert.Contains("Версия загрузчика: neoforge 21.1.1", artifact.DescriptionHtml);
+
+            await cleanBuilds.UpdateDescriptionAsync(serverId, "<b>Edited description</b>");
+            var editedCatalog = await service.GetPublicCatalogAsync();
+            var editedPlatform = Assert.Single(editedCatalog.Platforms, p => p.Platform == "clean_build");
+            Assert.Equal("<b>Edited description</b>", Assert.Single(editedPlatform.Artifacts).DescriptionHtml);
+            await cleanBuilds.UpdateDescriptionAsync(serverId, null);
 
             var disabled = await service.UpdateSettingsAsync(
                 true, "Maintenance", "admin", viaTelegram: false, cleanBuildDownloadsEnabled: false);
