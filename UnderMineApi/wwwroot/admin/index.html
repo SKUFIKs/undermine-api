@@ -254,7 +254,7 @@
                             <input type="checkbox" id="downloads-clean-builds-toggle">
                             <label for="downloads-clean-builds-toggle" class="inline">Show clean build archives in bot /download</label>
                         </div>
-                        <p class="hint">Generated clean server archives appear as a separate item for users allowed to download builds.</p>
+                        <p class="hint">Generated clean server archives appear as a separate item for users allowed to download builds. Enable or disable individual servers in the clean builds table below.</p>
                         <div class="downloads-settings-actions">
                             <button id="downloads-save-settings-btn" class="btn btn-primary">Save settings</button>
                         </div>
@@ -278,6 +278,34 @@
                             <tbody></tbody>
                         </table>
                     </div>
+
+                    <div id="downloads-clean-builds-section" class="downloads-clean-builds-section">
+                        <div class="page-head">
+                            <div>
+                                <h2>Clean build archives</h2>
+                                <p class="page-sub">Per-server ZIP archives published in bot /download and the public launcher API</p>
+                            </div>
+                            <div class="page-actions">
+                                <button id="downloads-clean-builds-refresh-btn" class="btn">Refresh</button>
+                            </div>
+                        </div>
+                        <div class="table-card">
+                            <table id="downloads-clean-builds-table">
+                                <thead>
+                                    <tr>
+                                        <th>Server</th>
+                                        <th>Build</th>
+                                        <th>Archive</th>
+                                        <th>Distribution</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr><td colspan="5" class="muted">Loading…</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
                     <input type="file" id="download-upload-input" hidden>
                 </section>
 
@@ -296,8 +324,9 @@
                     <div class="settings-group">
                         <h3>Archive issuance</h3>
                         <p class="hint">
-                            Every active server exposes its own clean ZIP archive built from the
-                            server's linked build. Archives are generated on demand, cached on the
+                            Every active server has its own clean ZIP archive built from the
+                            server's linked build and can be shared or hidden individually.
+                            Archives are generated on demand, cached on the
                             CDN and rebuilt automatically when the build changes. Player-specific
                             <code>PRESERVE</code> files (saves, logs, screenshots, etc.) are excluded.
                             Access to this page and its API is controlled by the
@@ -314,11 +343,12 @@
                                     <th>Build</th>
                                     <th>Archive</th>
                                     <th>SHA-256</th>
+                                    <th>Distribution</th>
                                     <th>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="6" class="muted">Loading…</td></tr>
+                                <tr><td colspan="7" class="muted">Loading…</td></tr>
                             </tbody>
                         </table>
                     </div>

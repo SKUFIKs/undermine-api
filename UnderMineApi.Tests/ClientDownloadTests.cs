@@ -86,7 +86,7 @@ public class ClientDownloadTests : IDisposable
             cleanBuilds);
     }
 
-    private async Task<(CleanBuildArchiveService Service, string TempRoot)> SeedReadyCleanArchiveAsync(
+    private async Task<(CleanBuildArchiveService Service, long ServerId, string TempRoot)> SeedReadyCleanArchiveAsync(
         string serverName = "UnderMine Create(dev-server)")
     {
         var tempRoot = Path.Combine(
@@ -158,7 +158,7 @@ public class ClientDownloadTests : IDisposable
         var generated = await service.GenerateAsync(server.Id);
         Assert.Equal("ready", generated.Status);
         Assert.NotNull(generated.DirectUrl);
-        return (service, tempRoot);
+        return (service, server.Id, tempRoot);
     }
 
     private static ClientDownloadArtifact Artifact(
@@ -262,7 +262,7 @@ public class ClientDownloadTests : IDisposable
     [Fact]
     public async Task PublicCatalog_IncludesReadyCleanBuildArchives_AndHonorsCleanBuildsToggle()
     {
-        var (cleanBuilds, tempRoot) = await SeedReadyCleanArchiveAsync();
+        var (cleanBuilds, serverId, tempRoot) = await SeedReadyCleanArchiveAsync();
         try
         {
             _context.ClientDownloadArtifacts.Add(Artifact("windows", "setup_exe"));
@@ -311,6 +311,14 @@ public class ClientDownloadTests : IDisposable
             Assert.True((await service.GetAdminCatalogAsync()).CleanBuildDownloadsEnabled);
             var enabledAgain = await service.GetPublicCatalogAsync();
             Assert.Single(enabledAgain.Platforms, p => p.Platform == "clean_build");
+
+            await cleanBuilds.SetDistributionEnabledAsync(serverId, enabled: false);
+            var hiddenByDistribution = await service.GetPublicCatalogAsync();
+            Assert.DoesNotContain(hiddenByDistribution.Platforms, p => p.Platform == "clean_build");
+
+            await cleanBuilds.SetDistributionEnabledAsync(serverId, enabled: true);
+            var sharedAgain = await service.GetPublicCatalogAsync();
+            Assert.Single(sharedAgain.Platforms, p => p.Platform == "clean_build");
         }
         finally
         {
@@ -321,7 +329,7 @@ public class ClientDownloadTests : IDisposable
     [Fact]
     public async Task PublicCatalog_CleanBuildsUseDownloadBuildsScopeIndependentlyOfLauncherScope()
     {
-        var (cleanBuilds, tempRoot) = await SeedReadyCleanArchiveAsync();
+        var (cleanBuilds, _, tempRoot) = await SeedReadyCleanArchiveAsync();
         try
         {
             _context.ClientDownloadArtifacts.Add(Artifact("windows", "setup_exe"));

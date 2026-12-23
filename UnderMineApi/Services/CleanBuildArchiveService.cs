@@ -70,6 +70,7 @@ public sealed class CleanBuildArchiveService
     public async Task<IReadOnlyList<CleanBuildArchiveAdminDto>> ListActiveAsync(
         CancellationToken ct = default)
     {
+        var distributionDisabled = await LoadDistributionDisabledServersAsync(ct);
         var servers = await _context.ServerManifests
             .AsNoTracking()
             .Include(s => s.Config)
@@ -81,7 +82,7 @@ public sealed class CleanBuildArchiveService
         foreach (var server in servers)
         {
             ct.ThrowIfCancellationRequested();
-            result.Add(await DescribeAsync(server, ct));
+            result.Add(await DescribeAsync(server, !distributionDisabled.Contains(server.Id), ct));
         }
 
         return result;
@@ -93,7 +94,59 @@ public sealed class CleanBuildArchiveService
         CancellationToken ct = default)
     {
         var server = await LoadActiveServerAsync(serverId, ct);
-        return server == null ? null : await DescribeAsync(server, ct);
+        if (server == null)
+            return null;
+
+        var distributionDisabled = await LoadDistributionDisabledServersAsync(ct);
+        return await DescribeAsync(server, !distributionDisabled.Contains(server.Id), ct);
+    }
+
+    /// <summary>
+    /// Enables or hides the clean archive of an active server in the public catalog and
+    /// third-party launcher API. Returns null when the server is not active.
+    /// </summary>
+    public async Task<CleanBuildArchiveAdminDto?> SetDistributionEnabledAsync(
+        long serverId,
+        bool enabled,
+        CancellationToken ct = default)
+    {
+        var server = await LoadActiveServerAsync(serverId, ct);
+        if (server == null)
+            return null;
+
+        var distributionDisabled = await LoadDistributionDisabledServersAsync(ct);
+        var changed = enabled
+            ? distributionDisabled.Remove(serverId)
+            : distributionDisabled.Add(serverId);
+
+        if (changed)
+        {
+            var json = JsonSerializer.Serialize(distributionDisabled.OrderBy(id => id).ToList());
+            var setting = await _context.GlobalSettings
+                .FirstOrDefaultAsync(
+                    s => s.Key == CleanBuildDistributionDefaults.DisabledServersSettingKey,
+                    ct);
+            if (setting == null)
+            {
+                _context.GlobalSettings.Add(new GlobalSetting
+                {
+                    Key = CleanBuildDistributionDefaults.DisabledServersSettingKey,
+                    Value = json
+                });
+            }
+            else
+            {
+                setting.Value = json;
+            }
+
+            await _context.SaveChangesAsync(ct);
+            _logger.LogInformation(
+                "Clean archive distribution for server {ServerId} set to {Enabled}.",
+                serverId,
+                enabled);
+        }
+
+        return await DescribeAsync(server, !distributionDisabled.Contains(serverId), ct);
     }
 
     /// <summary>
@@ -112,6 +165,7 @@ public sealed class CleanBuildArchiveService
 
         var server = await LoadActiveServerAsync(serverId, ct)
             ?? throw RecordMissingServer(serverId);
+        var distributionEnabled = !(await LoadDistributionDisabledServersAsync(ct)).Contains(serverId);
 
         // Serialize packaging per server in this process. The upload is idempotent and uses an
         // immutable key, so a second replica racing with this one cannot corrupt the archive.
@@ -179,7 +233,7 @@ public sealed class CleanBuildArchiveService
                         build.BuildId,
                         s3Key,
                         existing.Size);
-                    return BuildReadyDto(server, build, plan, fileName, s3Key, existing);
+                    return BuildReadyDto(server, build, plan, fileName, s3Key, existing, distributionEnabled);
                 }
             }
 
@@ -257,6 +311,7 @@ public sealed class CleanBuildArchiveService
                 Sha256 = sha256,
                 FileCount = plan.Count,
                 DownloadUrl = GetPublicDownloadPath(server.Id),
+                DistributionEnabled = distributionEnabled,
                 DirectUrl = _s3.GetPublicUrl(s3Key)
             };
         }
@@ -338,6 +393,19 @@ public sealed class CleanBuildArchiveService
         long serverId,
         CancellationToken ct = default)
     {
+        _ = await LoadActiveServerAsync(serverId, ct)
+            ?? throw RecordMissingServer(serverId);
+        if (await IsDistributionDisabledAsync(serverId, ct))
+        {
+            _logger.LogInformation(
+                "Rejected public clean archive download for server {ServerId}: distribution is disabled",
+                serverId);
+            throw new CleanBuildArchiveException(
+                StatusCodes.Status404NotFound,
+                "CLEAN_ARCHIVE_DISABLED",
+                "Clean archive distribution is disabled for this server.");
+        }
+
         var archive = await GenerateAsync(serverId, force: false, ct);
         if (string.IsNullOrWhiteSpace(archive.DirectUrl))
             throw new CleanBuildArchiveException(
@@ -352,6 +420,7 @@ public sealed class CleanBuildArchiveService
 
     private async Task<CleanBuildArchiveAdminDto> DescribeAsync(
         ServerManifest server,
+        bool distributionEnabled,
         CancellationToken ct)
     {
         var (build, files) = await ResolveBuildAsync(server, ct);
@@ -365,6 +434,7 @@ public sealed class CleanBuildArchiveService
                 GameVersion = server.AppVersion,
                 LoaderType = server.LoaderType,
                 LoaderVersion = server.Config?.TypeVersion,
+                DistributionEnabled = distributionEnabled,
                 Status = "no_build",
                 Error = "No completed build is linked to this server."
             };
@@ -383,6 +453,7 @@ public sealed class CleanBuildArchiveService
                 LoaderVersion = server.Config?.TypeVersion,
                 BuildId = build.BuildId,
                 BuildName = build.Name,
+                DistributionEnabled = distributionEnabled,
                 Status = "empty",
                 FileCount = 0,
                 DownloadUrl = GetPublicDownloadPath(server.Id),
@@ -406,6 +477,7 @@ public sealed class CleanBuildArchiveService
             LoaderVersion = server.Config?.TypeVersion,
             BuildId = build.BuildId,
             BuildName = build.Name,
+            DistributionEnabled = distributionEnabled,
             Status = ready ? "ready" : "missing",
             FileName = fileName,
             SizeBytes = ready ? existing!.Size : null,
@@ -422,7 +494,8 @@ public sealed class CleanBuildArchiveService
         IReadOnlyList<CleanArchiveSourceFile> plan,
         string fileName,
         string s3Key,
-        S3ObjectMetadata metadata) => new()
+        S3ObjectMetadata metadata,
+        bool distributionEnabled) => new()
     {
         ServerId = server.Id,
         ServerName = server.ServerName,
@@ -432,6 +505,7 @@ public sealed class CleanBuildArchiveService
         LoaderVersion = server.Config?.TypeVersion,
         BuildId = build.BuildId,
         BuildName = build.Name,
+        DistributionEnabled = distributionEnabled,
         Status = "ready",
         FileName = fileName,
         SizeBytes = metadata.Size,
@@ -440,6 +514,36 @@ public sealed class CleanBuildArchiveService
         DownloadUrl = GetPublicDownloadPath(server.Id),
         DirectUrl = _s3.GetPublicUrl(s3Key)
     };
+
+    private async Task<HashSet<long>> LoadDistributionDisabledServersAsync(CancellationToken ct)
+    {
+        var raw = await _context.GlobalSettings
+            .AsNoTracking()
+            .Where(s => s.Key == CleanBuildDistributionDefaults.DisabledServersSettingKey)
+            .Select(s => s.Value)
+            .FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(raw))
+            return new HashSet<long>();
+
+        try
+        {
+            var ids = JsonSerializer.Deserialize<List<long>>(raw);
+            return ids?.ToHashSet() ?? new HashSet<long>();
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Invalid clean build distribution setting; assuming all active servers are distributed");
+            return new HashSet<long>();
+        }
+    }
+
+    private async Task<bool> IsDistributionDisabledAsync(long serverId, CancellationToken ct)
+    {
+        var disabled = await LoadDistributionDisabledServersAsync(ct);
+        return disabled.Contains(serverId);
+    }
 
     private Task<ServerManifest?> LoadActiveServerAsync(long serverId, CancellationToken ct) =>
         _context.ServerManifests
