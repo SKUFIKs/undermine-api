@@ -38,6 +38,7 @@ type Provider interface {
 // DatasetProvider is the production provider backed by an extracted Imagenette val/ slice.
 type DatasetProvider struct {
 	dataset      *Dataset
+	optionsMu    sync.RWMutex
 	optionsCount int
 
 	randInt func(max int) (int, error)
@@ -65,10 +66,33 @@ func NewDatasetProvider(dataset *Dataset, optionsCount int) (*DatasetProvider, e
 	}, nil
 }
 
+// SetOptionsCount updates how many answer options future challenges contain.
+func (p *DatasetProvider) SetOptionsCount(optionsCount int) error {
+	if p == nil || p.dataset == nil || len(p.dataset.Classes) == 0 {
+		return errors.New("captcha dataset is empty")
+	}
+	if optionsCount < 2 || optionsCount > len(p.dataset.Classes) {
+		return fmt.Errorf(
+			"captcha options count %d must be between 2 and available classes %d",
+			optionsCount, len(p.dataset.Classes),
+		)
+	}
+	p.optionsMu.Lock()
+	p.optionsCount = optionsCount
+	p.optionsMu.Unlock()
+	return nil
+}
+
 // NewChallenge picks a random correct class/photo and optionsCount-1 unique distractor
 // classes, shuffles all options and returns the correct option index.
 func (p *DatasetProvider) NewChallenge(excludeClassID string) (Challenge, error) {
-	if p == nil || p.dataset == nil || len(p.dataset.Classes) < p.optionsCount {
+	if p == nil || p.dataset == nil {
+		return Challenge{}, errors.New("captcha dataset is not initialized")
+	}
+	p.optionsMu.RLock()
+	optionsCount := p.optionsCount
+	p.optionsMu.RUnlock()
+	if len(p.dataset.Classes) < optionsCount {
 		return Challenge{}, errors.New("captcha dataset is not initialized")
 	}
 	randInt := p.randInt
@@ -109,7 +133,7 @@ func (p *DatasetProvider) NewChallenge(excludeClassID string) (Challenge, error)
 			distractors = append(distractors, i)
 		}
 	}
-	if len(distractors) < p.optionsCount-1 {
+	if len(distractors) < optionsCount-1 {
 		return Challenge{}, errors.New("not enough captcha classes for distractors")
 	}
 	// Fisher-Yates shuffle, then take the first optionsCount-1 distractors.
@@ -121,8 +145,8 @@ func (p *DatasetProvider) NewChallenge(excludeClassID string) (Challenge, error)
 		distractors[i], distractors[j] = distractors[j], distractors[i]
 	}
 
-	selected := make([]int, 0, p.optionsCount)
-	selected = append(selected, distractors[:p.optionsCount-1]...)
+	selected := make([]int, 0, optionsCount)
+	selected = append(selected, distractors[:optionsCount-1]...)
 	selected = append(selected, correctClassIdx)
 	// Shuffle selected options so the correct answer is not always last.
 	for i := len(selected) - 1; i > 0; i-- {

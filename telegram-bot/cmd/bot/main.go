@@ -84,6 +84,7 @@ func run(cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	botService.SetTimeZoneProvider(timeZone)
+	syncCaptchaSettings(ctx, apiClient, captchaService, logger)
 
 	commandsCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	botService.SetMyCommands(commandsCtx)
@@ -143,6 +144,18 @@ func run(cfg config.Config, logger *slog.Logger) error {
 			captchaService.Run(groupCtx)
 			return nil
 		})
+		group.Go(func() error {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-groupCtx.Done():
+					return nil
+				case <-ticker.C:
+					syncCaptchaSettings(groupCtx, apiClient, captchaService, logger)
+				}
+			}
+		})
 	}
 
 	if notificationWorker != nil {
@@ -199,6 +212,46 @@ func syncTimeZone(
 	} else {
 		logger.Debug("bot display time zone unchanged", "time_zone", config.TimeZone)
 	}
+}
+
+// syncCaptchaSettings applies admin-managed captcha settings to the running service.
+// Failures keep the last known configuration so a temporary API outage does not disable captcha.
+func syncCaptchaSettings(
+	ctx context.Context,
+	client *api.Client,
+	service *captcha.Service,
+	logger *slog.Logger,
+) {
+	if client == nil || service == nil {
+		return
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	settings, err := client.GetCaptchaSettings(requestCtx)
+	if err != nil {
+		logger.Warn("failed to load captcha settings", "error", err)
+		return
+	}
+	if settings == nil {
+		return
+	}
+
+	timeout := time.Duration(settings.TimeoutSec) * time.Second
+	if err := service.UpdateConfig(
+		settings.Enabled,
+		settings.ProtectedChatIDs,
+		timeout,
+		settings.MaxAttempts,
+		settings.OptionsCount,
+	); err != nil {
+		logger.Warn("failed to apply captcha settings", "error", err)
+		return
+	}
+	logger.Debug("captcha settings synced",
+		"enabled", settings.Enabled,
+		"protected_chats", len(settings.ProtectedChatIDs),
+	)
 }
 
 func initializeCaptcha(

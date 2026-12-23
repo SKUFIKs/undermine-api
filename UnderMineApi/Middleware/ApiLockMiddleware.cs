@@ -75,6 +75,16 @@ namespace UnderMineApi.Middleware
                 return;
             }
 
+            // The bot polls runtime captcha settings so admin changes apply without redeploying.
+            if (string.Equals(
+                    requestPath,
+                    "/api/internal/v1/telegram/captcha/settings",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                await _next(context);
+                return;
+            }
+
             // The bot refreshes its command menu from this read-only availability snapshot
             // even while the public API is under maintenance.
             if (string.Equals(

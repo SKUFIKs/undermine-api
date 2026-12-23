@@ -194,6 +194,7 @@ try
     builder.Services.AddScoped<InformationAnnouncementService>();
     builder.Services.AddScoped<MaintenanceService>();
     builder.Services.AddScoped<TimeZoneSettingsService>();
+    builder.Services.AddScoped<CaptchaSettingsService>();
     builder.Services.AddSingleton<ServerAlertState>();
     builder.Services.AddScoped<InternalBotAuthFilter>();
     builder.Services.AddHostedService<TelegramVerificationCleanupService>();

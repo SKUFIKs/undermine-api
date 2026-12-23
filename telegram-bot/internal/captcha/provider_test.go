@@ -80,6 +80,36 @@ func TestDatasetProviderNewChallengeUniqueOptionsAndExclusion(t *testing.T) {
 	}
 }
 
+func TestDatasetProviderSetOptionsCount_ValidatesAndApplies(t *testing.T) {
+	t.Parallel()
+
+	root := createTestDataset(t, 4, 1)
+	dataset, err := LoadDataset(root, 2)
+	if err != nil {
+		t.Fatalf("LoadDataset: %v", err)
+	}
+	provider, err := NewDatasetProvider(dataset, 2)
+	if err != nil {
+		t.Fatalf("NewDatasetProvider: %v", err)
+	}
+	if err := provider.SetOptionsCount(4); err != nil {
+		t.Fatalf("SetOptionsCount(4): %v", err)
+	}
+	challenge, err := provider.NewChallenge("")
+	if err != nil {
+		t.Fatalf("NewChallenge: %v", err)
+	}
+	if len(challenge.Options) != 4 {
+		t.Fatalf("options = %d, want 4", len(challenge.Options))
+	}
+	if err := provider.SetOptionsCount(5); err == nil {
+		t.Fatal("SetOptionsCount(5) succeeded with only 4 dataset classes")
+	}
+	if err := provider.SetOptionsCount(1); err == nil {
+		t.Fatal("SetOptionsCount(1) succeeded")
+	}
+}
+
 func TestDatasetProviderRejectsUnsafeImagePaths(t *testing.T) {
 	t.Parallel()
 

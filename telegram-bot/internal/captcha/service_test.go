@@ -431,6 +431,67 @@ func TestServiceHandleJoinRequestProtectedChatCaptchaAndDuplicate(t *testing.T) 
 	}
 }
 
+func TestServiceUpdateConfig_ControlsEnabledChatsAndLimits(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	service, _, _, telegram, _ := newCaptchaTestService(t, 2, 3*time.Minute)
+
+	if err := service.UpdateConfig(
+		false,
+		[]int64{testProtectedChatID},
+		2*time.Minute,
+		3,
+		4,
+	); err != nil {
+		t.Fatalf("UpdateConfig(disabled): %v", err)
+	}
+	if err := service.HandleJoinRequest(ctx, testJoinRequest(testProtectedChatID, 1, 101)); err != nil {
+		t.Fatalf("disabled HandleJoinRequest: %v", err)
+	}
+	if sent := telegram.snapshot().sent; len(sent) != 0 {
+		t.Fatalf("disabled captcha sent %d messages", len(sent))
+	}
+
+	const newProtectedChatID int64 = -1009999999999
+	if err := service.UpdateConfig(
+		true,
+		[]int64{newProtectedChatID, newProtectedChatID},
+		2*time.Minute,
+		3,
+		4,
+	); err != nil {
+		t.Fatalf("UpdateConfig(enabled): %v", err)
+	}
+	if err := service.HandleJoinRequest(ctx, testJoinRequest(testProtectedChatID, 2, 102)); err != nil {
+		t.Fatalf("old protected chat HandleJoinRequest: %v", err)
+	}
+	if sent := telegram.snapshot().sent; len(sent) != 0 {
+		t.Fatalf("removed chat sent %d messages", len(sent))
+	}
+	if service.IsProtectedChat(testProtectedChatID) {
+		t.Fatal("old protected chat is still marked protected")
+	}
+	if !service.IsProtectedChat(newProtectedChatID) {
+		t.Fatal("new protected chat is not marked protected")
+	}
+
+	if err := service.HandleJoinRequest(ctx, testJoinRequest(newProtectedChatID, 3, 103)); err != nil {
+		t.Fatalf("new protected chat HandleJoinRequest: %v", err)
+	}
+	sent := telegram.snapshot().sent
+	if len(sent) != 1 {
+		t.Fatalf("captcha sent %d messages, want 1", len(sent))
+	}
+	if sent[0].ChatID != 103 {
+		t.Fatalf("captcha chat id = %d, want user chat 103", sent[0].ChatID)
+	}
+	if !strings.Contains(sent[0].Caption, "3 попытки") ||
+		!strings.Contains(sent[0].Caption, "2 минуты") {
+		t.Fatalf("updated caption = %q, want attempts and timeout from UpdateConfig", sent[0].Caption)
+	}
+}
+
 func TestServiceHandleJoinRequestDeclinesWhenPrivateMessageFails(t *testing.T) {
 	t.Parallel()
 

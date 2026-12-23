@@ -91,7 +91,7 @@ app_bot_captcha_options_count: 6
 app_bot_env_extra: {}
 
 app_bot_health_url: "http://127.0.0.1:9091/healthz"
-app_bot_health_retries: 30
+app_bot_health_retries: 240
 app_bot_health_delay: 2
 
 # Optional GHCR credentials for a private package. Leave empty if the image is public

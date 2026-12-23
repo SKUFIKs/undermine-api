@@ -33,7 +33,7 @@ ENV HEALTHCHECK_URL=http://127.0.0.1:9091/healthz
 
 ENV CAPTCHA_DATASET_DIR=/app/data/captcha
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=360s --retries=3 \
     CMD wget -q -O /dev/null "$HEALTHCHECK_URL" || exit 1
 
 ENTRYPOINT ["/usr/local/bin/undermine-tg-bot"]

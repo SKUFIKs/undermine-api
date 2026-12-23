@@ -39,6 +39,8 @@ services:
       - path: .env.bot
         format: raw
     network_mode: host
+    volumes:
+      - tg_bot_data:/app/data
     depends_on:
       api:
         condition: service_healthy
@@ -49,3 +51,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  tg_bot_data:

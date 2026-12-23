@@ -411,6 +411,51 @@ func TestGetDownloadsSendsHeadersAndDecodesCatalog(t *testing.T) {
 	}
 }
 
+func TestGetCaptchaSettings_DecodesRuntimeConfig(t *testing.T) {
+	t.Parallel()
+
+	observer := &fakeObserver{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("method = %s, want GET", r.Method)
+		}
+		if r.URL.Path != "/api/internal/v1/telegram/captcha/settings" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		if r.Header.Get("X-Internal-Token") != testToken {
+			t.Errorf("missing internal token header")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"enabled": true,
+			"protectedChatIds": [-1002472898790, -1002319978148],
+			"timeoutSec": 120,
+			"maxAttempts": 3,
+			"optionsCount": 4
+		}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewClient(server.URL, testToken, time.Second, observer)
+	settings, err := client.GetCaptchaSettings(context.Background())
+	if err != nil {
+		t.Fatalf("GetCaptchaSettings: %v", err)
+	}
+	if settings == nil || !settings.Enabled ||
+		len(settings.ProtectedChatIDs) != 2 ||
+		settings.ProtectedChatIDs[0] != -1002472898790 ||
+		settings.ProtectedChatIDs[1] != -1002319978148 ||
+		settings.TimeoutSec != 120 ||
+		settings.MaxAttempts != 3 ||
+		settings.OptionsCount != 4 {
+		t.Fatalf("unexpected captcha settings: %+v", settings)
+	}
+	if len(observer.requests) != 1 ||
+		observer.requests[0] != (observedRequest{"get_captcha_settings", "200"}) {
+		t.Fatalf("observer requests = %+v", observer.requests)
+	}
+}
+
 func TestGetAdminDownloadsAndToggle(t *testing.T) {
 	t.Parallel()
 
