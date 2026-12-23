@@ -568,15 +568,13 @@ func TestServiceCorrectAnswerApprovesOnceAndRemovesKeyboard(t *testing.T) {
 	if len(snapshot.declines) != 0 {
 		t.Fatalf("declines = %+v, want none", snapshot.declines)
 	}
-	if len(snapshot.captions) != 1 {
-		t.Fatalf("caption edits = %d, want 1", len(snapshot.captions))
+	if len(snapshot.captions) != 0 {
+		t.Fatalf("passed captcha must be deleted, not edited; captions = %+v", snapshot.captions)
 	}
-	caption := snapshot.captions[0]
-	if caption.ChatID != 555 || caption.MessageID != stored.MessageID ||
-		caption.Caption != passedCaption {
-		t.Fatalf("passed caption edit = %+v", caption)
+	if len(snapshot.deletes) != 1 ||
+		snapshot.deletes[0] != (deleteMessageCall{ChatID: 555, MessageID: stored.MessageID}) {
+		t.Fatalf("passed captcha delete calls = %+v", snapshot.deletes)
 	}
-	assertEmptyKeyboard(t, caption.Keyboard)
 	if len(snapshot.answers) < 2 || snapshot.answers[len(snapshot.answers)-1].Text != "Проверка пройдена." {
 		t.Fatalf("answers = %+v", snapshot.answers)
 	}
@@ -591,6 +589,9 @@ func TestServiceCorrectAnswerApprovesOnceAndRemovesKeyboard(t *testing.T) {
 	snapshot = telegram.snapshot()
 	if len(snapshot.approvals) != 1 {
 		t.Fatalf("repeated callback approved %d times, want 1", len(snapshot.approvals))
+	}
+	if len(snapshot.deletes) != 1 {
+		t.Fatalf("repeated callback deleted captcha %d times, want 1", len(snapshot.deletes))
 	}
 	if last := snapshot.answers[len(snapshot.answers)-1]; last.Text != "Задание уже завершено." {
 		t.Fatalf("repeated callback answer = %+v", last)
