@@ -24,15 +24,18 @@ public class AdminCleanBuildsController : ControllerBase
     private readonly CleanBuildArchiveService _archives;
     private readonly AdminAuditService _audit;
     private readonly ILogger<AdminCleanBuildsController> _logger;
+    private readonly CleanBuildArchiveQueue? _queue;
 
     public AdminCleanBuildsController(
         CleanBuildArchiveService archives,
         AdminAuditService audit,
-        ILogger<AdminCleanBuildsController> logger)
+        ILogger<AdminCleanBuildsController> logger,
+        CleanBuildArchiveQueue? queue = null)
     {
         _archives = archives;
         _audit = audit;
         _logger = logger;
+        _queue = queue;
     }
 
     private string Actor =>
@@ -45,6 +48,21 @@ public class AdminCleanBuildsController : ControllerBase
     public async Task<IActionResult> Get(CancellationToken cancellationToken = default)
     {
         var archives = await _archives.ListActiveAsync(cancellationToken);
+        if (_queue != null)
+        {
+            foreach (var archive in archives)
+            {
+                if (archive.Status == "ready")
+                    continue;
+                if (_queue.TryGetStatus(archive.ServerId, out var status) &&
+                    status.Status is "queued" or "generating" or "failed")
+                {
+                    archive.Status = status.Status;
+                    if (status.Status == "failed")
+                        archive.Error = status.Error;
+                }
+            }
+        }
         return Ok(archives.Select(ToAdminDto));
     }
 
@@ -59,6 +77,24 @@ public class AdminCleanBuildsController : ControllerBase
         [FromQuery] bool force = false,
         CancellationToken cancellationToken = default)
     {
+        if (_queue != null)
+        {
+            var queued = _queue.Enqueue(serverId, force, Actor);
+            _logger.LogInformation(
+                "Admin {Actor} queued clean archive generation for server {ServerId} (force={Force}, alreadyQueued={AlreadyQueued}).",
+                Actor,
+                serverId,
+                force,
+                !queued);
+            return StatusCode(StatusCodes.Status202Accepted, new CleanBuildArchiveAdminDto
+            {
+                ServerId = serverId,
+                Status = queued ? "queued" : "generating",
+                DownloadUrl = BuildAbsoluteDownloadUrl(serverId),
+                Error = queued ? null : "Archive generation is already queued or running."
+            });
+        }
+
         try
         {
             var archive = await _archives.GenerateAsync(serverId, force, cancellationToken);

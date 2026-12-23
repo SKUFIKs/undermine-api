@@ -467,6 +467,70 @@ public sealed class CleanBuildArchiveTests : IDisposable
     }
 
     [Fact]
+    public async Task AdminBuild_WithQueue_ReturnsAcceptedAndShowsQueuedStatus()
+    {
+        var queue = new CleanBuildArchiveQueue();
+        var audit = new AdminAuditService(
+            _context,
+            NullLogger<AdminAuditService>.Instance,
+            new HttpContextAccessor());
+        var controller = new AdminCleanBuildsController(
+            _service,
+            audit,
+            NullLogger<AdminCleanBuildsController>.Instance,
+            queue)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim(ClaimTypes.Name, "web_admin")
+                    }, "test"))
+                }
+            }
+        };
+
+        var accepted = await controller.Build(_server.Id, force: false, CancellationToken.None);
+        var acceptedObject = Assert.IsType<ObjectResult>(accepted);
+        Assert.Equal(StatusCodes.Status202Accepted, acceptedObject.StatusCode);
+        Assert.True(queue.TryGetStatus(_server.Id, out var status));
+        Assert.Equal("queued", status.Status);
+
+        var listed = await controller.Get(CancellationToken.None);
+        var items = Assert.IsAssignableFrom<IEnumerable<CleanBuildArchiveAdminDto>>(
+            Assert.IsType<OkObjectResult>(listed).Value);
+        var item = Assert.Single(items, entry => entry.ServerId == _server.Id);
+        Assert.Equal("queued", item.Status);
+    }
+
+    [Fact]
+    public void Queue_DeduplicatesAndTracksFailureAndRetry()
+    {
+        var queue = new CleanBuildArchiveQueue();
+
+        Assert.True(queue.Enqueue(7, force: false, actor: "admin"));
+        Assert.False(queue.Enqueue(7, force: false, actor: "admin"));
+        Assert.True(queue.TryGetStatus(7, out var queued));
+        Assert.Equal("queued", queued.Status);
+
+        queue.MarkGenerating(7);
+        Assert.True(queue.TryGetStatus(7, out var generating));
+        Assert.Equal("generating", generating.Status);
+
+        queue.MarkFailed(7, "BUILD_FILES_UNAVAILABLE", "file missing");
+        Assert.True(queue.TryGetStatus(7, out var failed));
+        Assert.Equal("failed", failed.Status);
+        Assert.Equal("BUILD_FILES_UNAVAILABLE", failed.ErrorCode);
+        Assert.Equal("file missing", failed.Error);
+
+        Assert.True(queue.Enqueue(7, force: true, actor: "admin"));
+        queue.MarkReady(7);
+        Assert.False(queue.TryGetStatus(7, out _));
+    }
+
+    [Fact]
     public void Controllers_RequireExpectedPoliciesAndPermissionIsConfigurable()
     {
         Assert.Contains(Permissions.CleanBuildsIssue, Permissions.AllKeys);

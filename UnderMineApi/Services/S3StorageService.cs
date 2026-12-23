@@ -70,12 +70,20 @@ namespace UnderMineApi.Services
             var accessKey = config["S3:AccessKey"] ?? string.Empty;
             var secretKey = config["S3:SecretKey"] ?? string.Empty;
 
-            _minioClient = new MinioClient()
+            var minioClient = new MinioClient()
                 .WithEndpoint(_endpoint)
                 .WithCredentials(accessKey, secretKey)
                 .WithRegion(region)
                 .WithSSL(_useSsl)
                 .Build();
+
+            // Full clean archives can be several gigabytes and take minutes to stream to
+            // Garage/S3. The SDK default request timeout is too short for that operation,
+            // so allow a long configurable timeout (1 hour by default).
+            var timeoutSeconds = 3600;
+            if (int.TryParse(config["S3:TimeoutSeconds"], out var configuredTimeout))
+                timeoutSeconds = Math.Clamp(configuredTimeout, 1, 86400);
+            _minioClient = minioClient.WithTimeout(timeoutSeconds * 1000);
         }
 
         /// <summary>

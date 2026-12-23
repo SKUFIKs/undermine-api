@@ -3513,6 +3513,12 @@ function cleanArchiveStatusBadge(status) {
             return '<span class="status status-active">Ready</span>';
         case 'missing':
             return '<span class="status status-pending">Not generated</span>';
+        case 'queued':
+            return '<span class="status status-pending">Queued</span>';
+        case 'generating':
+            return '<span class="status status-pending">Generating…</span>';
+        case 'failed':
+            return '<span class="status status-failed">Failed</span>';
         case 'empty':
             return '<span class="status status-failed">Empty</span>';
         case 'no_build':
@@ -3549,7 +3555,7 @@ function renderCleanBuildsTable(items) {
             : '<span class="muted">—</span>';
 
         const actions = [];
-        if (a.status === 'ready' || a.status === 'missing') {
+        if (a.status === 'ready' || a.status === 'missing' || a.status === 'failed') {
             const force = a.status === 'ready';
             actions.push(`<button class="btn btn-sm" data-action="generate-clean-archive" data-id="${a.serverId}" data-force="${force ? 'true' : 'false'}">${force ? 'Rebuild' : 'Generate'}</button>`);
         }
@@ -3571,10 +3577,23 @@ function renderCleanBuildsTable(items) {
     }).join('');
 }
 
+let cleanBuildsPollTimer = null;
+
+function scheduleCleanBuildsPoll() {
+    if (cleanBuildsPollTimer) return;
+    cleanBuildsPollTimer = setTimeout(async () => {
+        cleanBuildsPollTimer = null;
+        await loadCleanBuilds();
+    }, 5000);
+}
+
 async function loadCleanBuilds() {
     try {
         const items = await api('/admin/clean-builds');
         renderCleanBuildsTable(items || []);
+        if ((items || []).some(a => a.status === 'queued' || a.status === 'generating')) {
+            scheduleCleanBuildsPoll();
+        }
     } catch (e) {
         const tbody = document.querySelector('#clean-builds-table tbody');
         if (tbody) {
@@ -3595,8 +3614,13 @@ async function generateCleanArchive(serverId, force) {
         const result = await api(`/admin/clean-builds/${serverId}/build${force ? '?force=true' : ''}`, {
             method: 'POST'
         });
-        toast('success', `Clean archive ready: ${result.fileName || 'archive'}.`);
+        if (result && (result.status === 'queued' || result.status === 'generating')) {
+            toast('success', 'Clean archive generation started. This page will refresh automatically.');
+        } else {
+            toast('success', `Clean archive ready: ${result.fileName || 'archive'}.`);
+        }
         await loadCleanBuilds();
+        scheduleCleanBuildsPoll();
     } catch (e) {
         toast('error', 'Failed to build clean archive: ' + e.message);
         await loadCleanBuilds();
