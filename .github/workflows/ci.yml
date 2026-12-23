@@ -127,6 +127,11 @@ jobs:
           require("--tags network_tuning" in
                   Path(".github/workflows/deploy-staging.yml").read_text(),
                   "Deploy staging must apply host TCP network tuning")
+          prod_workflow = Path(".github/workflows/deploy-production.yml").read_text()
+          require("--tags network_tuning" in prod_workflow,
+                  "Deploy production must apply host TCP network tuning")
+          require("--tags nginx" in prod_workflow,
+                  "Deploy production must roll out the nginx vhost template")
           for template in ("env.production.j2", "env.staging.j2"):
               body = Path(f"ansible/roles/app/templates/{template}").read_text()
               require("'API_UPLOAD_TIMEOUT'" in body and "'FSM_TTL'" in body,
