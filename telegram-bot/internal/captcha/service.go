@@ -69,6 +69,8 @@ type ServiceOptions struct {
 
 // Service handles join requests, captcha callbacks and timeout cleanup.
 type Service struct {
+	configMu  sync.RWMutex
+	enabled   bool
 	options   ServiceOptions
 	protected map[int64]struct{}
 	provider  Provider
@@ -117,6 +119,7 @@ func NewService(
 		}
 	}
 	return &Service{
+		enabled:   true,
 		options:   options,
 		protected: protected,
 		provider:  provider,
@@ -166,8 +169,68 @@ func (s *Service) IsProtectedChat(chatID int64) bool {
 	if s == nil {
 		return false
 	}
+	s.configMu.RLock()
+	defer s.configMu.RUnlock()
 	_, ok := s.protected[chatID]
 	return ok
+}
+
+// UpdateConfig applies admin-managed settings to a running captcha service. Existing
+// sessions keep their expiry and challenge; new join requests use the updated policy.
+func (s *Service) UpdateConfig(
+	enabled bool,
+	protectedChatIDs []int64,
+	timeout time.Duration,
+	maxAttempts int,
+	optionsCount int,
+) error {
+	if s == nil {
+		return errors.New("captcha service is not initialized")
+	}
+	if timeout <= 0 {
+		timeout = 180 * time.Second
+	}
+	if maxAttempts < 1 {
+		maxAttempts = 2
+	}
+	if optionsCount < 2 {
+		optionsCount = 6
+	}
+
+	if setter, ok := s.provider.(interface{ SetOptionsCount(int) error }); ok {
+		if err := setter.SetOptionsCount(optionsCount); err != nil {
+			return err
+		}
+	}
+
+	protected := make(map[int64]struct{}, len(protectedChatIDs))
+	normalizedIDs := make([]int64, 0, len(protectedChatIDs))
+	for _, chatID := range protectedChatIDs {
+		if chatID == 0 {
+			continue
+		}
+		if _, exists := protected[chatID]; exists {
+			continue
+		}
+		protected[chatID] = struct{}{}
+		normalizedIDs = append(normalizedIDs, chatID)
+	}
+
+	s.configMu.Lock()
+	s.enabled = enabled
+	s.protected = protected
+	s.options.ProtectedChatIDs = normalizedIDs
+	s.options.Timeout = timeout
+	s.options.MaxAttempts = maxAttempts
+	s.options.OptionsCount = optionsCount
+	s.configMu.Unlock()
+	return nil
+}
+
+func (s *Service) currentOptions() ServiceOptions {
+	s.configMu.RLock()
+	defer s.configMu.RUnlock()
+	return s.options
 }
 
 // HandleJoinRequest processes one chat_join_request update.
@@ -178,7 +241,12 @@ func (s *Service) HandleJoinRequest(
 	if s == nil || request == nil {
 		return nil
 	}
-	if !s.IsProtectedChat(request.Chat.ID) {
+	s.configMu.RLock()
+	enabled := s.enabled
+	_, protected := s.protected[request.Chat.ID]
+	timeout := s.options.Timeout
+	s.configMu.RUnlock()
+	if !enabled || !protected {
 		return nil
 	}
 	tg := s.telegramClient()
@@ -217,7 +285,7 @@ func (s *Service) HandleJoinRequest(
 		CorrectIdx: challenge.CorrectIndex,
 		Attempts:   0,
 		Status:     SessionStatusPending,
-		ExpiresAt:  now.Add(s.options.Timeout),
+		ExpiresAt:  now.Add(timeout),
 		CreatedAt:  now,
 		ClassID:    challenge.ClassID,
 	}
@@ -331,7 +399,8 @@ func (s *Service) HandleCallback(ctx context.Context, callback *models.CallbackQ
 		answer("Задание уже завершено.", false)
 		return nil
 	}
-	if optionIdx < 0 || optionIdx >= s.options.OptionsCount {
+	serviceOptions := s.currentOptions()
+	if optionIdx < 0 || optionIdx >= serviceOptions.OptionsCount {
 		answer("Кнопка устарела.", false)
 		return nil
 	}
@@ -403,8 +472,9 @@ func (s *Service) handleWrongAnswer(
 ) error {
 	tg := s.telegramClient()
 	nextAttempts := session.Attempts + 1
+	maxAttempts := s.currentOptions().MaxAttempts
 
-	if nextAttempts >= s.options.MaxAttempts {
+	if nextAttempts >= maxAttempts {
 		s.logger.InfoContext(ctx, "captcha attempts exhausted",
 			"chat_id", session.ChatID,
 			"user_id", session.UserID,
@@ -452,7 +522,7 @@ func (s *Service) handleWrongAnswer(
 	session.CorrectIdx = challenge.CorrectIndex
 	session.Attempts = nextAttempts
 
-	remaining := s.options.MaxAttempts - nextAttempts
+	remaining := maxAttempts - nextAttempts
 	caption := fmt.Sprintf("Неверно. Что изображено на фото? Осталось попыток: %d.", remaining)
 	keyboard := buildKeyboard(session.ID, challenge)
 	if err := tg.EditPhoto(
@@ -523,7 +593,7 @@ func (s *Service) Run(ctx context.Context) {
 		return
 	}
 	s.ProcessExpired(ctx)
-	ticker := time.NewTicker(s.options.WorkerInterval)
+	ticker := time.NewTicker(s.currentOptions().WorkerInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -639,17 +709,18 @@ func (s *Service) declineJoinRequest(ctx context.Context, chatID, userID int64) 
 }
 
 func (s *Service) initialCaption() string {
-	if s.options.MaxAttempts == 2 && s.options.Timeout == 3*time.Minute {
+	options := s.currentOptions()
+	if options.MaxAttempts == 2 && options.Timeout == 3*time.Minute {
 		return challengePrompt + " У вас есть 2 попытки и 3 минуты."
 	}
-	minutes := int(math.Ceil(s.options.Timeout.Minutes()))
+	minutes := int(math.Ceil(options.Timeout.Minutes()))
 	if minutes < 1 {
 		minutes = 1
 	}
-	attemptWord := pluralRu(s.options.MaxAttempts, "попытка", "попытки", "попыток")
+	attemptWord := pluralRu(options.MaxAttempts, "попытка", "попытки", "попыток")
 	minuteWord := pluralRu(minutes, "минута", "минуты", "минут")
 	return fmt.Sprintf("%s У вас есть %d %s и %d %s.",
-		challengePrompt, s.options.MaxAttempts, attemptWord, minutes, minuteWord)
+		challengePrompt, options.MaxAttempts, attemptWord, minutes, minuteWord)
 }
 
 func pluralRu(value int, one, few, many string) string {

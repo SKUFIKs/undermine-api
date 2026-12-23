@@ -54,6 +54,15 @@ type BotConfig struct {
 	TimeZone string `json:"timeZone"`
 }
 
+// CaptchaSettings is the runtime join-request captcha configuration.
+type CaptchaSettings struct {
+	Enabled          bool    `json:"enabled"`
+	ProtectedChatIDs []int64 `json:"protectedChatIds"`
+	TimeoutSec       int     `json:"timeoutSec"`
+	MaxAttempts      int     `json:"maxAttempts"`
+	OptionsCount     int     `json:"optionsCount"`
+}
+
 // TelegramKnownChatSyncRequest reports a group/channel membership change for the bot.
 type TelegramKnownChatSyncRequest struct {
 	ChatID                int64   `json:"chatId"`

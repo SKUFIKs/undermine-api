@@ -733,6 +733,37 @@
                         </div>
                     </div>
                     <div class="settings-group">
+                        <h3>Join captcha <span id="captcha-state" class="status status-inactive">OFF</span></h3>
+                        <label class="toggle">
+                            <input type="checkbox" id="captcha-enabled-toggle">
+                            <span class="slider"></span>
+                        </label>
+                        <div class="downloads-setting-field">
+                            <label for="captcha-protected-chats">Protected chat IDs (one per line or comma-separated)</label>
+                            <textarea id="captcha-protected-chats" rows="3" placeholder="-1001234567890"></textarea>
+                        </div>
+                        <div class="downloads-setting-field">
+                            <label for="captcha-timeout">Captcha timeout in seconds (10–3600)</label>
+                            <input type="number" id="captcha-timeout" min="10" max="3600" step="1" value="180">
+                        </div>
+                        <div class="downloads-setting-field">
+                            <label for="captcha-max-attempts">Max answer attempts (1–10)</label>
+                            <input type="number" id="captcha-max-attempts" min="1" max="10" step="1" value="2">
+                        </div>
+                        <div class="downloads-setting-field">
+                            <label for="captcha-options-count">Answer options per challenge (2–10)</label>
+                            <input type="number" id="captcha-options-count" min="2" max="10" step="1" value="6">
+                        </div>
+                        <div class="downloads-settings-actions">
+                            <button id="captcha-save-btn" class="btn btn-primary">Save captcha settings</button>
+                        </div>
+                        <p class="hint">
+                            Captcha is sent in a private chat for new join requests to protected chats.
+                            The bot must be a group administrator with the invite-users right and the group
+                            must require approval for new members. Changes reach the bot within 15 seconds.
+                        </p>
+                    </div>
+                    <div class="settings-group">
                         <h3>Maintenance Mode <span id="maintenance-state" class="status status-active">OFF</span></h3>
                         <label class="toggle">
                             <input type="checkbox" id="maintenance-toggle">

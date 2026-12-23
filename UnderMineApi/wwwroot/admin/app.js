@@ -59,6 +59,7 @@ let accessGrantsSource = '';
 let accessGrantsSearchTimer = null;
 let accessGrantsCache = new Map();
 let accessGateCurrentSettings = {};
+let captchaSettings = {};
 
 // Information announcements state.
 let informationAnnouncements = [];
@@ -3704,6 +3705,7 @@ async function loadSettings() {
     if (!isAdmin) return;
 
     await loadTimeZoneSettings();
+    await loadCaptchaSettings();
 
     try {
         const data = await api('/admin/status/maintenance');
@@ -3757,6 +3759,87 @@ async function saveTimeZone() {
         currentTimeZone = data.timeZone || timeZone;
         toast('success', `Time zone saved: ${currentTimeZone}`);
         await loadPage(currentPage);
+    } catch (e) {
+        toast('error', e.message);
+    }
+}
+
+function captchaStateLabel(enabled) {
+    const state = document.getElementById('captcha-state');
+    if (!state) return;
+    state.textContent = enabled ? 'ON' : 'OFF';
+    state.className = 'status ' + (enabled ? 'status-active' : 'status-inactive');
+}
+
+async function loadCaptchaSettings() {
+    try {
+        const data = await api('/admin/captcha/settings');
+        captchaSettings = data || {};
+        const enabled = !!captchaSettings.enabled;
+        const toggle = document.getElementById('captcha-enabled-toggle');
+        if (toggle) toggle.checked = enabled;
+        captchaStateLabel(enabled);
+        const chats = document.getElementById('captcha-protected-chats');
+        if (chats) chats.value = (captchaSettings.protectedChatIds || []).join('\n');
+        const timeout = document.getElementById('captcha-timeout');
+        if (timeout) timeout.value = captchaSettings.timeoutSec ?? 180;
+        const attempts = document.getElementById('captcha-max-attempts');
+        if (attempts) attempts.value = captchaSettings.maxAttempts ?? 2;
+        const options = document.getElementById('captcha-options-count');
+        if (options) options.value = captchaSettings.optionsCount ?? 6;
+    } catch (e) {
+        toast('error', 'Failed to load captcha settings: ' + e.message);
+    }
+}
+
+function parseCaptchaChatIds(value) {
+    const text = String(value || '').trim();
+    if (!text) return [];
+    const ids = [];
+    const seen = new Set();
+    for (const part of text.split(/[\s,;]+/)) {
+        const token = part.trim();
+        if (!token) continue;
+        if (!/^-?\d+$/.test(token)) {
+            throw new Error('Protected chat IDs must be integers.');
+        }
+        const id = Number(token);
+        if (!Number.isSafeInteger(id) || id === 0) {
+            throw new Error(`Invalid protected chat ID: ${token}`);
+        }
+        if (!seen.has(id)) {
+            seen.add(id);
+            ids.push(id);
+        }
+    }
+    return ids;
+}
+
+async function saveCaptchaSettings() {
+    let protectedChatIds;
+    try {
+        protectedChatIds = parseCaptchaChatIds(document.getElementById('captcha-protected-chats')?.value || '');
+    } catch (e) {
+        toast('error', e.message);
+        return;
+    }
+    const enabled = !!document.getElementById('captcha-enabled-toggle')?.checked;
+    const timeoutSec = Number(document.getElementById('captcha-timeout')?.value);
+    const maxAttempts = Number(document.getElementById('captcha-max-attempts')?.value);
+    const optionsCount = Number(document.getElementById('captcha-options-count')?.value);
+    if (enabled && protectedChatIds.length === 0) {
+        toast('error', 'Add at least one protected chat ID before enabling captcha.');
+        return;
+    }
+    try {
+        const data = await api('/admin/captcha/settings', {
+            method: 'PUT',
+            body: JSON.stringify({ enabled, protectedChatIds, timeoutSec, maxAttempts, optionsCount })
+        });
+        captchaSettings = data || {};
+        captchaStateLabel(!!captchaSettings.enabled);
+        toast('success', 'Captcha settings saved.');
+        await loadCaptchaSettings();
     } catch (e) {
         toast('error', e.message);
     }
@@ -7515,6 +7598,10 @@ document.getElementById('maintenance-toggle').addEventListener('change', async (
 });
 
 document.getElementById('timezone-save-btn')?.addEventListener('click', saveTimeZone);
+document.getElementById('captcha-save-btn')?.addEventListener('click', saveCaptchaSettings);
+document.getElementById('captcha-enabled-toggle')?.addEventListener('change', (e) => {
+    captchaStateLabel(!!e.target.checked);
+});
 
 document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();

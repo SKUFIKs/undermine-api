@@ -105,6 +105,17 @@ func (c *Client) GetConfig(ctx context.Context) (*BotConfig, error) {
 	return &response, nil
 }
 
+// GetCaptchaSettings returns the admin-managed join-request captcha configuration.
+func (c *Client) GetCaptchaSettings(ctx context.Context) (*CaptchaSettings, error) {
+	var response CaptchaSettings
+	if err := c.do(ctx, http.MethodGet, "get_captcha_settings",
+		"/api/internal/v1/telegram/captcha/settings", nil, &response); err != nil {
+		return nil, fmt.Errorf("get captcha settings: %w", err)
+	}
+
+	return &response, nil
+}
+
 // SyncChat stores a group/channel membership update for announcement targeting.
 func (c *Client) SyncChat(
 	ctx context.Context,

@@ -640,7 +640,8 @@ body {
     font-weight: 600;
 }
 
-.downloads-setting-field textarea {
+.downloads-setting-field textarea,
+.downloads-setting-field input[type="number"] {
     width: 100%;
     padding: 10px 12px;
     background: var(--input);
@@ -652,7 +653,8 @@ body {
     resize: vertical;
 }
 
-.downloads-setting-field textarea:focus {
+.downloads-setting-field textarea:focus,
+.downloads-setting-field input[type="number"]:focus {
     outline: none;
     border-color: var(--accent);
     box-shadow: 0 0 0 3px rgba(199, 96, 41, 0.18);
