@@ -385,6 +385,8 @@ try
     // Links a server to the build whose client manifest it serves.
     builder.Services.AddScoped<BuildLinkService>();
     builder.Services.AddScoped<CleanBuildArchiveService>();
+    builder.Services.AddSingleton<CleanBuildArchiveQueue>();
+    builder.Services.AddHostedService<CleanBuildArchiveWorkerService>();
     builder.Services.AddScoped<ServerAuthKeyService>();
     builder.Services.AddScoped<ServerAuthRegistrationAuthFilter>();
     builder.Services.AddScoped<ServerProofTokenService>();
