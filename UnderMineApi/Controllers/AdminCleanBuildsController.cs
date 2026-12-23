@@ -119,6 +119,60 @@ public class AdminCleanBuildsController : ControllerBase
     }
 
     /// <summary>
+    /// Replaces the rich-text description shown for this server in the bot download menu.
+    /// Null or blank restores the generated default template.
+    /// </summary>
+    [HttpPut("{serverId:long}/description")]
+    [Authorize(Policy = Permissions.CleanBuildsIssue)]
+    public async Task<IActionResult> UpdateDescription(
+        long serverId,
+        [FromBody] CleanBuildDescriptionUpdateDto? request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var archive = await _archives.UpdateDescriptionAsync(
+                serverId,
+                request?.DescriptionHtml,
+                cancellationToken);
+            if (archive == null)
+            {
+                return NotFound(new
+                {
+                    status = StatusCodes.Status404NotFound,
+                    error = "SERVER_NOT_FOUND",
+                    message = "Active server not found."
+                });
+            }
+
+            await _audit.LogAsync(
+                Actor,
+                "update_clean_archive_description",
+                "server",
+                serverId,
+                $"custom={archive.DescriptionIsCustom.ToString().ToLowerInvariant()}",
+                cancellationToken);
+
+            _logger.LogInformation(
+                "Admin {Actor} updated clean archive description for server {ServerId} (custom={Custom}).",
+                Actor,
+                serverId,
+                archive.DescriptionIsCustom);
+
+            return Ok(ToAdminDto(archive));
+        }
+        catch (CleanBuildArchiveException ex)
+        {
+            return StatusCode(ex.StatusCode, new
+            {
+                status = ex.StatusCode,
+                error = ex.ErrorCode,
+                message = ex.Message
+            });
+        }
+    }
+
+    /// <summary>
     /// Builds the current archive for an active server. <c>force=true</c> rebuilds even when
     /// the cached archive for the current build fingerprint already exists.
     /// </summary>

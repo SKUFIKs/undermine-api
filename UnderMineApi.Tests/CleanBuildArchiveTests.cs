@@ -543,6 +543,97 @@ public sealed class CleanBuildArchiveTests : IDisposable
     }
 
     [Fact]
+    public async Task Description_DefaultTemplate_CustomUpdateSanitizeAndReset()
+    {
+        var initial = await _service.GetActiveAsync(_server.Id);
+        Assert.NotNull(initial);
+        Assert.False(initial!.DescriptionIsCustom);
+        Assert.Contains("Чистая сборка для сторонних лаунчеров:", initial.DescriptionHtml);
+        Assert.Contains("Название сборки: Main Pack", initial.DescriptionHtml);
+        Assert.Contains("Версия игры: 1.21.1", initial.DescriptionHtml);
+        Assert.Contains("Версия загрузчика: neoforge", initial.DescriptionHtml);
+        Assert.DoesNotContain("UnderMine", initial.DescriptionHtml);
+
+        var updated = await _service.UpdateDescriptionAsync(
+            _server.Id,
+            "<div><b>Custom</b><script>alert(1)</script> " +
+            "<a href=\"javascript:alert(1)\">link</a></div>");
+        Assert.NotNull(updated);
+        Assert.True(updated!.DescriptionIsCustom);
+        Assert.Equal("<b>Custom</b> link", updated.DescriptionHtml);
+
+        var loaded = await _service.GetActiveAsync(_server.Id);
+        Assert.NotNull(loaded);
+        Assert.True(loaded!.DescriptionIsCustom);
+        Assert.Equal("<b>Custom</b> link", loaded.DescriptionHtml);
+
+        var listed = await _service.ListActiveAsync();
+        var listedItem = Assert.Single(listed, item => item.ServerId == _server.Id);
+        Assert.True(listedItem.DescriptionIsCustom);
+        Assert.Equal("<b>Custom</b> link", listedItem.DescriptionHtml);
+
+        var reset = await _service.UpdateDescriptionAsync(_server.Id, null);
+        Assert.NotNull(reset);
+        Assert.False(reset!.DescriptionIsCustom);
+        Assert.Contains("Название сборки: Main Pack", reset.DescriptionHtml);
+        Assert.Null(await _service.UpdateDescriptionAsync(999999, "<b>x</b>"));
+    }
+
+    [Fact]
+    public async Task Description_TooLongRejectedByServiceAndAdminEndpointAuditsMetadataOnly()
+    {
+        var error = await Assert.ThrowsAsync<CleanBuildArchiveException>(() =>
+            _service.UpdateDescriptionAsync(_server.Id, new string('x', 20001)));
+        Assert.Equal(StatusCodes.Status400BadRequest, error.StatusCode);
+        Assert.Equal("INVALID_DESCRIPTION", error.ErrorCode);
+
+        var audit = new AdminAuditService(
+            _context,
+            NullLogger<AdminAuditService>.Instance,
+            new HttpContextAccessor());
+        var controller = new AdminCleanBuildsController(
+            _service,
+            audit,
+            NullLogger<AdminCleanBuildsController>.Instance)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim(ClaimTypes.Name, "web_admin")
+                    }, "test"))
+                }
+            }
+        };
+
+        var ok = await controller.UpdateDescription(
+            _server.Id,
+            new CleanBuildDescriptionUpdateDto { DescriptionHtml = "<b>Edited</b>" },
+            CancellationToken.None);
+        var payload = JsonSerializer.SerializeToElement(
+            Assert.IsType<OkObjectResult>(ok).Value,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.True(payload.GetProperty("descriptionIsCustom").GetBoolean());
+        Assert.Equal("<b>Edited</b>", payload.GetProperty("descriptionHtml").GetString());
+
+        var row = await _context.AdminAudits.AsNoTracking().SingleAsync();
+        Assert.Equal("update_clean_archive_description", row.Action);
+        Assert.Equal("server", row.TargetType);
+        Assert.Equal(_server.Id, row.TargetId);
+        Assert.Contains("custom=true", row.Details);
+        Assert.DoesNotContain("Edited", row.Details);
+
+        var bad = await controller.UpdateDescription(
+            _server.Id,
+            new CleanBuildDescriptionUpdateDto { DescriptionHtml = new string('x', 20001) },
+            CancellationToken.None);
+        var badResult = Assert.IsType<ObjectResult>(bad);
+        Assert.Equal(StatusCodes.Status400BadRequest, badResult.StatusCode);
+    }
+
+    [Fact]
     public async Task AdminBuild_AuditsAction()
     {
         var audit = new AdminAuditService(
@@ -651,7 +742,8 @@ public sealed class CleanBuildArchiveTests : IDisposable
                  {
                      nameof(AdminCleanBuildsController.Get),
                      nameof(AdminCleanBuildsController.Build),
-                     nameof(AdminCleanBuildsController.SetDistribution)
+                     nameof(AdminCleanBuildsController.SetDistribution),
+                     nameof(AdminCleanBuildsController.UpdateDescription)
                  })
         {
             var method = typeof(AdminCleanBuildsController).GetMethod(methodName);

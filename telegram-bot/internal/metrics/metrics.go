@@ -194,7 +194,7 @@ var (
 		"confirm": {}, "toggle": {}, "menu": {}, "rep": {}, "usr": {}, "ban": {},
 		"fsm": {}, "chat": {}, "mnt": {}, "list": {}, "ans": {}, "tog": {}, "rat": {},
 		"done": {}, "back": {}, "skip": {}, "submit": {}, "restart": {},
-		"wd_ask": {}, "wd_ok": {}, "unknown": {},
+		"wd_ask": {}, "wd_ok": {}, "cb": {}, "unknown": {},
 	}
 	allowedCallbackResults = map[string]struct{}{
 		"success": {}, "user_error": {}, "api_error": {}, "rate_limited": {},

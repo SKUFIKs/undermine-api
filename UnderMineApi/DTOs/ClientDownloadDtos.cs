@@ -26,6 +26,12 @@ public sealed class ClientDownloadArtifactDto
     public string? FileName { get; set; }
     public long? SizeBytes { get; set; }
     public string? Sha256 { get; set; }
+    public string? DescriptionHtml { get; set; }
+    public string? ServerName { get; set; }
+    public string? BuildName { get; set; }
+    public string? GameVersion { get; set; }
+    public string? LoaderType { get; set; }
+    public string? LoaderVersion { get; set; }
 }
 
 /// <summary>Settings + complete artifact list for the admin panel.</summary>

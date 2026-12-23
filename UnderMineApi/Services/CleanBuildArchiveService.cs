@@ -71,6 +71,7 @@ public sealed class CleanBuildArchiveService
         CancellationToken ct = default)
     {
         var distributionDisabled = await LoadDistributionDisabledServersAsync(ct);
+        var descriptions = await LoadDescriptionsAsync(ct);
         var servers = await _context.ServerManifests
             .AsNoTracking()
             .Include(s => s.Config)
@@ -82,7 +83,12 @@ public sealed class CleanBuildArchiveService
         foreach (var server in servers)
         {
             ct.ThrowIfCancellationRequested();
-            result.Add(await DescribeAsync(server, !distributionDisabled.Contains(server.Id), ct));
+            descriptions.TryGetValue(server.Id, out var customDescription);
+            result.Add(await DescribeAsync(
+                server,
+                !distributionDisabled.Contains(server.Id),
+                customDescription,
+                ct));
         }
 
         return result;
@@ -98,7 +104,12 @@ public sealed class CleanBuildArchiveService
             return null;
 
         var distributionDisabled = await LoadDistributionDisabledServersAsync(ct);
-        return await DescribeAsync(server, !distributionDisabled.Contains(server.Id), ct);
+        var customDescription = await LoadCustomDescriptionAsync(serverId, ct);
+        return await DescribeAsync(
+            server,
+            !distributionDisabled.Contains(server.Id),
+            customDescription,
+            ct);
     }
 
     /// <summary>
@@ -146,7 +157,77 @@ public sealed class CleanBuildArchiveService
                 enabled);
         }
 
-        return await DescribeAsync(server, !distributionDisabled.Contains(serverId), ct);
+        var customDescription = await LoadCustomDescriptionAsync(serverId, ct);
+        return await DescribeAsync(
+            server,
+            !distributionDisabled.Contains(serverId),
+            customDescription,
+            ct);
+    }
+
+    /// <summary>
+    /// Replaces the rich-text description of an active server's clean archive. A null or blank
+    /// value removes the custom description and restores the generated default template.
+    /// </summary>
+    public async Task<CleanBuildArchiveAdminDto?> UpdateDescriptionAsync(
+        long serverId,
+        string? descriptionHtml,
+        CancellationToken ct = default)
+    {
+        var server = await LoadActiveServerAsync(serverId, ct);
+        if (server == null)
+            return null;
+
+        string? sanitized = null;
+        if (!string.IsNullOrWhiteSpace(descriptionHtml))
+        {
+            try
+            {
+                var result = CleanBuildDescriptionSanitizer.Sanitize(descriptionHtml);
+                sanitized = string.IsNullOrWhiteSpace(result) ? null : result;
+            }
+            catch (ArgumentException ex)
+            {
+                throw new CleanBuildArchiveException(
+                    StatusCodes.Status400BadRequest,
+                    "INVALID_DESCRIPTION",
+                    ex.Message);
+            }
+        }
+
+        var key = DescriptionSettingKey(serverId);
+        var setting = await _context.GlobalSettings
+            .FirstOrDefaultAsync(s => s.Key == key, ct);
+        if (sanitized == null)
+        {
+            if (setting != null)
+                _context.GlobalSettings.Remove(setting);
+        }
+        else if (setting == null)
+        {
+            _context.GlobalSettings.Add(new GlobalSetting
+            {
+                Key = key,
+                Value = sanitized
+            });
+        }
+        else
+        {
+            setting.Value = sanitized;
+        }
+
+        await _context.SaveChangesAsync(ct);
+        _logger.LogInformation(
+            "Clean archive description for server {ServerId} updated (custom={Custom}).",
+            serverId,
+            sanitized != null);
+
+        var distributionDisabled = await LoadDistributionDisabledServersAsync(ct);
+        return await DescribeAsync(
+            server,
+            !distributionDisabled.Contains(serverId),
+            sanitized,
+            ct);
     }
 
     /// <summary>
@@ -166,6 +247,7 @@ public sealed class CleanBuildArchiveService
         var server = await LoadActiveServerAsync(serverId, ct)
             ?? throw RecordMissingServer(serverId);
         var distributionEnabled = !(await LoadDistributionDisabledServersAsync(ct)).Contains(serverId);
+        var customDescription = await LoadCustomDescriptionAsync(serverId, ct);
 
         // Serialize packaging per server in this process. The upload is idempotent and uses an
         // immutable key, so a second replica racing with this one cannot corrupt the archive.
@@ -233,7 +315,15 @@ public sealed class CleanBuildArchiveService
                         build.BuildId,
                         s3Key,
                         existing.Size);
-                    return BuildReadyDto(server, build, plan, fileName, s3Key, existing, distributionEnabled);
+                    return BuildReadyDto(
+                        server,
+                        build,
+                        plan,
+                        fileName,
+                        s3Key,
+                        existing,
+                        distributionEnabled,
+                        customDescription);
                 }
             }
 
@@ -295,7 +385,7 @@ public sealed class CleanBuildArchiveService
                 s3Key,
                 force);
 
-            return new CleanBuildArchiveAdminDto
+            var readyDto = new CleanBuildArchiveAdminDto
             {
                 ServerId = server.Id,
                 ServerName = server.ServerName,
@@ -314,6 +404,8 @@ public sealed class CleanBuildArchiveService
                 DistributionEnabled = distributionEnabled,
                 DirectUrl = _s3.GetPublicUrl(s3Key)
             };
+            ApplyDescription(readyDto, customDescription);
+            return readyDto;
         }
         finally
         {
@@ -421,12 +513,13 @@ public sealed class CleanBuildArchiveService
     private async Task<CleanBuildArchiveAdminDto> DescribeAsync(
         ServerManifest server,
         bool distributionEnabled,
+        string? customDescription,
         CancellationToken ct)
     {
         var (build, files) = await ResolveBuildAsync(server, ct);
         if (build == null)
         {
-            return new CleanBuildArchiveAdminDto
+            var noBuild = new CleanBuildArchiveAdminDto
             {
                 ServerId = server.Id,
                 ServerName = server.ServerName,
@@ -438,12 +531,14 @@ public sealed class CleanBuildArchiveService
                 Status = "no_build",
                 Error = "No completed build is linked to this server."
             };
+            ApplyDescription(noBuild, customDescription);
+            return noBuild;
         }
 
         var plan = BuildPlan(files);
         if (plan.Count == 0)
         {
-            return new CleanBuildArchiveAdminDto
+            var empty = new CleanBuildArchiveAdminDto
             {
                 ServerId = server.Id,
                 ServerName = server.ServerName,
@@ -459,6 +554,8 @@ public sealed class CleanBuildArchiveService
                 DownloadUrl = GetPublicDownloadPath(server.Id),
                 Error = "The linked build contains no distributable files."
             };
+            ApplyDescription(empty, customDescription);
+            return empty;
         }
 
         var fingerprint = ComputeFingerprint(build.BuildId, plan);
@@ -467,7 +564,7 @@ public sealed class CleanBuildArchiveService
         var existing = await _s3.GetObjectMetadataAsync(s3Key, ct);
         var ready = existing is { Size: > 0 };
 
-        return new CleanBuildArchiveAdminDto
+        var archive = new CleanBuildArchiveAdminDto
         {
             ServerId = server.Id,
             ServerName = server.ServerName,
@@ -486,6 +583,8 @@ public sealed class CleanBuildArchiveService
             DownloadUrl = GetPublicDownloadPath(server.Id),
             DirectUrl = ready ? _s3.GetPublicUrl(s3Key) : null
         };
+        ApplyDescription(archive, customDescription);
+        return archive;
     }
 
     private CleanBuildArchiveAdminDto BuildReadyDto(
@@ -495,25 +594,96 @@ public sealed class CleanBuildArchiveService
         string fileName,
         string s3Key,
         S3ObjectMetadata metadata,
-        bool distributionEnabled) => new()
+        bool distributionEnabled,
+        string? customDescription)
     {
-        ServerId = server.Id,
-        ServerName = server.ServerName,
-        IsActive = server.IsActive,
-        GameVersion = server.AppVersion,
-        LoaderType = server.LoaderType,
-        LoaderVersion = server.Config?.TypeVersion,
-        BuildId = build.BuildId,
-        BuildName = build.Name,
-        DistributionEnabled = distributionEnabled,
-        Status = "ready",
-        FileName = fileName,
-        SizeBytes = metadata.Size,
-        Sha256 = metadata.Sha256,
-        FileCount = plan.Count,
-        DownloadUrl = GetPublicDownloadPath(server.Id),
-        DirectUrl = _s3.GetPublicUrl(s3Key)
-    };
+        var dto = new CleanBuildArchiveAdminDto
+        {
+            ServerId = server.Id,
+            ServerName = server.ServerName,
+            IsActive = server.IsActive,
+            GameVersion = server.AppVersion,
+            LoaderType = server.LoaderType,
+            LoaderVersion = server.Config?.TypeVersion,
+            BuildId = build.BuildId,
+            BuildName = build.Name,
+            DistributionEnabled = distributionEnabled,
+            Status = "ready",
+            FileName = fileName,
+            SizeBytes = metadata.Size,
+            Sha256 = metadata.Sha256,
+            FileCount = plan.Count,
+            DownloadUrl = GetPublicDownloadPath(server.Id),
+            DirectUrl = _s3.GetPublicUrl(s3Key)
+        };
+        ApplyDescription(dto, customDescription);
+        return dto;
+    }
+
+    private static string DescriptionSettingKey(long serverId) =>
+        $"{CleanBuildDistributionDefaults.DescriptionSettingPrefix}{serverId}";
+
+    private async Task<Dictionary<long, string>> LoadDescriptionsAsync(CancellationToken ct)
+    {
+        var rows = await _context.GlobalSettings
+            .AsNoTracking()
+            .Where(s => s.Key.StartsWith(CleanBuildDistributionDefaults.DescriptionSettingPrefix))
+            .Select(s => new { s.Key, s.Value })
+            .ToListAsync(ct);
+        var result = new Dictionary<long, string>();
+        foreach (var row in rows)
+        {
+            var suffix = row.Key[CleanBuildDistributionDefaults.DescriptionSettingPrefix.Length..];
+            if (long.TryParse(suffix, out var serverId) && !string.IsNullOrWhiteSpace(row.Value))
+                result[serverId] = row.Value;
+        }
+        return result;
+    }
+
+    private async Task<string?> LoadCustomDescriptionAsync(long serverId, CancellationToken ct)
+    {
+        var key = DescriptionSettingKey(serverId);
+        var value = await _context.GlobalSettings
+            .AsNoTracking()
+            .Where(s => s.Key == key)
+            .Select(s => s.Value)
+            .FirstOrDefaultAsync(ct);
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    private static void ApplyDescription(
+        CleanBuildArchiveAdminDto dto,
+        string? customDescription)
+    {
+        dto.DescriptionIsCustom = !string.IsNullOrWhiteSpace(customDescription);
+        dto.DescriptionHtml = dto.DescriptionIsCustom
+            ? customDescription!
+            : BuildDefaultDescriptionHtml(dto);
+    }
+
+    private static string BuildDefaultDescriptionHtml(CleanBuildArchiveAdminDto dto)
+    {
+        var buildName = FirstNonEmpty(dto.BuildName, dto.ServerName, "—");
+        var gameVersion = FirstNonEmpty(dto.GameVersion, "—");
+        var loader = string.Join(
+            " ",
+            new[] { dto.LoaderType, dto.LoaderVersion }
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Select(value => (value ?? string.Empty).Trim()));
+        if (loader.Length == 0)
+            loader = "—";
+        return
+            "<b>Чистая сборка для сторонних лаунчеров:</b>\n" +
+            $"Название сборки: {EscapeDescriptionText(buildName)}\n" +
+            $"Версия игры: {EscapeDescriptionText(gameVersion)}\n" +
+            $"Версия загрузчика: {EscapeDescriptionText(loader)}";
+    }
+
+    private static string FirstNonEmpty(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? string.Empty;
+
+    private static string EscapeDescriptionText(string value) =>
+        value.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 
     private async Task<HashSet<long>> LoadDistributionDisabledServersAsync(CancellationToken ct)
     {

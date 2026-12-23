@@ -179,7 +179,13 @@ public class ClientDownloadService
                         DownloadUrl = directUrl,
                         FileName = archive.FileName,
                         SizeBytes = archive.SizeBytes,
-                        Sha256 = archive.Sha256
+                        Sha256 = archive.Sha256,
+                        DescriptionHtml = archive.DescriptionHtml,
+                        ServerName = archive.ServerName,
+                        BuildName = archive.BuildName,
+                        GameVersion = archive.GameVersion,
+                        LoaderType = archive.LoaderType,
+                        LoaderVersion = archive.LoaderVersion
                     });
                 }
 
@@ -188,7 +194,7 @@ public class ClientDownloadService
                     catalog.Platforms.Add(new ClientDownloadPlatformDto
                     {
                         Platform = ClientDownloadDefaults.CleanBuildPlatform,
-                        Notes = "Чистые сборки клиента UnderMine для запуска без лаунчера. Выберите свой сервер и распакуйте архив в отдельную папку.",
+                        Notes = "Чистые сборки для сторонних лаунчеров.",
                         Artifacts = artifacts
                     });
                 }

@@ -146,7 +146,8 @@ func TestDownloadCommandShowsOnlyEnabledPlatforms(t *testing.T) {
 	handler.Download(context.Background(), nil, updateWithText("/download"))
 
 	message := lastSent(t, messenger)
-	if !strings.Contains(message.text, "Скачать клиент UnderMine") {
+	if !strings.Contains(message.text, "Скачать клиент") ||
+		strings.Contains(message.text, "UnderMine") {
 		t.Fatalf("unexpected menu text: %s", message.text)
 	}
 	if !hasCallbackButton(message.keyboard, "Windows", "dl:os:windows") ||
@@ -207,21 +208,32 @@ func TestDownloadCleanBuildArchivesMenuAndCard(t *testing.T) {
 	catalog := sampleDownloadsCatalog()
 	catalog.Platforms = append(catalog.Platforms, api.DownloadPlatform{
 		Platform: "clean_build",
-		Notes:    "Выберите <свой> сервер и распакуйте архив.",
+		Notes:    "Не должна показываться вместо описания сборки.",
 		Artifacts: []api.DownloadArtifact{
 			{
-				Variant:     "clean_archive",
-				Title:       "UnderMine Create(dev-server)",
-				Version:     "Fast MC",
-				DownloadURL: "https://cdn.test/downloads/clean-builds/build-1/3/server.zip",
-				FileName:    stringPtr("undermine-3-undermine-create.zip"),
-				SizeBytes:   int64Ptr(2 * 1024 * 1024 * 1024),
+				Variant:         "clean_archive",
+				Title:           "Create(dev-server)",
+				Version:         "Fast MC",
+				DownloadURL:     "https://cdn.test/downloads/clean-builds/build-1/3/server.zip",
+				FileName:        stringPtr("clean-3-create.zip"),
+				SizeBytes:       int64Ptr(2 * 1024 * 1024 * 1024),
+				DescriptionHTML: "<b>Чистая сборка для сторонних лаунчеров:</b>\nНазвание сборки: Fast MC\nВерсия игры: 1.21.1\nВерсия загрузчика: neoforge 21.1.1\nСервер: &lt;dev&gt;",
+				ServerName:      "Create(dev-server)",
+				BuildName:       "Fast MC",
+				GameVersion:     "1.21.1",
+				LoaderType:      "neoforge",
+				LoaderVersion:   "21.1.1",
 			},
 			{
-				Variant:     "clean_archive",
-				Title:       "Server <B>",
-				Version:     "Fast MC",
-				DownloadURL: "https://cdn.test/downloads/clean-builds/build-2/4/server-b.zip",
+				Variant:       "clean_archive",
+				Title:         "Server B",
+				Version:       "Other Build",
+				DownloadURL:   "https://cdn.test/downloads/clean-builds/build-2/4/server-b.zip",
+				ServerName:    "Server B",
+				BuildName:     "Other Build",
+				GameVersion:   "1.20.1",
+				LoaderType:    "fabric",
+				LoaderVersion: "0.16.0",
 			},
 		},
 	})
@@ -233,42 +245,67 @@ func TestDownloadCleanBuildArchivesMenuAndCard(t *testing.T) {
 		t.Fatalf("missing clean build platform button: %+v", menu.keyboard)
 	}
 
-	result := handler.HandleDownloadCallback(context.Background(), 123, "os", "clean_build")
-	if result.Result != "success" {
-		t.Fatalf("result = %q", result.Result)
+	chooser := handler.HandleDownloadCallback(context.Background(), 123, "os", "clean_build")
+	if chooser.Result != "success" {
+		t.Fatalf("chooser result = %q", chooser.Result)
 	}
+	if !strings.Contains(chooser.Text, "Чистые сборки серверов") ||
+		!strings.Contains(chooser.Text, "Выберите сервер:") ||
+		strings.Contains(chooser.Text, "UnderMine") {
+		t.Fatalf("unexpected clean build chooser text: %s", chooser.Text)
+	}
+	if !hasCallbackButton(chooser.Keyboard, "Create(dev-server)", "dl:cb:0") ||
+		!hasCallbackButton(chooser.Keyboard, "Server B", "dl:cb:1") ||
+		!hasCallbackButton(chooser.Keyboard, "← Назад", "dl:open") {
+		t.Fatalf("unexpected clean build chooser keyboard: %+v", chooser.Keyboard)
+	}
+	if len(chooser.Keyboard.InlineKeyboard) != 3 {
+		t.Fatalf("chooser rows = %d, want server buttons separated per row", len(chooser.Keyboard.InlineKeyboard))
+	}
+
+	first := handler.HandleDownloadCallback(context.Background(), 123, "cb", "0")
+	if first.Result != "success" {
+		t.Fatalf("first detail result = %q", first.Result)
+	}
+	if first.Text != catalog.Platforms[len(catalog.Platforms)-1].Artifacts[0].DescriptionHTML {
+		t.Fatalf("first detail text = %q, want custom description html", first.Text)
+	}
+	if !hasURLButton(
+		first.Keyboard,
+		"Скачать сборку",
+		"https://cdn.test/downloads/clean-builds/build-1/3/server.zip") {
+		t.Fatalf("missing first download URL button: %+v", first.Keyboard)
+	}
+	if !hasCallbackButton(first.Keyboard, "← Выбрать сервер", "dl:os:clean_build") {
+		t.Fatalf("missing server list back button: %+v", first.Keyboard)
+	}
+
+	second := handler.HandleDownloadCallback(context.Background(), 123, "cb", "1")
 	for _, want := range []string{
-		"Чистые сборки UnderMine (запуск без лаунчера)",
-		"Доступные варианты:",
-		"UnderMine Create(dev-server)",
-		"Server &lt;B&gt;",
-		"Fast MC",
-		"(2 ГБ)",
-		"Выберите &lt;свой&gt; сервер",
+		"Чистая сборка для сторонних лаунчеров:",
+		"Название сборки: Other Build",
+		"Версия игры: 1.20.1",
+		"Версия загрузчика: fabric 0.16.0",
 	} {
-		if !strings.Contains(result.Text, want) {
-			t.Fatalf("clean build card does not contain %q: %s", want, result.Text)
+		if !strings.Contains(second.Text, want) {
+			t.Fatalf("second detail text missing %q: %s", want, second.Text)
 		}
 	}
-	if strings.Contains(result.Text, "Server <B>") || strings.Contains(result.Text, "<свой>") {
-		t.Fatalf("clean build card was not escaped: %s", result.Text)
+	if strings.Contains(second.Text, "UnderMine") {
+		t.Fatalf("second detail text must not contain UnderMine: %s", second.Text)
 	}
 	if !hasURLButton(
-		result.Keyboard,
-		"UnderMine Create(dev-server)",
-		"https://cdn.test/downloads/clean-builds/build-1/3/server.zip") {
-		t.Fatalf("missing first server URL button: %+v", result.Keyboard)
-	}
-	if !hasURLButton(
-		result.Keyboard,
-		"Server <B>",
+		second.Keyboard,
+		"Скачать сборку",
 		"https://cdn.test/downloads/clean-builds/build-2/4/server-b.zip") {
-		t.Fatalf("missing second server URL button: %+v", result.Keyboard)
+		t.Fatalf("missing second download URL button: %+v", second.Keyboard)
 	}
-	if !hasCallbackButton(result.Keyboard, downloadBackLabel, "dl:open") {
-		t.Fatalf("missing back button: %+v", result.Keyboard)
+	if !hasCallbackButton(second.Keyboard, "← Выбрать сервер", "dl:os:clean_build") {
+		t.Fatalf("missing server list back button: %+v", second.Keyboard)
 	}
-	if len(observer.views) != 2 || observer.views[0] != "menu" || observer.views[1] != "clean_build" {
+	if len(observer.views) != 4 || observer.views[0] != "menu" ||
+		observer.views[1] != "clean_build" || observer.views[2] != "clean_build" ||
+		observer.views[3] != "clean_build" {
 		t.Fatalf("views = %+v", observer.views)
 	}
 
@@ -281,6 +318,57 @@ func TestDownloadCleanBuildArchivesMenuAndCard(t *testing.T) {
 	}
 	if hasCallbackButton(stale.Keyboard, "Чистые сборки серверов", "dl:os:clean_build") {
 		t.Fatalf("hidden clean build platform must not be offered: %+v", stale.Keyboard)
+	}
+}
+
+func TestDownloadCleanBuildSingleArchiveOpensDetailDirectly(t *testing.T) {
+	t.Parallel()
+
+	handler, apiClient, _, observer := newTestHandler()
+	catalog := sampleDownloadsCatalog()
+	catalog.Platforms = []api.DownloadPlatform{{
+		Platform: "clean_build",
+		Artifacts: []api.DownloadArtifact{{
+			Variant:         "clean_archive",
+			Title:           "Create(dev-server)",
+			Version:         "Fast MC",
+			DownloadURL:     "https://cdn.test/downloads/clean-builds/build-1/3/server.zip",
+			DescriptionHTML: "<b>Чистая сборка для сторонних лаунчеров:</b>\nНазвание сборки: Fast MC",
+			ServerName:      "Create(dev-server)",
+			BuildName:       "Fast MC",
+			GameVersion:     "1.21.1",
+			LoaderType:      "neoforge",
+			LoaderVersion:   "21.1.1",
+		}},
+	}}
+	apiClient.downloads = catalog
+
+	result := handler.HandleDownloadCallback(context.Background(), 123, "os", "clean_build")
+	if result.Result != "success" {
+		t.Fatalf("result = %q", result.Result)
+	}
+	if result.Text != catalog.Platforms[0].Artifacts[0].DescriptionHTML {
+		t.Fatalf("detail text = %q", result.Text)
+	}
+	if !hasURLButton(
+		result.Keyboard,
+		"Скачать сборку",
+		"https://cdn.test/downloads/clean-builds/build-1/3/server.zip") {
+		t.Fatalf("missing download button: %+v", result.Keyboard)
+	}
+	if !hasCallbackButton(result.Keyboard, "← Назад", "dl:open") {
+		t.Fatalf("missing back button: %+v", result.Keyboard)
+	}
+	if hasCallbackButton(result.Keyboard, "← Выбрать сервер", "dl:os:clean_build") {
+		t.Fatalf("single archive must not show server chooser back button: %+v", result.Keyboard)
+	}
+	if len(observer.views) != 1 || observer.views[0] != "clean_build" {
+		t.Fatalf("views = %+v", observer.views)
+	}
+
+	stale := handler.HandleDownloadCallback(context.Background(), 123, "cb", "5")
+	if stale.Result != "user_error" || stale.AnswerText == "" {
+		t.Fatalf("stale clean build index result = %+v", stale)
 	}
 }
 
@@ -353,7 +441,7 @@ func TestDownloadPlatformCardsEscapingAndButtons(t *testing.T) {
 			t.Fatalf("result = %q", result.Result)
 		}
 		for _, want := range []string{
-			"UnderMine Launcher — Windows (x64)",
+			"Лаунчер — Windows (x64)",
 			"Версия: v1.2.2",
 			"Скачать &lt;Setup.exe&gt;",
 			"Если SmartScreen &lt;предупреждает&gt;, нажмите «Подробнее».",
@@ -441,7 +529,7 @@ func TestDownloadPlatformCardsEscapingAndButtons(t *testing.T) {
 
 		manual := handler.HandleDownloadCallback(context.Background(), 123, "os", "manual")
 		for _, want := range []string{
-			"Чистая сборка UnderMine",
+			"Чистая сборка (самостоятельная установка)",
 			"Сборка: 1.21.1-neoforge",
 			"undermine.mrpack",
 			"Размер: 240 МБ",

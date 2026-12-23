@@ -115,6 +115,7 @@ public class CleanBuildArchivesController : ControllerBase
         SizeBytes = archive.SizeBytes,
         Sha256 = archive.Sha256,
         FileCount = archive.FileCount,
+        DescriptionHtml = archive.DescriptionHtml,
         DownloadUrl = archive.DownloadUrl == null
             ? null
             : BuildAbsoluteDownloadUrl(archive.ServerId)
