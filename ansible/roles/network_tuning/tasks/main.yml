@@ -1,0 +1,76 @@
+---
+- name: Ensure BBR and fq modules load at boot
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/undermine-network-tuning.conf
+    content: |
+      tcp_bbr
+      sch_fq
+    mode: '0644'
+    owner: root
+    group: root
+
+- name: Load TCP BBR congestion control module
+  community.general.modprobe:
+    name: tcp_bbr
+    state: present
+
+- name: Load fq qdisc module
+  community.general.modprobe:
+    name: sch_fq
+    state: present
+
+- name: Configure BBR congestion control and fq default qdisc
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/99-undermine-network-tuning.conf
+    content: |
+      net.core.default_qdisc = fq
+      net.ipv4.tcp_congestion_control = bbr
+    mode: '0644'
+    owner: root
+    group: root
+  register: network_tuning_sysctl_file
+
+- name: Apply BBR and fq sysctl settings now
+  ansible.builtin.command:
+    argv:
+      - sysctl
+      - -p
+      - /etc/sysctl.d/99-undermine-network-tuning.conf
+  when:
+    - network_tuning_sysctl_file.changed
+    - not ansible_check_mode
+  changed_when: true
+
+- name: Determine primary network interface
+  ansible.builtin.set_fact:
+    network_tuning_interface: "{{ ansible_facts.default_ipv4.interface | default('') }}"
+
+- name: Read current root qdisc
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/tc
+      - qdisc
+      - show
+      - dev
+      - "{{ network_tuning_interface }}"
+  register: network_tuning_current_qdisc
+  changed_when: false
+  when:
+    - network_tuning_interface | length > 0
+    - not ansible_check_mode
+
+- name: Apply fq qdisc to the primary network interface
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/tc
+      - qdisc
+      - replace
+      - dev
+      - "{{ network_tuning_interface }}"
+      - root
+      - fq
+  when:
+    - network_tuning_interface | length > 0
+    - not ansible_check_mode
+    - "'qdisc fq ' not in (network_tuning_current_qdisc.stdout | default(''))"
+  changed_when: true

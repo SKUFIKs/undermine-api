@@ -137,6 +137,12 @@ jobs:
           DEPLOY_GHCR_USERNAME: ${{ github.actor }}
           DEPLOY_GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Apply TCP BBR/fq tuning so high-latency downloads do not stall on
+          # CUBIC loss/reordering (staging host belongs to prod_standby).
+          ansible-playbook -i inventory.ini playbook.yml \
+            --tags network_tuning \
+            -l prod_standby
+
           # Keep the staging host's nginx vhost in sync with the repository template
           # (for example /downloads/ for clean build archives). The app-only deploy
           # below uses --tags staging, which does not apply the nginx role.

@@ -54,6 +54,13 @@
   roles:
     - garage
 
+- name: Tune TCP throughput for high-latency client links
+  hosts: all
+  become: true
+  tags: [network_tuning]
+  roles:
+    - network_tuning
+
 - name: Stop staging before activating the standby API
   hosts: prod_standby
   become: true
