@@ -80,6 +80,8 @@ public static class ClientDownloadDefaults
 {
     public const string EnabledSettingKey = "ClientDownloadsEnabled";
     public const string DisabledMessageSettingKey = "ClientDownloadsDisabledMessage";
+    public const string CleanBuildDownloadsEnabledSettingKey = "CleanBuildDownloadsEnabled";
+    public const string CleanBuildPlatform = "clean_build";
     public const string DefaultDisabledMessage =
         "Выдача клиента временно закрыта. Следите за новостями.";
     public const int MaxDisabledMessageLength = 500;

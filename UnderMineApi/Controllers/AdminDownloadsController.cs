@@ -57,7 +57,8 @@ public class AdminDownloadsController : ControllerBase
                 request.DisabledMessage ?? string.Empty,
                 Actor,
                 viaTelegram: false,
-                cancellationToken);
+                cleanBuildDownloadsEnabled: request.CleanBuildDownloadsEnabled,
+                ct: cancellationToken);
 
             _logger.LogInformation(
                 "Admin {Actor} updated client download settings (enabled={Enabled}).",

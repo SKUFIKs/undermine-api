@@ -69,7 +69,9 @@ public class ClientDownloadTests : IDisposable
     private ClientDownloadService CreateService(
         string environmentName = "Production",
         HttpMessageHandler? handler = null,
-        string actor = "admin")
+        string actor = "admin",
+        IAccessGateService? accessGate = null,
+        CleanBuildArchiveService? cleanBuilds = null)
     {
         _ = actor;
         return new ClientDownloadService(
@@ -79,7 +81,84 @@ public class ClientDownloadTests : IDisposable
             _audit,
             new StubHttpClientFactory(handler ?? new JsonHandler("[]")),
             new TestHostEnvironment(environmentName),
-            NullLogger<ClientDownloadService>.Instance);
+            NullLogger<ClientDownloadService>.Instance,
+            accessGate,
+            cleanBuilds);
+    }
+
+    private async Task<(CleanBuildArchiveService Service, string TempRoot)> SeedReadyCleanArchiveAsync(
+        string serverName = "UnderMine Create(dev-server)")
+    {
+        var tempRoot = Path.Combine(
+            Path.GetTempPath(),
+            "undermine-client-download-tests-" + Guid.NewGuid().ToString("N"));
+        var buildRoot = Path.Combine(tempRoot, "builds");
+        var buildId = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+        var modBytes = Encoding.UTF8.GetBytes("mod-bytes");
+        var modPath = Path.Combine(buildRoot, buildId, "mods", "mod.jar");
+        Directory.CreateDirectory(Path.GetDirectoryName(modPath)!);
+        await File.WriteAllBytesAsync(modPath, modBytes);
+
+        var build = new BuildInstance
+        {
+            Name = "Fast MC",
+            McVersion = "1.21.1",
+            LoaderType = "neoforge",
+            LoaderVersion = "21.1.1",
+            Status = "completed",
+            BuildId = buildId,
+            ManifestJson = "{}",
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+            CompletedAt = DateTime.UtcNow
+        };
+        _context.BuildInstances.Add(build);
+        await _context.SaveChangesAsync();
+
+        _context.BuildFiles.Add(new BuildFile
+        {
+            BuildInstanceId = build.Id,
+            Path = "mods/mod.jar",
+            Policy = SyncPolicy.ForceSync,
+            Sha256 = Convert.ToHexString(SHA256.HashData(modBytes)).ToLowerInvariant(),
+            Size = modBytes.LongLength,
+            S3Key = $"builds/{buildId}/mods/mod.jar"
+        });
+        var server = new ServerManifest
+        {
+            ServerName = serverName,
+            LoaderType = "neoforge",
+            AppVersion = "1.21.1",
+            IpAddress = "127.0.0.1",
+            IsActive = true,
+            BuildId = buildId
+        };
+        _context.ServerManifests.Add(server);
+        await _context.SaveChangesAsync();
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Build:RootPath"] = buildRoot,
+                ["S3:Bucket"] = "test-bucket",
+                ["S3:CdnBaseUrl"] = "https://cdn.test",
+                ["S3:Endpoint"] = "http://127.0.0.1:9000",
+                ["S3:AccessKey"] = "test",
+                ["S3:SecretKey"] = "test",
+                ["S3:UseSsl"] = "false"
+            })
+            .Build();
+        var service = new CleanBuildArchiveService(
+            _context,
+            new BuildLinkService(_context),
+            _s3,
+            config,
+            NullLogger<CleanBuildArchiveService>.Instance);
+
+        var generated = await service.GenerateAsync(server.Id);
+        Assert.Equal("ready", generated.Status);
+        Assert.NotNull(generated.DirectUrl);
+        return (service, tempRoot);
     }
 
     private static ClientDownloadArtifact Artifact(
@@ -178,6 +257,128 @@ public class ClientDownloadTests : IDisposable
         Assert.Equal("set_client_downloads", audit.Action);
         Assert.StartsWith("via=telegram;", audit.Details);
         Assert.DoesNotContain("Closed for update", audit.Details);
+    }
+
+    [Fact]
+    public async Task PublicCatalog_IncludesReadyCleanBuildArchives_AndHonorsCleanBuildsToggle()
+    {
+        var (cleanBuilds, tempRoot) = await SeedReadyCleanArchiveAsync();
+        try
+        {
+            _context.ClientDownloadArtifacts.Add(Artifact("windows", "setup_exe"));
+            _context.ServerManifests.Add(new ServerManifest
+            {
+                ServerName = "Server without build",
+                LoaderType = "neoforge",
+                AppVersion = "1.21.1",
+                IpAddress = "127.0.0.1",
+                IsActive = true,
+                BuildId = string.Empty
+            });
+            await _context.SaveChangesAsync();
+
+            var service = CreateService(cleanBuilds: cleanBuilds);
+            var initial = await service.UpdateSettingsAsync(true, "Maintenance", "admin", viaTelegram: false);
+            Assert.True(initial.CleanBuildDownloadsEnabled);
+            Assert.True(_cache.CleanBuildDownloadsEnabled);
+
+            var catalog = await service.GetPublicCatalogAsync();
+            Assert.Contains(catalog.Platforms, p => p.Platform == "windows");
+            var cleanPlatform = Assert.Single(catalog.Platforms, p => p.Platform == "clean_build");
+            var artifact = Assert.Single(cleanPlatform.Artifacts);
+            Assert.Equal("clean_archive", artifact.Variant);
+            Assert.Equal("UnderMine Create(dev-server)", artifact.Title);
+            Assert.Equal("Fast MC", artifact.Version);
+            Assert.StartsWith("https://cdn.test/downloads/clean-builds/", artifact.DownloadUrl);
+            Assert.EndsWith(".zip", artifact.FileName);
+            Assert.NotNull(artifact.SizeBytes);
+            Assert.NotNull(artifact.Sha256);
+
+            var disabled = await service.UpdateSettingsAsync(
+                true, "Maintenance", "admin", viaTelegram: false, cleanBuildDownloadsEnabled: false);
+            Assert.False(disabled.CleanBuildDownloadsEnabled);
+            Assert.False(_cache.CleanBuildDownloadsEnabled);
+            Assert.False((await service.GetAdminCatalogAsync()).CleanBuildDownloadsEnabled);
+            Assert.False((await service.GetTelegramAdminStatusAsync()).CleanBuildDownloadsEnabled);
+
+            var withoutClean = await service.GetPublicCatalogAsync();
+            Assert.Contains(withoutClean.Platforms, p => p.Platform == "windows");
+            Assert.DoesNotContain(withoutClean.Platforms, p => p.Platform == "clean_build");
+
+            var reenabled = await service.UpdateSettingsAsync(
+                true, "Maintenance", "admin", viaTelegram: false, cleanBuildDownloadsEnabled: true);
+            Assert.True(reenabled.CleanBuildDownloadsEnabled);
+            Assert.True((await service.GetAdminCatalogAsync()).CleanBuildDownloadsEnabled);
+            var enabledAgain = await service.GetPublicCatalogAsync();
+            Assert.Single(enabledAgain.Platforms, p => p.Platform == "clean_build");
+        }
+        finally
+        {
+            TryDeleteDirectory(tempRoot);
+        }
+    }
+
+    [Fact]
+    public async Task PublicCatalog_CleanBuildsUseDownloadBuildsScopeIndependentlyOfLauncherScope()
+    {
+        var (cleanBuilds, tempRoot) = await SeedReadyCleanArchiveAsync();
+        try
+        {
+            _context.ClientDownloadArtifacts.Add(Artifact("windows", "setup_exe"));
+            await _context.SaveChangesAsync();
+            await _cache.RefreshCacheAsync();
+
+            var accessGate = new AccessGateService(
+                _context,
+                _cache,
+                _audit,
+                NullLogger<AccessGateService>.Instance);
+            var service = CreateService(accessGate: accessGate, cleanBuilds: cleanBuilds);
+            await service.UpdateSettingsAsync(true, "Maintenance", "admin", viaTelegram: false);
+
+            await accessGate.UpdateSettingsAsync(new AccessGateSettingsUpdateDto
+            {
+                Enabled = true,
+                ProtectDownloads = true,
+                ProtectCleanArchives = true,
+                DefaultPermissions = new List<string> { UserPermissions.DownloadLauncher },
+                Message = "Gate closed"
+            }, "admin");
+            var launcherOnly = await service.GetPublicCatalogAsync(telegramId: 1234);
+            Assert.False(launcherOnly.AccessGateBlocked);
+            Assert.Contains(launcherOnly.Platforms, p => p.Platform == "windows");
+            Assert.DoesNotContain(launcherOnly.Platforms, p => p.Platform == "clean_build");
+
+            await accessGate.UpdateSettingsAsync(new AccessGateSettingsUpdateDto
+            {
+                Enabled = true,
+                ProtectDownloads = true,
+                ProtectCleanArchives = true,
+                DefaultPermissions = new List<string> { UserPermissions.DownloadBuilds },
+                Message = "Gate closed"
+            }, "admin");
+            var cleanBuildsOnly = await service.GetPublicCatalogAsync(telegramId: 1234);
+            Assert.False(cleanBuildsOnly.AccessGateBlocked);
+            Assert.DoesNotContain(cleanBuildsOnly.Platforms, p => p.Platform == "windows");
+            var cleanPlatform = Assert.Single(cleanBuildsOnly.Platforms, p => p.Platform == "clean_build");
+            Assert.Single(cleanPlatform.Artifacts);
+
+            await accessGate.UpdateSettingsAsync(new AccessGateSettingsUpdateDto
+            {
+                Enabled = true,
+                ProtectDownloads = true,
+                ProtectCleanArchives = true,
+                DefaultPermissions = new List<string>(),
+                Message = "Gate closed"
+            }, "admin");
+            var denied = await service.GetPublicCatalogAsync(telegramId: 1234);
+            Assert.True(denied.AccessGateBlocked);
+            Assert.Empty(denied.Platforms);
+        }
+        finally
+        {
+            TryDeleteDirectory(tempRoot);
+        }
     }
 
     [Fact]
@@ -658,6 +859,19 @@ public class ClientDownloadTests : IDisposable
         Assert.Equal(code, payload.GetProperty("error").GetString());
     }
 
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch
+        {
+            // Best-effort cleanup for temp test assets.
+        }
+    }
+
     private sealed class FakeS3Storage : S3StorageService
     {
         public FakeS3Storage()
@@ -678,6 +892,7 @@ public class ClientDownloadTests : IDisposable
 
         public List<string> UploadedKeys { get; } = new();
         public List<string> RemovedKeys { get; } = new();
+        public Dictionary<string, S3ObjectMetadata> Metadata { get; } = new(StringComparer.Ordinal);
         public Exception? UploadError { get; set; }
         public Func<string, Task>? OnUpload { get; set; }
         public Func<string, Task>? OnRemove { get; set; }
@@ -694,8 +909,25 @@ public class ClientDownloadTests : IDisposable
             if (OnUpload != null)
                 await OnUpload(s3Key);
 
+            Metadata[s3Key] = new S3ObjectMetadata(new FileInfo(localPath).Length, sha256);
             UploadedKeys.Add(s3Key);
             return (s3Key, true);
+        }
+
+        public override Task<S3ObjectMetadata?> GetObjectMetadataAsync(
+            string s3Key,
+            CancellationToken ct = default) =>
+            Task.FromResult(Metadata.TryGetValue(s3Key, out var metadata) ? metadata : null);
+
+        public override Task<IReadOnlyList<string>> ListObjectKeysAsync(
+            string prefix,
+            CancellationToken ct = default)
+        {
+            IReadOnlyList<string> keys = Metadata.Keys
+                .Where(key => key.StartsWith(prefix, StringComparison.Ordinal))
+                .OrderBy(key => key, StringComparer.Ordinal)
+                .ToList();
+            return Task.FromResult(keys);
         }
 
         public override string GetPublicUrl(string s3Key) => $"https://cdn.test/{s3Key}";
@@ -705,12 +937,17 @@ public class ClientDownloadTests : IDisposable
             if (OnRemove != null)
                 await OnRemove(s3Key);
 
+            Metadata.Remove(s3Key);
             RemovedKeys.Add(s3Key);
         }
 
         public override Task DeleteObjectsAsync(IEnumerable<string> s3Keys, CancellationToken ct = default)
         {
-            RemovedKeys.AddRange(s3Keys);
+            foreach (var s3Key in s3Keys)
+            {
+                Metadata.Remove(s3Key);
+                RemovedKeys.Add(s3Key);
+            }
             return Task.CompletedTask;
         }
     }

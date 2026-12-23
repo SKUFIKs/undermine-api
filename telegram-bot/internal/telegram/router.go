@@ -63,7 +63,7 @@ func (r CallbackRoute) MetricLabels() (string, string) {
 		}
 		if r.Action == "os" {
 			switch r.Arg {
-			case "windows", "macos", "macos_arm64", "macos_x64", "linux", "manual":
+			case "windows", "macos", "macos_arm64", "macos_x64", "linux", "manual", "clean_build":
 				return "dl", r.Arg
 			}
 		}
@@ -285,7 +285,7 @@ func newCallbackRouter(
 		return handler.HandleDownloadCallback(ctx, userID, "open", "")
 	})
 
-	for _, platform := range []string{"windows", "macos", "macos_arm64", "macos_x64", "linux", "manual"} {
+	for _, platform := range []string{"windows", "macos", "macos_arm64", "macos_x64", "linux", "manual", "clean_build"} {
 		platform := platform
 		router.register(
 			"dl:os:"+platform,

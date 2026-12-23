@@ -108,6 +108,7 @@ func TestParseCallbackRoute(t *testing.T) {
 		{"dl:open", "dl", "open", "", "dl", "open"},
 		{"dl:os:windows", "dl", "os", "windows", "dl", "windows"},
 		{"dl:os:macos_arm64", "dl", "os", "macos_arm64", "dl", "macos_arm64"},
+		{"dl:os:clean_build", "dl", "os", "clean_build", "dl", "clean_build"},
 		{"adm:dl:view", "adm", "dl", "view", "adm", "view"},
 		{"adm:dl:ask:on", "adm", "dl", "ask:on", "adm", "ask_on"},
 		{"adm:dl:set:off", "adm", "dl", "set:off", "adm", "set_off"},
@@ -402,6 +403,20 @@ func TestCallbackRouterRegistersSettingsRoutes(t *testing.T) {
 	}
 	if _, ok := router.routes["notify:stub"]; ok {
 		t.Fatal("notify:stub must not be registered anymore")
+	}
+}
+
+func TestCleanBuildDownloadCallbackRouteIsRegistered(t *testing.T) {
+	t.Parallel()
+
+	handler := handlers.New(nil, nil, discardLogger(), nil)
+	router := newCallbackRouter(handler, &fakeCallbackMessenger{}, metrics.New(), discardLogger(), nil)
+	entry, ok := router.routes["dl:os:clean_build"]
+	if !ok {
+		t.Fatal("clean build download callback route is not registered")
+	}
+	if entry.module != "dl" || entry.action != "clean_build" {
+		t.Fatalf("route labels = %q/%q", entry.module, entry.action)
 	}
 }
 

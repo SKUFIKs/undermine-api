@@ -200,6 +200,90 @@ func TestDownloadCommandMenuHidesDisabledOperatingSystems(t *testing.T) {
 	}
 }
 
+func TestDownloadCleanBuildArchivesMenuAndCard(t *testing.T) {
+	t.Parallel()
+
+	handler, apiClient, messenger, observer := newTestHandler()
+	catalog := sampleDownloadsCatalog()
+	catalog.Platforms = append(catalog.Platforms, api.DownloadPlatform{
+		Platform: "clean_build",
+		Notes:    "Выберите <свой> сервер и распакуйте архив.",
+		Artifacts: []api.DownloadArtifact{
+			{
+				Variant:     "clean_archive",
+				Title:       "UnderMine Create(dev-server)",
+				Version:     "Fast MC",
+				DownloadURL: "https://cdn.test/downloads/clean-builds/build-1/3/server.zip",
+				FileName:    stringPtr("undermine-3-undermine-create.zip"),
+				SizeBytes:   int64Ptr(2 * 1024 * 1024 * 1024),
+			},
+			{
+				Variant:     "clean_archive",
+				Title:       "Server <B>",
+				Version:     "Fast MC",
+				DownloadURL: "https://cdn.test/downloads/clean-builds/build-2/4/server-b.zip",
+			},
+		},
+	})
+	apiClient.downloads = catalog
+
+	handler.Download(context.Background(), nil, updateWithText("/download"))
+	menu := lastSent(t, messenger)
+	if !hasCallbackButton(menu.keyboard, "Чистые сборки серверов", "dl:os:clean_build") {
+		t.Fatalf("missing clean build platform button: %+v", menu.keyboard)
+	}
+
+	result := handler.HandleDownloadCallback(context.Background(), 123, "os", "clean_build")
+	if result.Result != "success" {
+		t.Fatalf("result = %q", result.Result)
+	}
+	for _, want := range []string{
+		"Чистые сборки UnderMine (запуск без лаунчера)",
+		"Доступные варианты:",
+		"UnderMine Create(dev-server)",
+		"Server &lt;B&gt;",
+		"Fast MC",
+		"(2 ГБ)",
+		"Выберите &lt;свой&gt; сервер",
+	} {
+		if !strings.Contains(result.Text, want) {
+			t.Fatalf("clean build card does not contain %q: %s", want, result.Text)
+		}
+	}
+	if strings.Contains(result.Text, "Server <B>") || strings.Contains(result.Text, "<свой>") {
+		t.Fatalf("clean build card was not escaped: %s", result.Text)
+	}
+	if !hasURLButton(
+		result.Keyboard,
+		"UnderMine Create(dev-server)",
+		"https://cdn.test/downloads/clean-builds/build-1/3/server.zip") {
+		t.Fatalf("missing first server URL button: %+v", result.Keyboard)
+	}
+	if !hasURLButton(
+		result.Keyboard,
+		"Server <B>",
+		"https://cdn.test/downloads/clean-builds/build-2/4/server-b.zip") {
+		t.Fatalf("missing second server URL button: %+v", result.Keyboard)
+	}
+	if !hasCallbackButton(result.Keyboard, downloadBackLabel, "dl:open") {
+		t.Fatalf("missing back button: %+v", result.Keyboard)
+	}
+	if len(observer.views) != 2 || observer.views[0] != "menu" || observer.views[1] != "clean_build" {
+		t.Fatalf("views = %+v", observer.views)
+	}
+
+	// Disabled or not yet generated clean archives arrive as an absent platform; the
+	// stale callback must fall back to the menu with a user-facing message.
+	apiClient.downloads = sampleDownloadsCatalog()
+	stale := handler.HandleDownloadCallback(context.Background(), 123, "os", "clean_build")
+	if stale.Result != "user_error" || stale.AnswerText == "" {
+		t.Fatalf("stale clean build result = %+v", stale)
+	}
+	if hasCallbackButton(stale.Keyboard, "Чистые сборки серверов", "dl:os:clean_build") {
+		t.Fatalf("hidden clean build platform must not be offered: %+v", stale.Keyboard)
+	}
+}
+
 func TestDownloadDisabledAndEmptyScreens(t *testing.T) {
 	t.Parallel()
 
