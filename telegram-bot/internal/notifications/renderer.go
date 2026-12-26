@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -383,8 +382,7 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 		if data.ThreadID != nil && *data.ThreadID > 0 {
 			message.ThreadID = *data.ThreadID
 		}
-		if slug := strings.TrimSpace(data.CampaignSlug); slug != "" && r.botUsername != "" {
-			startPayload := url.QueryEscape("apply_" + slug)
+		if startPayload := campaignStartPayload(data.CampaignID, data.CampaignSlug); startPayload != "" && r.botUsername != "" {
 			message.ReplyMarkup = &models.InlineKeyboardMarkup{
 				InlineKeyboard: [][]models.InlineKeyboardButton{{
 					{
@@ -398,6 +396,29 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 	}
 
 	return RenderedMessage{}, ErrUnknownEventType
+}
+
+// maxTelegramStartPayloadLen is the Telegram deep-link start parameter limit.
+const maxTelegramStartPayloadLen = 64
+
+// campaignStartPayload builds a short, Telegram-safe deep-link payload. Campaign IDs keep
+// the payload compact even for long slugs; legacy slug payloads are kept only when they fit.
+func campaignStartPayload(campaignID int64, slug string) string {
+	if campaignID > 0 {
+		return "apply_" + strconv.FormatInt(campaignID, 10)
+	}
+	slug = strings.TrimSpace(slug)
+	if slug == "" || len("apply_")+len(slug) > maxTelegramStartPayloadLen {
+		return ""
+	}
+	for _, r := range slug {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '-' {
+			continue
+		}
+		return ""
+	}
+	return "apply_" + slug
 }
 
 func safeMessage(text string) string {
