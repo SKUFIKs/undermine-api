@@ -387,7 +387,7 @@ func TestWithdrawAskAndConfirm(t *testing.T) {
 	}
 }
 
-func TestStartApplyDeepLinkOpensCampaignCard(t *testing.T) {
+func TestStartApplyDeepLinkStartsFlow(t *testing.T) {
 	t.Parallel()
 
 	handler, apiClient, messenger, _ := newTestHandler()
@@ -403,13 +403,24 @@ func TestStartApplyDeepLinkOpensCampaignCard(t *testing.T) {
 
 	handler.Start(context.Background(), nil, updateWithText("/start apply_beta"))
 	message := lastSent(t, messenger)
-	if !strings.Contains(message.text, "Beta") ||
-		!hasCallbackButton(message.keyboard, "Подать заявку", "app:start:7") {
-		t.Fatalf("unexpected deep-link card: %+v", message)
+	if !strings.Contains(message.text, "Вопрос 1 из 5") ||
+		!strings.Contains(message.text, "Расскажите о себе") {
+		t.Fatalf("unexpected deep-link flow screen: %+v", message)
 	}
 	if apiClient.lastCampaignDetailID != 7 || apiClient.lastCampaignDetailUser != 123 {
 		t.Fatalf("campaign details call = id:%d user:%d",
 			apiClient.lastCampaignDetailID, apiClient.lastCampaignDetailUser)
+	}
+
+	messenger.messages = nil
+	apiClient.campaignDetails = map[int64]*api.TelegramApplicationCampaignResponse{
+		7: campaign,
+	}
+	handler.Start(context.Background(), nil, updateWithText("/start apply_7"))
+	numeric := lastSent(t, messenger)
+	if !strings.Contains(numeric.text, "Вопрос 1 из 5") ||
+		!strings.Contains(numeric.text, "Расскажите о себе") {
+		t.Fatalf("unexpected numeric deep-link flow screen: %+v", numeric)
 	}
 
 	messenger.messages = nil

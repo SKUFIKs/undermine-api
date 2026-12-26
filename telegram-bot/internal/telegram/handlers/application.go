@@ -80,16 +80,21 @@ func (h *Handler) applicationEntryButtons(
 	return buttons
 }
 
-// startApplyDeepLinkResult opens the campaign card for /start apply_<slug>. Closed or unknown
-// slugs get a concise message and a button back to the campaign list.
+// startApplyDeepLinkResult starts the application/survey flow for /start apply_<campaignID>
+// (or legacy /start apply_<slug>). Closed or unknown campaigns get a concise message and a
+// button back to the campaign list.
 func (h *Handler) startApplyDeepLinkResult(ctx context.Context, userID int64, payload string) CallbackResult {
-	slug := strings.TrimSpace(strings.TrimPrefix(payload, "apply_"))
-	if slug == "" || len(slug) > 80 {
+	reference := strings.TrimSpace(strings.TrimPrefix(payload, "apply_"))
+	if reference == "" || len(reference) > 80 {
 		return CallbackResult{
 			Text:     "Ссылка на набор недействительна.",
 			Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
 			Result:   "user_error",
 		}
+	}
+	targetID, byID := int64(0), false
+	if id, err := strconv.ParseInt(reference, 10, 64); err == nil && id > 0 {
+		targetID, byID = id, true
 	}
 	campaigns, err := h.api.GetOpenCampaigns(ctx, userID)
 	if err != nil {
@@ -98,7 +103,12 @@ func (h *Handler) startApplyDeepLinkResult(ctx context.Context, userID int64, pa
 	var target *api.TelegramOpenCampaign
 	if campaigns != nil {
 		for index := range campaigns.Campaigns {
-			if strings.EqualFold(strings.TrimSpace(campaigns.Campaigns[index].Slug), slug) {
+			candidate := &campaigns.Campaigns[index]
+			if byID && candidate.ID == targetID {
+				target = candidate
+				break
+			}
+			if !byID && strings.EqualFold(strings.TrimSpace(candidate.Slug), reference) {
 				target = &campaigns.Campaigns[index]
 				break
 			}
@@ -125,15 +135,7 @@ func (h *Handler) startApplyDeepLinkResult(ctx context.Context, userID int64, pa
 	if h.applicationSubmitting(userID) {
 		return CallbackResult{Text: applicationSubmitting, Result: "user_error"}
 	}
-	h.clearSupportAdminAndApplicationFSMs(userID)
-	details, err := h.api.GetCampaignDetails(ctx, target.ID, userID)
-	if err != nil {
-		return h.applicationFetchError(ctx, err)
-	}
-	if details == nil {
-		return CallbackResult{Text: temporaryMessage, Result: "api_error"}
-	}
-	return h.applicationCampaignCard(ctx, userID, details)
+	return h.startApplicationFlow(ctx, userID, target.ID)
 }
 
 // Apply handles the private /apply command.

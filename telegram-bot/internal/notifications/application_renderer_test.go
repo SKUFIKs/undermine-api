@@ -224,7 +224,7 @@ func TestCampaignAnnouncedRendererRendersThreadAndApplyButton(t *testing.T) {
 	}
 	button := rendered.ReplyMarkup.InlineKeyboard[0][0]
 	if button.Text != "Подать заявку" ||
-		button.URL != "https://t.me/UnderMineBot?start=apply_beta-wave" {
+		button.URL != "https://t.me/UnderMineBot?start=apply_7" {
 		t.Fatalf("apply button = %+v", button)
 	}
 }
@@ -263,8 +263,47 @@ func TestCampaignAnnouncedRendererUsesSurveyTitleAndButton(t *testing.T) {
 	}
 	if rendered.ReplyMarkup == nil ||
 		rendered.ReplyMarkup.InlineKeyboard[0][0].Text != "Пройти опрос" ||
-		rendered.ReplyMarkup.InlineKeyboard[0][0].URL != "https://t.me/UnderMineBot?start=apply_survey-season" {
+		rendered.ReplyMarkup.InlineKeyboard[0][0].URL != "https://t.me/UnderMineBot?start=apply_9" {
 		t.Fatalf("survey announcement keyboard = %+v", rendered.ReplyMarkup)
+	}
+}
+
+func TestCampaignAnnouncedRendererKeepsDeepLinkPayloadWithinTelegramLimit(t *testing.T) {
+	t.Parallel()
+
+	longSlug := "podacha-zayavki-na-zakrytoe-testirovanie-sleduyuschego-sezona"
+	rendered, err := NewHTMLRenderer(nil, "undermine_bot").Render(
+		"application.campaign_announced",
+		json.RawMessage(`{
+			"campaignId":1,"campaignSlug":"`+longSlug+`","campaignTitle":"Набор",
+			"campaignKind":"survey","messageText":"Открыт опрос"
+		}`),
+	)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	button := rendered.ReplyMarkup.InlineKeyboard[0][0]
+	const urlPrefix = "https://t.me/undermine_bot?start="
+	if !strings.HasPrefix(button.URL, urlPrefix) {
+		t.Fatalf("button URL = %q", button.URL)
+	}
+	payload := strings.TrimPrefix(button.URL, urlPrefix)
+	if payload != "apply_1" || len(payload) > 64 {
+		t.Fatalf("deep-link payload = %q", payload)
+	}
+}
+
+func TestCampaignStartPayloadFallback(t *testing.T) {
+	t.Parallel()
+
+	if got := campaignStartPayload(0, "beta-wave"); got != "apply_beta-wave" {
+		t.Fatalf("short slug payload = %q", got)
+	}
+	if got := campaignStartPayload(0, strings.Repeat("a", 59)); got != "" {
+		t.Fatalf("oversized slug payload = %q", got)
+	}
+	if got := campaignStartPayload(0, "плохой"); got != "" {
+		t.Fatalf("non-ascii slug payload = %q", got)
 	}
 }
 
