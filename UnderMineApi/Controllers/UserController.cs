@@ -24,17 +24,20 @@ namespace UnderMineApi.Controllers
         private readonly ILogger<UserController> _logger;
         private readonly IUserService _userService;
         private readonly ITelegramVerificationService _telegram;
+        private readonly PlayerStatsService _playerStats;
 
         public UserController(
             AppDbContext context,
             ILogger<UserController> logger,
             IUserService userService,
-            ITelegramVerificationService telegram)
+            ITelegramVerificationService telegram,
+            PlayerStatsService playerStats)
         {
             _context = context;
             _logger = logger;
             _userService = userService;
             _telegram = telegram;
+            _playerStats = playerStats;
         }
 
         private string? GetUsername() => User.FindFirstValue(ClaimTypes.Name);
@@ -194,17 +197,41 @@ namespace UnderMineApi.Controllers
 
                     // Bans are enforced earlier by AccountBanMiddleware, so a banned account can
                     // never reach this action.
+                    var serverStats = await _playerStats.GetProfileAsync(
+                        dbUser.Uuid,
+                        HttpContext?.RequestAborted ?? CancellationToken.None);
+
+                    var legacyPlayTime = dbUser.Stats?.PlayTime ?? 0;
+                    var legacyMurders = dbUser.Stats?.Murders ?? 0;
+                    var legacyDeaths = dbUser.Stats?.Deaths ?? 0;
+
+                    var statistics = new UserProfileStatisticsDto
+                    {
+                        PlayTime = serverStats.HasServerStats
+                            ? serverStats.PlayTimeSeconds / 60
+                            : legacyPlayTime,
+                        Murders = serverStats.HasServerStats
+                            ? serverStats.MobKills + serverStats.PlayerKills
+                            : legacyMurders,
+                        Deaths = serverStats.HasServerStats
+                            ? serverStats.Deaths
+                            : legacyDeaths,
+                        PlayTimeSeconds = serverStats.PlayTimeSeconds,
+                        DistanceMeters = serverStats.DistanceMeters,
+                        MobKills = serverStats.MobKills,
+                        PlayerKills = serverStats.PlayerKills,
+                        DamageDealt = serverStats.DamageDealt,
+                        DamageTaken = serverStats.DamageTaken,
+                        HasServerStats = serverStats.HasServerStats,
+                        UpdatedAt = serverStats.UpdatedAt
+                    };
+
                     var response = new
                     {
                         dbUser.RealName,
                         dbUser.Uuid,
                         dbUser.Role,
-                        Statistics = new
-                        {
-                            dbUser.Stats.PlayTime,
-                            dbUser.Stats.Murders,
-                            dbUser.Stats.Deaths
-                        }
+                        Statistics = statistics
                     };
 
                     _logger.LogInformation(
