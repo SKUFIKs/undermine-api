@@ -1775,6 +1775,67 @@ namespace UnderMineApi.Migrations
                     b.ToTable("server_metric_samples", (string)null);
                 });
 
+            modelBuilder.Entity("UnderMineApi.Models.ServerPlayerStat", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("PlayerName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("player_name");
+
+                    b.Property<string>("PlayerUuid")
+                        .IsRequired()
+                        .HasMaxLength(36)
+                        .HasColumnType("character varying(36)")
+                        .HasColumnName("player_uuid");
+
+                    b.Property<long>("ReceivedAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("received_at");
+
+                    b.Property<long>("ServerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("server_id");
+
+                    b.Property<string>("StatId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("stat_id");
+
+                    b.Property<string>("StatType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("stat_type");
+
+                    b.Property<long>("Total")
+                        .HasColumnType("bigint")
+                        .HasColumnName("total");
+
+                    b.Property<long>("UpdatedAt")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReceivedAt");
+
+                    b.HasIndex("ServerId", "UpdatedAt");
+
+                    b.HasIndex("ServerId", "PlayerUuid", "StatType", "StatId")
+                        .IsUnique();
+
+                    b.ToTable("server_player_stats", (string)null);
+                });
+
             modelBuilder.Entity("UnderMineApi.Models.ServerProof", b =>
                 {
                     b.Property<long>("Id")
@@ -2599,6 +2660,17 @@ namespace UnderMineApi.Migrations
                 });
 
             modelBuilder.Entity("UnderMineApi.Models.ServerMetricSample", b =>
+                {
+                    b.HasOne("UnderMineApi.Models.ServerManifest", "Server")
+                        .WithMany()
+                        .HasForeignKey("ServerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Server");
+                });
+
+            modelBuilder.Entity("UnderMineApi.Models.ServerPlayerStat", b =>
                 {
                     b.HasOne("UnderMineApi.Models.ServerManifest", "Server")
                         .WithMany()

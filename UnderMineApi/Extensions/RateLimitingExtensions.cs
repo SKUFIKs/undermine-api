@@ -27,6 +27,7 @@ public static class RateLimitingExtensions
     public const string ReportsPolicy = "reports";
     public const string InternalBotPolicy = "internal-bot";
     public const string ServerChatPolicy = "server-chat";
+    public const string PlayerStatsPolicy = "player-stats";
     public const string ServerAuthKeyRegistrationPolicy = "server-auth-key-registration";
     public const string ServerAssertionPolicy = "server-assertion";
     public const string ServerProofValidationPolicy = "server-proof-validation";
@@ -68,6 +69,9 @@ public static class RateLimitingExtensions
         var serverChatPermit = Math.Max(1, configuration.GetValue("RateLimiting:ServerChat:PermitLimit", 3000));
         var serverChatWindow = Seconds(configuration.GetValue("RateLimiting:ServerChat:WindowSeconds", 60));
 
+        var playerStatsPermit = Math.Max(1, configuration.GetValue("RateLimiting:PlayerStats:PermitLimit", 6000));
+        var playerStatsWindow = Seconds(configuration.GetValue("RateLimiting:PlayerStats:WindowSeconds", 60));
+
         var serverAuthKeyRegistrationPermit = Math.Max(1,
             configuration.GetValue("RateLimiting:ServerAuthKeyRegistration:PermitLimit", 30));
         var serverAuthKeyRegistrationWindow = Seconds(
@@ -84,6 +88,9 @@ public static class RateLimitingExtensions
         // by source IP until the authorization filter rejects the request.
         var internalBotToken = configuration["TelegramBot:InternalToken"] ?? string.Empty;
         var serverChatToken = configuration["ServerChat:InternalToken"] ?? string.Empty;
+        var playerStatsToken = configuration["PlayerStats:InternalToken"] ?? string.Empty;
+        if (playerStatsToken.Trim().Length < 32)
+            playerStatsToken = string.Empty;
         var serverAuthKeyRegistrationToken = configuration["ServerAuth:KeyRegistrationToken"] ?? string.Empty;
         if (string.IsNullOrWhiteSpace(serverAuthKeyRegistrationToken))
             serverAuthKeyRegistrationToken = serverChatToken;
@@ -166,6 +173,17 @@ public static class RateLimitingExtensions
                         ipv4Prefix,
                         ipv6Prefix),
                     factory: _ => FixedWindow(serverChatPermit, serverChatWindow)));
+
+            options.AddPolicy(PlayerStatsPolicy, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: InternalPolicyPartitionKey(
+                        httpContext,
+                        playerStatsToken,
+                        "player-stats",
+                        "player-stats-invalid",
+                        ipv4Prefix,
+                        ipv6Prefix),
+                    factory: _ => FixedWindow(playerStatsPermit, playerStatsWindow)));
 
             options.AddPolicy(ServerAuthKeyRegistrationPolicy, httpContext =>
                 RateLimitPartition.GetFixedWindowLimiter(

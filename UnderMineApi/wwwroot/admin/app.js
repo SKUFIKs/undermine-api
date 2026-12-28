@@ -77,6 +77,15 @@ let chatTimer = null;
 let chatSearchTimer = null;
 let chatServersLoaded = false;
 
+// Player statistics filtering/paging state.
+let playerStatsPage = 1;
+let playerStatsTotalPages = 0;
+const playerStatsPageSize = 50;
+let playerStatsQuery = '';
+let playerStatsServerId = '';
+let playerStatsSearchTimer = null;
+let playerStatsServersLoaded = false;
+
 // Effective access of the signed-in account, loaded from /admin/me. The admin role always
 // has every permission; moderator/user permissions are configured in Settings.
 let myPermissions = new Set();
@@ -550,6 +559,7 @@ function pageAllowed(page) {
         case 'dashboard': return true;
         case 'servers': return can('servers.view') || can('servers.create') || can('servers.edit');
         case 'chat': return can('servers.view');
+        case 'player-stats': return can('servers.view');
         case 'builds': return can('builds.upload');
         case 'downloads': return can('builds.upload');
         case 'clean-builds': return can('clean_builds.issue');
@@ -621,6 +631,12 @@ async function loadPage(page) {
             if (currentPage === 'chat') {
                 await loadChat();
                 startChatRefresh();
+            }
+            break;
+        case 'player-stats':
+            await loadPlayerStatsServers(true);
+            if (currentPage === 'player-stats') {
+                await loadPlayerStats();
             }
             break;
         case 'builds': await loadBuilds(); startBuildsRefresh(); break;
@@ -4167,6 +4183,85 @@ function renderChat(page) {
     const next = document.getElementById('chat-next');
     if (prev) prev.disabled = chatPage <= 1;
     if (next) next.disabled = chatTotalPages === 0 || chatPage >= chatTotalPages;
+}
+
+// ---------- player stats ----------
+
+async function loadPlayerStatsServers(force = false) {
+    if (playerStatsServersLoaded && !force) return;
+
+    try {
+        const servers = await api('/admin/servers');
+        const select = document.getElementById('player-stats-server-filter');
+        if (!select) return;
+
+        select.innerHTML = '<option value="">All servers</option>' +
+            (servers || []).map(s =>
+                `<option value="${s.id}">${esc(s.serverName)}</option>`
+            ).join('');
+        select.value = playerStatsServerId;
+        playerStatsServersLoaded = true;
+    } catch (e) {
+        // The stats table will surface the API error; keep the filter usable.
+    }
+}
+
+async function loadPlayerStats(resetPage = false, silent = false) {
+    if (resetPage) playerStatsPage = 1;
+
+    const params = new URLSearchParams({
+        page: String(playerStatsPage),
+        pageSize: String(playerStatsPageSize)
+    });
+    if (playerStatsServerId) params.set('serverId', playerStatsServerId);
+    if (playerStatsQuery) params.set('query', playerStatsQuery);
+
+    try {
+        const page = await api(`/admin/player-stats?${params.toString()}`);
+        renderPlayerStats(page || {});
+    } catch (e) {
+        if (!silent) toast('error', 'Failed to load player stats: ' + e.message);
+    }
+}
+
+function renderPlayerStats(page) {
+    const tbody = document.querySelector('#player-stats-table tbody');
+    if (!tbody) return;
+
+    const items = page.items || [];
+    playerStatsTotalPages = page.totalPages || 0;
+    playerStatsPage = page.page || 1;
+
+    if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="muted">No player statistics yet.</td></tr>';
+    } else {
+        tbody.innerHTML = items.map(s => {
+            const player = `<div>${esc(s.playerName)}</div>` +
+                (s.playerUuid ? `<small class="muted">${esc(s.playerUuid)}</small>` : '');
+            const server = s.serverName || `#${s.serverId}`;
+            const stat = `<div>${esc(s.statId)}</div>` +
+                `<small class="muted">${esc(s.statType)}</small>`;
+            return `<tr>
+                <td class="chat-time">${esc(fmtMillis(s.updatedAt))}</td>
+                <td>${esc(server)}</td>
+                <td class="chat-player">${player}</td>
+                <td>${stat}</td>
+                <td>${esc(Number(s.total).toLocaleString())}</td>
+            </tr>`;
+        }).join('');
+    }
+
+    const info = document.getElementById('player-stats-page-info');
+    if (info) {
+        info.textContent = playerStatsTotalPages > 0
+            ? `Page ${playerStatsPage} / ${playerStatsTotalPages}`
+            : 'Page 1';
+    }
+
+    const prev = document.getElementById('player-stats-prev');
+    const next = document.getElementById('player-stats-next');
+    if (prev) prev.disabled = playerStatsPage <= 1;
+    if (next) next.disabled = playerStatsTotalPages === 0 || playerStatsPage >= playerStatsTotalPages;
 }
 
 async function loadReports(resetPage = false) {
@@ -7983,6 +8078,37 @@ document.getElementById('chat-live-toggle')?.addEventListener('change', (e) => {
         startChatRefresh();
     } else {
         stopChatRefresh();
+    }
+});
+
+// Player stats: filters and paging.
+document.getElementById('player-stats-refresh-btn')?.addEventListener('click', () => loadPlayerStats());
+
+document.getElementById('player-stats-search')?.addEventListener('input', (e) => {
+    clearTimeout(playerStatsSearchTimer);
+    const value = e.target.value.trim();
+    playerStatsSearchTimer = setTimeout(() => {
+        playerStatsQuery = value;
+        loadPlayerStats(true);
+    }, 350);
+});
+
+document.getElementById('player-stats-server-filter')?.addEventListener('change', (e) => {
+    playerStatsServerId = e.target.value || '';
+    loadPlayerStats(true);
+});
+
+document.getElementById('player-stats-prev')?.addEventListener('click', () => {
+    if (playerStatsPage > 1) {
+        playerStatsPage--;
+        loadPlayerStats();
+    }
+});
+
+document.getElementById('player-stats-next')?.addEventListener('click', () => {
+    if (playerStatsTotalPages > 0 && playerStatsPage < playerStatsTotalPages) {
+        playerStatsPage++;
+        loadPlayerStats();
     }
 });
 

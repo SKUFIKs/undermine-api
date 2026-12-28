@@ -282,11 +282,30 @@ API scrape-ит Metrics URL напрямую, Prometheus для этого не 
 - ingest не блокируется maintenance mode, чтобы история не теряла сообщения во время
   техработ; endpoint всё равно защищён токеном.
 
+## Статистика игроков
+
+Батчи статистики приходят из того же серверного мода `authmod`:
+
+- `ServerStatsReporter` (мод) слушает NeoForge `StatAwardEvent`, накапливает последние
+  значения изменившихся статов и раз в `statsReportIntervalSeconds` (и при выходе
+  игрока — полный снимок) отправляет JSON на `POST /api/v1.0/server-stats`;
+- запрос защищён отдельным `X-Internal-Token` (`PlayerStats:InternalToken`), который
+  никогда не подменяется chat-токеном или токеном регистрации ключей;
+- `PlayerStatsAuthFilter` проверяет токен, `PlayerStatsService` валидирует UUID, ник,
+  `namespace:path` идентификаторы статов и `total` (0..2147483647), затем атомарно
+  делает upsert в `server_player_stats` по ключу
+  `(server_id, player_uuid, stat_type, stat_id)`; отчёт с более старым `updatedAt` не
+  перезаписывает более новый `total`;
+- `GET /api/v1.0/admin/player-stats` отдаёт пагинированную статистику с фильтрами
+  `serverId`, `query`, `statType`; вкладка **Player Stats** показывает её в админке;
+- `PlayerStatsRetentionService` опционально удаляет строки по `PlayerStats:RetentionDays`
+  (по умолчанию `0` — хранить до удаления сервера).
+
 ## Админ-панель
 
 SPA лежит в `wwwroot/admin` (`index.html`, `app.js`, `styles.css`) и раздаётся с
 `Cache-Control: no-cache`. Сборщика нет. Основные разделы: Dashboard, Servers, Chat,
-Builds, Downloads, Clean builds, Presets, Reports, Users, Activity, Settings.
+Player Stats, Builds, Downloads, Clean builds, Presets, Reports, Users, Activity, Settings.
 
 Файловый редактор сборки:
 

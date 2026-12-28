@@ -167,6 +167,11 @@ try
     builder.Services.AddScoped<ServerChatService>();
     builder.Services.AddScoped<ServerChatAuthFilter>();
     builder.Services.AddHostedService<ServerChatRetentionService>();
+
+    // Batched player statistics reported by the authmod (separate token, rate limit and storage).
+    builder.Services.AddScoped<PlayerStatsService>();
+    builder.Services.AddScoped<PlayerStatsAuthFilter>();
+    builder.Services.AddHostedService<PlayerStatsRetentionService>();
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddProblemDetails();
     builder.Services.AddHttpContextAccessor();

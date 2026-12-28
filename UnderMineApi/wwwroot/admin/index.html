@@ -39,6 +39,9 @@
                     <li><a href="#" data-page="chat">
                         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                         <span class="nav-txt">Chat</span></a></li>
+                    <li><a href="#" data-page="player-stats">
+                        <svg class="nav-ico" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                        <span class="nav-txt">Player Stats</span></a></li>
                     <li><a href="#" data-page="builds">
                         <svg class="nav-ico" viewBox="0 0 24 24"><path d="M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8z"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>
                         <span class="nav-txt">Builds</span></a></li>
@@ -172,6 +175,47 @@
                             <button id="chat-prev" class="btn btn-sm" disabled>Previous</button>
                             <span id="chat-page-info" class="muted">Page 1</span>
                             <button id="chat-next" class="btn btn-sm" disabled>Next</button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Player Stats -->
+                <section id="page-player-stats" class="page">
+                    <div class="page-head">
+                        <div>
+                            <h2>Player Stats</h2>
+                            <p class="page-sub">Cumulative Minecraft statistics reported by the authmod</p>
+                        </div>
+                        <div class="page-actions">
+                            <button id="player-stats-refresh-btn" class="btn">Refresh</button>
+                        </div>
+                    </div>
+
+                    <div class="table-card">
+                        <div class="activity-toolbar">
+                            <div class="search-bar activity-search">
+                                <input type="text" id="player-stats-search" placeholder="Search player or stat...">
+                            </div>
+                            <select id="player-stats-server-filter" class="activity-select">
+                                <option value="">All servers</option>
+                            </select>
+                        </div>
+                        <table id="player-stats-table">
+                            <thead>
+                                <tr>
+                                    <th>Updated</th>
+                                    <th>Server</th>
+                                    <th>Player</th>
+                                    <th>Stat</th>
+                                    <th>Value</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                        <div class="table-pager">
+                            <button id="player-stats-prev" class="btn btn-sm" disabled>Previous</button>
+                            <span id="player-stats-page-info" class="muted">Page 1</span>
+                            <button id="player-stats-next" class="btn btn-sm" disabled>Next</button>
                         </div>
                     </div>
                 </section>

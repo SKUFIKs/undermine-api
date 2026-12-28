@@ -19,6 +19,7 @@ namespace UnderMineApi.Data
         public DbSet<ServerStatus> ServerStatuses => Set<ServerStatus>();
         public DbSet<ServerMetricSample> ServerMetricSamples => Set<ServerMetricSample>();
         public DbSet<ServerChatMessage> ServerChatMessages => Set<ServerChatMessage>();
+        public DbSet<ServerPlayerStat> ServerPlayerStats => Set<ServerPlayerStat>();
         public DbSet<ClientDownloadArtifact> ClientDownloadArtifacts => Set<ClientDownloadArtifact>();
         public DbSet<SupportTicket> SupportTickets => Set<SupportTicket>();
         public DbSet<SupportTicketMessage> SupportTicketMessages => Set<SupportTicketMessage>();
@@ -213,6 +214,24 @@ namespace UnderMineApi.Data
                 entity.Property(e => e.Source).HasMaxLength(32);
                 entity.HasIndex(e => new { e.ServerId, e.SentAt });
                 entity.HasIndex(e => e.SentAt);
+
+                entity.HasOne(s => s.Server)
+                      .WithMany()
+                      .HasForeignKey(s => s.ServerId)
+                      .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<ServerPlayerStat>(entity =>
+            {
+                entity.ToTable("server_player_stats");
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.PlayerUuid).HasMaxLength(36).IsRequired();
+                entity.Property(e => e.PlayerName).HasMaxLength(100).IsRequired();
+                entity.Property(e => e.StatType).HasMaxLength(64).IsRequired();
+                entity.Property(e => e.StatId).HasMaxLength(128).IsRequired();
+                entity.HasIndex(e => new { e.ServerId, e.PlayerUuid, e.StatType, e.StatId }).IsUnique();
+                entity.HasIndex(e => new { e.ServerId, e.UpdatedAt });
+                entity.HasIndex(e => e.ReceivedAt);
 
                 entity.HasOne(s => s.Server)
                       .WithMany()
