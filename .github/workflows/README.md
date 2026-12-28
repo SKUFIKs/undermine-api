@@ -158,7 +158,7 @@ hashicorp_vault_app_path=undermine-api/app-staging
     python-version: "3.12"
 
 - run: pip install "ansible-core~=2.19.0" hvac
-- run: ansible-galaxy collection install -r ansible/requirements.yml
+- run: bash ansible/install-collections.sh
 
 - name: Write SSH key
   run: |
