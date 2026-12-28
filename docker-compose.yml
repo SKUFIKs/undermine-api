@@ -171,6 +171,14 @@ services:
       ServerChat__RetentionDays: "${ServerChat__RetentionDays:-30}"
       ServerChat__RetentionIntervalHours: "${ServerChat__RetentionIntervalHours:-24}"
       ServerChat__MaxMessageLength: "${ServerChat__MaxMessageLength:-1000}"
+      # Player statistics reported by authmod. Dedicated token, never the chat token.
+      PlayerStats__Enabled: "${PlayerStats__Enabled:-false}"
+      PlayerStats__InternalToken: "${PlayerStats__InternalToken:-}"
+      PlayerStats__RetentionDays: "${PlayerStats__RetentionDays:-0}"
+      PlayerStats__RetentionIntervalHours: "${PlayerStats__RetentionIntervalHours:-24}"
+      PlayerStats__MaxStatsPerBatch: "${PlayerStats__MaxStatsPerBatch:-5000}"
+      RateLimiting__PlayerStats__PermitLimit: "${RateLimiting__PlayerStats__PermitLimit:-6000}"
+      RateLimiting__PlayerStats__WindowSeconds: "${RateLimiting__PlayerStats__WindowSeconds:-60}"
       # Free API key from https://console.curseforge.com/ - required to import CurseForge
       # modpacks (their manifests reference files by projectID/fileID only).
       # Put CurseForgeApiKey into a .env next to docker-compose.yml.

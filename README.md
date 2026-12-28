@@ -79,6 +79,10 @@
   пингует target/port, как игровой клиент; явный `host:port` имеет приоритет.
 - **Игровой чат**: серверный authmod отправляет chat events в API; сообщения хранятся в
   `server_chat_messages` и доступны на вкладке **Chat** с фильтрами, поиском и live-обновлением.
+- **Статистика игроков**: серверный authmod отправляет батчи ванильной статистики
+  (время в игре, добытые блоки, крафты, убийства, смерти и т. д.) на
+  `POST /api/v1.0/server-stats`; API хранит последние накопленные значения в
+  `server_player_stats`, обновляет их атомарным upsert и показывает на вкладке **Player Stats**.
 
 ### Система сборок
 
@@ -492,6 +496,34 @@ rate limit `RateLimiting:ServerChat` и проверка `serverId`. В `authmod
 Токен удобно сгенерировать командой `openssl rand -hex 32`. Сообщения видны в админке
 на вкладке **Chat**.
 
+### Статистика игроков (authmod)
+
+Серверный `ServerStatsReporter` слушает NeoForge `StatAwardEvent`, накапливает изменения
+ванильной статистики авторизованных игроков и раз в `statsReportIntervalSeconds` секунд
+(и при выходе игрока — полный снимок) отправляет батч на `POST /api/v1.0/server-stats`.
+API принимает только зарегистрированные `serverId`, проверяет UUID игрока, ник,
+идентификаторы статов и диапазон значений, а затем атомарно делает upsert по ключу
+`(server_id, player_uuid, stat_type, stat_id)`. Более старый отчёт (`updatedAt` меньше
+сохранённого) не перезаписывает более новый `total`; сброс стата приходит как `total = 0`.
+Токен статистики отдельный — chat-токен и токен регистрации ключей не принимаются.
+
+| Параметр | Описание | По умолчанию |
+|---|---|---|
+| `PlayerStats__Enabled` | Принимать статистику игроков от authmod | `false` |
+| `PlayerStats__InternalToken` | Отдельный `X-Internal-Token` (минимум 32 символа при `Enabled=true`) | — |
+| `PlayerStats__RetentionDays` | Удалять строки старше N дней по времени получения API (`0` — хранить до удаления сервера) | `0` |
+| `PlayerStats__RetentionIntervalHours` | Интервал фоновой очистки (1–168) | `24` |
+| `PlayerStats__MaxStatsPerBatch` | Максимум записей статистики в одном запросе (1–5000) | `5000` |
+| `RateLimiting__PlayerStats__PermitLimit` / `WindowSeconds` | Лимит stats ingest (общий ключ `player-stats`; невалидные токены — по IP) | `6000` / `60` |
+
+В `authmod-server.toml` задаются `statsReportEnabled=true`, `statsReportServerId`
+(ID из таблицы Servers), `statsReportEndpoint = "/api/v1.0/server-stats"` и
+`statsReportToken` (или env `UNDERMINE_STATS_TOKEN`; `UNDERMINE_STATS_SERVER_ID` для ID).
+Токен удобно сгенерировать командой `openssl rand -hex 32`. Запрос ограничен 2 МБ,
+эндпоинт публичный и защищён отдельным rate limit, фиксированным сравнением токена и
+фоновой retention-очисткой. Данные видны в админке на вкладке **Player Stats**
+(`GET /api/v1.0/admin/player-stats`, право `servers.view`).
+
 ### Первый админ
 
 | Параметр | Описание | По умолчанию |
@@ -546,6 +578,7 @@ API и бот обмениваются отдельным `TelegramBot__Internal
 | `RateLimiting__Reports__PermitLimit` / `WindowSeconds` | Загрузка краш-репортов | `10` / `600` |
 | `RateLimiting__InternalBot__PermitLimit` / `WindowSeconds` | Внутренний API Telegram-бота (общий ключ `internal-bot`) | `600` / `60` |
 | `RateLimiting__ServerChat__PermitLimit` / `WindowSeconds` | Chat ingest от authmod (общий ключ `server-chat`) | `3000` / `60` |
+| `RateLimiting__PlayerStats__PermitLimit` / `WindowSeconds` | Player stats ingest от authmod (общий ключ `player-stats`) | `6000` / `60` |
 | `RateLimiting__ServerAssertions__PermitLimit` / `WindowSeconds` | Выпуск server proof (на пользователя) | `30` / `60` |
 | `RateLimiting__ServerProofValidation__PermitLimit` / `WindowSeconds` | Проверка/погашение server proof (по IP сервера) | `1200` / `60` |
 | `Reports__RetentionDays` | Хранить краш-репорты N дней (`0` — не удалять) | `90` |
@@ -989,6 +1022,8 @@ Minecraft-файл. Файлы хранятся в PostgreSQL и доступн�
 | `GET` | `/api/v1.0/servers/{id}` | авторизован | Детали сервера |
 | `GET` | `/api/v1.0/servers/status` | авторизован | Последний Server List Ping и текущие метрики активных серверов |
 | `POST` | `/api/v1.0/server-chat` | `X-Internal-Token` | Приём chat ingest от authmod |
+| `POST` | `/api/v1.0/server-stats` | `X-Internal-Token` | Приём batched-статистики игроков от authmod |
+| `GET` | `/api/v1.0/admin/player-stats` | админ (`servers.view`) | Пагинация статистики игроков с фильтрами `serverId`, `query`, `statType` |
 | `GET` | `/api/v1.0/servers/{id}/manifest` | **анонимно** | Клиентский манифест сервера |
 
 ```json
@@ -1022,6 +1057,30 @@ Minecraft-файл. Файлы хранятся в PostgreSQL и доступн�
 Заголовок `X-Internal-Token` должен совпадать с `ServerChat__InternalToken`. Ответ —
 `202 Accepted`; неизвестный `serverId` даёт `404 SERVER_NOT_FOUND`, выключенный ingest —
 `503 SERVER_CHAT_DISABLED`, неверный токен — `401`.
+
+**`POST /server-stats`** (authmod → API)
+
+```json
+{
+  "serverId": 1,
+  "playerUuid": "11111111-1111-1111-1111-111111111111",
+  "playerName": "Steve",
+  "reportedAt": 1796400000123,
+  "stats": [
+    { "type": "minecraft:custom", "id": "minecraft:play_time", "total": 1200, "updatedAt": 1796399999123 },
+    { "type": "minecraft:mined", "id": "minecraft:stone", "total": 15, "updatedAt": 1796399997000 }
+  ]
+}
+```
+
+Заголовок `X-Internal-Token` должен совпадать с `PlayerStats__InternalToken` (не с
+chat-токеном). Ответ — `202 Accepted`; неизвестный `serverId` — `404 SERVER_NOT_FOUND`,
+выключенный ingest — `503 PLAYER_STATS_DISABLED`, неверный/чужой токен — `401`,
+невалидный payload — `400 INVALID_REQUEST`, превышение размера — `413`. В `stats`
+допускаются только идентификаторы вида `namespace:path` в нижнем регистре, `total` —
+от `0` до `2147483647`; дубликаты в одном батче схлопываются к последнему значению.
+`updatedAt` из будущего клампится к `reportedAt`/текущему времени; для retention
+используется серверное `received_at`, а не время клиента.
 
 ### Версии (для админ-панели)
 
@@ -1936,6 +1995,7 @@ Fingerprint учитывает пути, SHA-256 и размеры включё�
 | `server_statuses` | Последний SLP и метрики | `server_id` (PK и FK), `is_online`, `players_online`, `players_max`, `version_name`, `motd`, `latency_ms`, `last_checked_at`, `last_success_at`, `last_error`, `tps`, `mspt`, `uptime_seconds`, `online_since`, `metrics_checked_at`, `metrics_last_success_at`, `metrics_error`, `tick_count`, `tick_sum` |
 | `server_metric_samples` | История метрик для графиков | `id`, `server_id` (FK), `recorded_at`, `is_online`, `players_online`, `players_max`, `tps`, `mspt`, `uptime_seconds`, `api_uptime_seconds`, `latency_ms`; индексы `(server_id, recorded_at)` и `recorded_at` |
 | `server_chat_messages` | Игровой чат от authmod | `id`, `server_id` (FK), `player_uuid`, `player_name`, `message`, `source`, `sent_at` (ms), `received_at` (ms); индексы `(server_id, sent_at)` и `sent_at` |
+| `server_player_stats` | Накопленная статистика игроков от authmod | `id`, `server_id` (FK, cascade), `player_uuid`, `player_name`, `stat_type`, `stat_id`, `total`, `updated_at` (ms), `received_at` (ms); unique `(server_id, player_uuid, stat_type, stat_id)`, индексы `(server_id, updated_at)` и `received_at` |
 | `global_settings` | Глобальные настройки | `setting_key` (PK), `setting_value` (в том числе `Maintenance`) |
 | `admin_audits` | Аудит действий админов | `actor`, `action`, `target_type`, `target_id`, `details`, `created_at` (индекс для Activity) |
 | `client_reports` | Краш-репорты лаунчера/Minecraft | `user_id` (FK, nullable), `device_id`, `kind`, `title`, `summary`, версии/ОС, `status`, `admin_note`, `admin_reply`, `admin_reply_at`, `admin_reply_by`, `consent_version`, `created_at`, `resolved_at`, `resolved_by`, `ip` |
@@ -2256,6 +2316,7 @@ dotnet ef migrations script --project UnderMineApi/UnderMineApi.csproj
 | `20261205080200_AddServerChatMessages` | Таблица `server_chat_messages` для chat ingest от authmod |
 | `20261217091511_AddClientReportReply` | Ответ администратора игроку по краш-репорту (`admin_reply*`) |
 | `20261217093900_AddServerAuthKeysAndProofs` | Ed25519-ключи серверов, server proofs и ключи подписи API (protocol v3) |
+| `20261228112527_AddServerPlayerStats` | Таблица `server_player_stats` для batched-статистики игроков от authmod |
 
 > Миграции применяются автоматически при старте с ретраями
 > (`Database__MigrateRetries` / `Database__MigrateRetryDelaySeconds`). Если все попытки
@@ -2509,6 +2570,11 @@ dotnet list package --vulnerable
 - **История чата ограничена `ServerChat__RetentionDays`** (30 дней по умолчанию).
   Сообщения не являются заменой полноценного chat-лога и могут содержать персональные
   данные — ограничивайте доступ через `servers.view`.
+- **Статистика игроков приходит только от authmod.** Ingest использует отдельный
+  `PlayerStats__InternalToken`, а не chat-токен; без него вкладка **Player Stats** пуста.
+  Хранятся только последние накопленные значения (не история изменений), поэтому
+  `PlayerStats__RetentionDays` по умолчанию `0` — очистка выключена, а удаление сервера
+  каскадно удаляет его статистику. Доступ к просмотру ограничен правом `servers.view`.
 - **ZIP-чанки дублируют мелкие файлы в S3** (индивидуальные URL остаются для старых
   лаунчеров и редактора). Ограничивайте `Build__Bundles__MaxFileBytes`, чтобы не
   раздувать хранилище; чанки не сжимают уже сжатые `.jar`/`.png`/`.ogg`.

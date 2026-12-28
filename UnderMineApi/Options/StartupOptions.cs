@@ -138,6 +138,23 @@ public sealed class ServerChatOptions
     public int MaxMessageLength { get; set; } = 1000;
 }
 
+public sealed class PlayerStatsOptions
+{
+    /// <summary>Accept player statistics batches from the authmod (<c>POST /api/v1.0/server-stats</c>).</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Dedicated shared <c>X-Internal-Token</c>; never falls back to the chat or auth-key token.</summary>
+    public string InternalToken { get; set; } = string.Empty;
+
+    /// <summary>Delete stored player stats after this many days (0 = keep until the server is deleted).</summary>
+    public int RetentionDays { get; set; }
+
+    public int RetentionIntervalHours { get; set; } = 24;
+
+    /// <summary>Upper bound for the number of stat entries in one ingest request.</summary>
+    public int MaxStatsPerBatch { get; set; } = 5000;
+}
+
 public sealed class ServerStatsOptions
 {
     public int TimeoutSeconds { get; set; } = 5;
@@ -274,6 +291,19 @@ public static class StartupOptionsExtensions
                 "ServerChat:RetentionIntervalHours must be between 1 and 168.")
             .Validate(o => o.MaxMessageLength is >= 100 and <= 4000,
                 "ServerChat:MaxMessageLength must be between 100 and 4000.")
+            .ValidateOnStart();
+
+        services.AddOptions<PlayerStatsOptions>()
+            .Bind(configuration.GetSection("PlayerStats"))
+            .Validate(o => !o.Enabled ||
+                           (!string.IsNullOrWhiteSpace(o.InternalToken) && o.InternalToken.Length >= 32),
+                "PlayerStats:InternalToken must be at least 32 characters when PlayerStats:Enabled=true.")
+            .Validate(o => o.RetentionDays is >= 0 and <= 3650,
+                "PlayerStats:RetentionDays must be between 0 and 3650.")
+            .Validate(o => o.RetentionIntervalHours is >= 1 and <= 168,
+                "PlayerStats:RetentionIntervalHours must be between 1 and 168.")
+            .Validate(o => o.MaxStatsPerBatch is >= 1 and <= 5000,
+                "PlayerStats:MaxStatsPerBatch must be between 1 and 5000.")
             .ValidateOnStart();
 
         services.AddOptions<ServerStatsOptions>()
