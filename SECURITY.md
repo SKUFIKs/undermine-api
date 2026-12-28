@@ -44,15 +44,15 @@ kv/undermine-api/app       -> env приложения: JWT, admin, S3, Build, �
 
 ```bash
 pip install hvac
-ansible-galaxy collection install -r ansible/requirements.yml
+bash ansible/install-collections.sh
 ```
 
-Если Galaxy API падает с `KeyError: 'results'`, поставить коллекцию из GitHub:
+Скрипт ставит закреплённые версии коллекций напрямую из GitHub-тегов и не обращается
+к `galaxy.ansible.com`. Для ручной установки через `ansible-galaxy` в
+`ansible/requirements.yml` указаны git-источники:
 
 ```bash
-git clone --depth 1 --branch 7.1.0 \
-  https://github.com/ansible-collections/community.hashi_vault.git \
-  ~/.ansible/collections/ansible_collections/community/hashi_vault
+ansible-galaxy collection install -r ansible/requirements.yml
 ```
 
 Подключение задаётся в `group_vars/all/main.yml`:

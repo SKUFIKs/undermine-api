@@ -1,18 +1,19 @@
 ---
-# Install with: ansible-galaxy collection install -r requirements.yml
-#
-# If galaxy.ansible.com returns the KeyError: 'results' bug, install
-# community.hashi_vault directly from GitHub:
-#
-#   git clone --depth 1 --branch 7.1.0 \
-#     https://github.com/ansible-collections/community.hashi_vault.git \
-#     ~/.ansible/collections/ansible_collections/community/hashi_vault
+# Collections used by the Ansible playbooks, pinned to exact tags.
+# Deploy workflows install them directly from GitHub via ansible/install-collections.sh
+# and do not depend on galaxy.ansible.com. The git sources below keep a manual
+# `ansible-galaxy collection install -r ansible/requirements.yml` Galaxy-independent too.
+# Keep versions in sync with ansible/install-collections.sh.
 collections:
-  - name: community.general
-    version: ">=9.0.0"
-  - name: community.postgresql
-    version: ">=3.0.0"
-  - name: ansible.posix
-    version: ">=1.5.0"
-  - name: community.hashi_vault
-    version: ">=7.0.0"
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: 14.1.0
+  - name: https://github.com/ansible-collections/community.postgresql.git
+    type: git
+    version: 5.1.5
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: 2.2.2
+  - name: https://github.com/ansible-collections/community.hashi_vault.git
+    type: git
+    version: 7.1.0
