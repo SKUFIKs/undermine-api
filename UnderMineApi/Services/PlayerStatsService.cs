@@ -36,6 +36,46 @@ public sealed class PlayerStatsService
 
     private const int UpsertChunkSize = 500;
     private const long FutureClockSkewMs = 300_000;
+    private const string CustomStatType = "minecraft:custom";
+
+    /// <summary>
+    /// Vanilla movement counters summed into the profile's total distance. Falling is
+    /// intentionally excluded: it is not distance traveled by the player.
+    /// </summary>
+    private static readonly string[] DistanceStatIds =
+    {
+        "minecraft:walk_one_cm",
+        "minecraft:sprint_one_cm",
+        "minecraft:crouch_one_cm",
+        "minecraft:swim_one_cm",
+        "minecraft:walk_on_water_one_cm",
+        "minecraft:walk_under_water_one_cm",
+        "minecraft:climb_one_cm",
+        "minecraft:fly_one_cm",
+        "minecraft:aviate_one_cm",
+        "minecraft:minecart_one_cm",
+        "minecraft:boat_one_cm",
+        "minecraft:pig_one_cm",
+        "minecraft:horse_one_cm",
+        "minecraft:strider_one_cm"
+    };
+
+    private static readonly HashSet<string> DistanceStatIdSet =
+        new(DistanceStatIds, StringComparer.Ordinal);
+
+    private static readonly string[] ProfileStatIds = DistanceStatIds
+        .Concat(new[]
+        {
+            "minecraft:play_time",
+            "minecraft:mob_kills",
+            "minecraft:player_kills",
+            "minecraft:damage_dealt",
+            "minecraft:damage_taken",
+            "minecraft:deaths"
+        })
+        .Distinct(StringComparer.Ordinal)
+        .ToArray();
+
     private static readonly Regex ResourceLocationPattern = new(
         @"^[a-z0-9_.-]+:[a-z0-9_./-]+$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -61,10 +101,9 @@ public sealed class PlayerStatsService
         if (dto == null || dto.ServerId <= 0)
             return Invalid("serverId is required.");
 
-        if (string.IsNullOrWhiteSpace(dto.PlayerUuid) || !Guid.TryParse(dto.PlayerUuid, out var parsedUuid))
+        if (!TryNormalizePlayerUuid(dto.PlayerUuid, out var playerUuid))
             return Invalid("playerUuid must be a valid UUID.");
 
-        var playerUuid = parsedUuid.ToString("D");
         var playerName = Clean(dto.PlayerName, MaxPlayerNameLength);
         if (playerName.Length == 0)
             return Invalid("playerName is required.");
@@ -104,6 +143,84 @@ public sealed class PlayerStatsService
             dto.ServerId, playerUuid, normalized.Count);
 
         return new PlayerStatsIngestResult(PlayerStatsIngestStatus.Accepted);
+    }
+
+    /// <summary>
+    /// Sums the profile-relevant cumulative counters for a player across all servers.
+    /// The player UUID is normalized the same way as during ingestion, so callers may pass
+    /// the account UUID with or without braces/uppercase letters.
+    /// </summary>
+    public async Task<PlayerProfileStatsDto> GetProfileAsync(
+        string? playerUuid,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryNormalizePlayerUuid(playerUuid, out var normalizedUuid))
+            return new PlayerProfileStatsDto();
+
+        var rows = await _context.ServerPlayerStats
+            .AsNoTracking()
+            .Where(s => s.PlayerUuid == normalizedUuid &&
+                        s.StatType == CustomStatType &&
+                        ProfileStatIds.Contains(s.StatId))
+            .Select(s => new { s.StatId, s.Total, s.UpdatedAt })
+            .ToListAsync(cancellationToken);
+
+        if (rows.Count == 0)
+            return new PlayerProfileStatsDto();
+
+        long playTicks = 0;
+        long distanceCm = 0;
+        long mobKills = 0;
+        long playerKills = 0;
+        long damageDealt = 0;
+        long damageTaken = 0;
+        long deaths = 0;
+        long updatedAt = 0;
+
+        foreach (var row in rows)
+        {
+            switch (row.StatId)
+            {
+                case "minecraft:play_time":
+                    playTicks += row.Total;
+                    break;
+                case "minecraft:mob_kills":
+                    mobKills += row.Total;
+                    break;
+                case "minecraft:player_kills":
+                    playerKills += row.Total;
+                    break;
+                case "minecraft:damage_dealt":
+                    damageDealt += row.Total;
+                    break;
+                case "minecraft:damage_taken":
+                    damageTaken += row.Total;
+                    break;
+                case "minecraft:deaths":
+                    deaths += row.Total;
+                    break;
+                default:
+                    if (DistanceStatIdSet.Contains(row.StatId))
+                        distanceCm += row.Total;
+                    break;
+            }
+
+            if (row.UpdatedAt > updatedAt)
+                updatedAt = row.UpdatedAt;
+        }
+
+        return new PlayerProfileStatsDto
+        {
+            HasServerStats = true,
+            PlayTimeSeconds = playTicks / 20,
+            DistanceMeters = distanceCm / 100,
+            MobKills = mobKills,
+            PlayerKills = playerKills,
+            DamageDealt = damageDealt,
+            DamageTaken = damageTaken,
+            Deaths = deaths,
+            UpdatedAt = updatedAt > 0 ? updatedAt : null
+        };
     }
 
     public async Task<PlayerStatsPageDto> GetAsync(
@@ -310,6 +427,18 @@ public sealed class PlayerStatsService
     private static long NormalizeTimestamp(long value, long now, long fallback)
     {
         return value > 0 && value <= now + FutureClockSkewMs ? value : fallback;
+    }
+
+    private static bool TryNormalizePlayerUuid(string? value, out string normalized)
+    {
+        if (!string.IsNullOrWhiteSpace(value) && Guid.TryParse(value, out var parsed))
+        {
+            normalized = parsed.ToString("D");
+            return true;
+        }
+
+        normalized = string.Empty;
+        return false;
     }
 
     private static PlayerStatsIngestResult Invalid(string message) =>

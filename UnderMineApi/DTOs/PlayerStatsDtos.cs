@@ -62,3 +62,52 @@ public class PlayerStatsPageDto
     public int PageSize { get; set; }
     public int TotalPages { get; set; }
 }
+
+/// <summary>
+/// Aggregated vanilla statistics for one player, summed across every server where the
+/// player UUID has reported data. Values are normalized for profile rendering:
+/// play time in seconds, distance in meters, damage in tenths of a health point
+/// (20 units = one heart, 10 units = one health point).
+/// </summary>
+public sealed class PlayerProfileStatsDto
+{
+    public long PlayTimeSeconds { get; set; }
+    public long DistanceMeters { get; set; }
+    public long MobKills { get; set; }
+    public long PlayerKills { get; set; }
+    public long DamageDealt { get; set; }
+    public long DamageTaken { get; set; }
+    public long Deaths { get; set; }
+    public bool HasServerStats { get; set; }
+    public long? UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// Statistics block returned by <c>GET /api/v1.0/user_data/statistics</c>.
+/// <see cref="PlayTime"/>, <see cref="Murders"/> and <see cref="Deaths"/> keep their
+/// legacy meaning so old launcher versions continue to work.
+/// </summary>
+public sealed class UserProfileStatisticsDto
+{
+    /// <summary>Legacy total play time in minutes.</summary>
+    public long PlayTime { get; set; }
+
+    /// <summary>Legacy combined kill count (mobs + players).</summary>
+    public long Murders { get; set; }
+
+    public long Deaths { get; set; }
+
+    public long PlayTimeSeconds { get; set; }
+    public long DistanceMeters { get; set; }
+    public long MobKills { get; set; }
+    public long PlayerKills { get; set; }
+
+    /// <summary>Vanilla damage_dealt stat (tenths of a health point).</summary>
+    public long DamageDealt { get; set; }
+
+    /// <summary>Vanilla damage_taken stat (tenths of a health point).</summary>
+    public long DamageTaken { get; set; }
+
+    public bool HasServerStats { get; set; }
+    public long? UpdatedAt { get; set; }
+}

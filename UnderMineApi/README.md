@@ -298,6 +298,11 @@ API scrape-ит Metrics URL напрямую, Prometheus для этого не 
   перезаписывает более новый `total`;
 - `GET /api/v1.0/admin/player-stats` отдаёт пагинированную статистику с фильтрами
   `serverId`, `query`, `statType`; вкладка **Player Stats** показывает её в админке;
+- `GET /api/v1.0/user_data/statistics` для авторизованного игрока агрегирует
+  `server_player_stats` по его UUID: время игры, дистанцию, убийства мобов/игроков,
+  нанесённый/полученный урон и смерти. Старые поля `playTime`, `murders`, `deaths`
+  сохранены для совместимости; если серверной статистики ещё нет, используются данные
+  `user_data`;
 - `PlayerStatsRetentionService` опционально удаляет строки по `PlayerStats:RetentionDays`
   (по умолчанию `0` — хранить до удаления сервера).
 

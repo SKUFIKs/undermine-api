@@ -524,6 +524,23 @@ API принимает только зарегистрированные `server
 фоновой retention-очисткой. Данные видны в админке на вкладке **Player Stats**
 (`GET /api/v1.0/admin/player-stats`, право `servers.view`).
 
+Для профиля лаунчера `GET /api/v1.0/user_data/statistics` суммирует накопленные
+значения по всем серверам для UUID текущего пользователя:
+
+- `playTimeSeconds` — `minecraft:play_time` в тиках, делённый на 20;
+- `distanceMeters` — сумма счётчиков перемещения (`walk`, `sprint`, `crouch`, `swim`,
+  `walk_on_water`, `walk_under_water`, `climb`, `fly`, `aviate`, `minecart`, `boat`,
+  `pig`, `horse`, `strider`) в сантиметрах, делённая на 100; падение не учитывается;
+- `mobKills`, `playerKills`, `deaths` — `mob_kills`, `player_kills`, `deaths`;
+- `damageDealt`, `damageTaken` — `damage_dealt`/`damage_taken` в десятых долях единицы
+  здоровья (10 = 1 HP, 20 = 1 сердце);
+- `hasServerStats` показывает, найдены ли серверные строки, а `updatedAt` — самый свежий
+  `updated_at` среди них.
+
+Поля `playTime` (минуты), `murders` (сумма убийств мобов и игроков) и `deaths` остаются
+в ответе для обратной совместимости. Если серверной статистики для игрока ещё нет,
+они берутся из legacy-таблицы `user_data`, а новые поля возвращаются нулевыми.
+
 ### Первый админ
 
 | Параметр | Описание | По умолчанию |
@@ -969,7 +986,13 @@ maintenance + глобальный обработчик):
 
 // GET /user_data/statistics
 { "realName": "Player", "uuid": "…", "role": "user",
-  "statistics": { "playTime": 0, "murders": 0, "deaths": 0 } }
+  "statistics": {
+    "playTime": 30, "murders": 18, "deaths": 4,
+    "playTimeSeconds": 1800, "distanceMeters": 2233,
+    "mobKills": 15, "playerKills": 3,
+    "damageDealt": 750, "damageTaken": 400,
+    "hasServerStats": true, "updatedAt": 1796400000123
+  } }
 ```
 
 ### Краш-репорты лаунчера

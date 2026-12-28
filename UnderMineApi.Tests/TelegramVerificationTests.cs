@@ -685,7 +685,11 @@ public class TelegramVerificationTests : IDisposable
             _context,
             NullLogger<UserController>.Instance,
             _userService,
-            _telegram);
+            _telegram,
+            new PlayerStatsService(
+                _context,
+                OptionsFactory.Create(new PlayerStatsOptions()),
+                NullLogger<PlayerStatsService>.Instance));
 
         controller.ControllerContext = new ControllerContext
         {
