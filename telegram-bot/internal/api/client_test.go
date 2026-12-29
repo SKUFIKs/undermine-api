@@ -222,7 +222,18 @@ func TestGetUserByTelegramID(t *testing.T) {
 				"banReason":null,
 				"banExpiresAt":null,
 				"telegramLinkedAt":"2026-12-03T13:20:00Z",
-				"statistics":{"playTime":10,"murders":2,"deaths":3}
+				"statistics":{
+					"playTime":120,
+					"murders":18,
+					"deaths":4,
+					"playTimeSeconds":120,
+					"distanceMeters":2233,
+					"mobKills":15,
+					"playerKills":3,
+					"damageDealt":750,
+					"damageTaken":400,
+					"hasServerStats":true
+				}
 			}`))
 		}))
 		t.Cleanup(server.Close)
@@ -236,7 +247,14 @@ func TestGetUserByTelegramID(t *testing.T) {
 		if profile.UserID != 42 || profile.RealName != "Player" || profile.IsBanned {
 			t.Fatalf("unexpected profile: %+v", profile)
 		}
-		if profile.Statistics.PlayTime != 10 || profile.Statistics.Murders != 2 {
+		if profile.Statistics.PlayTime != 120 || profile.Statistics.Murders != 18 ||
+			profile.Statistics.PlayTimeSeconds != 120 ||
+			profile.Statistics.DistanceMeters != 2233 ||
+			profile.Statistics.MobKills != 15 ||
+			profile.Statistics.PlayerKills != 3 ||
+			profile.Statistics.DamageDealt != 750 ||
+			profile.Statistics.DamageTaken != 400 ||
+			!profile.Statistics.HasServerStats {
 			t.Fatalf("unexpected statistics: %+v", profile.Statistics)
 		}
 		if profile.TelegramLinkedAt == nil {

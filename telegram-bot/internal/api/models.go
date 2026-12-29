@@ -44,9 +44,16 @@ type UserProfile struct {
 
 // UserStatistics contains the player's aggregate game statistics.
 type UserStatistics struct {
-	PlayTime int64 `json:"playTime"`
-	Murders  int   `json:"murders"`
-	Deaths   int   `json:"deaths"`
+	PlayTime        int64 `json:"playTime"`
+	Murders         int64 `json:"murders"`
+	Deaths          int64 `json:"deaths"`
+	PlayTimeSeconds int64 `json:"playTimeSeconds"`
+	DistanceMeters  int64 `json:"distanceMeters"`
+	MobKills        int64 `json:"mobKills"`
+	PlayerKills     int64 `json:"playerKills"`
+	DamageDealt     int64 `json:"damageDealt"`
+	DamageTaken     int64 `json:"damageTaken"`
+	HasServerStats  bool  `json:"hasServerStats"`
 }
 
 // BotConfig is the runtime configuration exposed by the internal bot API.

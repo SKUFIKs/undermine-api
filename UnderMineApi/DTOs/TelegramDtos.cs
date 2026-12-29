@@ -46,9 +46,25 @@ public class TelegramChallengeResponseDto
 
 public class TelegramUserStatisticsDto
 {
+    /// <summary>Legacy total play time in seconds; aggregated server value when available.</summary>
     public long PlayTime { get; set; }
-    public int Murders { get; set; }
-    public int Deaths { get; set; }
+
+    /// <summary>Legacy combined kills (mobs + players) when server stats are available.</summary>
+    public long Murders { get; set; }
+
+    public long Deaths { get; set; }
+    public long PlayTimeSeconds { get; set; }
+    public long DistanceMeters { get; set; }
+    public long MobKills { get; set; }
+    public long PlayerKills { get; set; }
+
+    /// <summary>Vanilla damage_dealt stat (tenths of a health point).</summary>
+    public long DamageDealt { get; set; }
+
+    /// <summary>Vanilla damage_taken stat (tenths of a health point).</summary>
+    public long DamageTaken { get; set; }
+
+    public bool HasServerStats { get; set; }
 }
 
 /// <summary>Read-only player profile exposed to the bot for future /profile commands.</summary>

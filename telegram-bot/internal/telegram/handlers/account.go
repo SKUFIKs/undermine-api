@@ -185,8 +185,19 @@ func renderProfileText(profile *api.UserProfile, location *time.Location) string
 	fmt.Fprintf(&b, "• Telegram привязан: %s\n", formatDate(profile.TelegramLinkedAt, location))
 
 	b.WriteString("\nСтатистика:\n")
-	fmt.Fprintf(&b, "• Время в игре: %s\n", formatPlayTime(profile.Statistics.PlayTime))
-	fmt.Fprintf(&b, "• Убийства: %d · Смерти: %d", profile.Statistics.Murders, profile.Statistics.Deaths)
+	stats := profile.Statistics
+	if stats.HasServerStats {
+		fmt.Fprintf(&b, "• Время в игре: %s\n", formatPlayTime(stats.PlayTimeSeconds))
+		fmt.Fprintf(&b, "• Пройдено: %s\n", formatDistance(stats.DistanceMeters))
+		fmt.Fprintf(&b, "• Убито мобов: %s\n", formatCount(stats.MobKills))
+		fmt.Fprintf(&b, "• Убито игроков: %s\n", formatCount(stats.PlayerKills))
+		fmt.Fprintf(&b, "• Нанесено урона: %s\n", formatDamage(stats.DamageDealt))
+		fmt.Fprintf(&b, "• Получено урона: %s\n", formatDamage(stats.DamageTaken))
+		fmt.Fprintf(&b, "• Смертей: %s", formatCount(stats.Deaths))
+	} else {
+		fmt.Fprintf(&b, "• Время в игре: %s\n", formatPlayTime(stats.PlayTime))
+		fmt.Fprintf(&b, "• Убийства: %d · Смерти: %d", stats.Murders, stats.Deaths)
+	}
 	return b.String()
 }
 

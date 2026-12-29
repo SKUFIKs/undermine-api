@@ -968,7 +968,7 @@ func (h *Handler) applicationSubmitCallback(ctx context.Context, userID int64) C
 	if applicationCampaignKind(response.Kind) == "survey" || response.Status == "completed" {
 		completion := strings.TrimSpace(derefString(response.CompletionMessage))
 		if completion == "" {
-			completion = "Спасибо! Твои ответы записаны."
+			completion = "Спасибо за участие!\n\nТвои ответы записаны."
 		}
 		return CallbackResult{
 			Text:     safeTelegramText(escapeAdminText(completion, 3800)),
@@ -977,10 +977,7 @@ func (h *Handler) applicationSubmitCallback(ctx context.Context, userID int64) C
 		}
 	}
 	return CallbackResult{
-		Text: fmt.Sprintf(
-			"Заявка отправлена.\n\nНабор: <b>%s</b>\nСтатус: <b>На рассмотрении</b>\n\nОтвет придёт в этот чат.",
-			escapeAdminText(state.CampaignTitle, 200),
-		),
+		Text:     "Спасибо за участие!\n\nЗаявка отправлена. О результатах мы сообщим позже.",
 		Keyboard: singleCallbackKeyboard("К наборам", "app:list"),
 		Result:   "success",
 	}
@@ -1035,9 +1032,9 @@ func applicationSubmittingResult(action string) CallbackResult {
 func classifyApplicationAPIError(err error) (text, result string, terminal bool) {
 	switch {
 	case isAPIErrorCode(err, "APPLICATION_ALREADY_ACTIVE"):
-		return "У вас уже есть активная заявка по этому набору.", "already_active", true
+		return "Ты уже подал заявку на этот набор.", "already_active", true
 	case isAPIErrorCode(err, "APPLICATION_ALREADY_APPROVED"):
-		return "Заявка по этому набору уже одобрена.", "already_approved", true
+		return "Вы уже участвуете в этом наборе.", "already_approved", true
 	case isAPIErrorCode(err, "APPLICATION_ALREADY_COMPLETED"):
 		return "Ты уже прошёл этот опрос, спасибо!", "already_completed", true
 	case isAPIErrorCode(err, "APPLICATION_LIMIT_REACHED"), isAPIErrorCode(err, "CAMPAIGN_FULL"):
@@ -1047,7 +1044,7 @@ func classifyApplicationAPIError(err error) (text, result string, terminal bool)
 	case isAPIErrorCode(err, "RESUBMIT_COOLDOWN"), isAPIErrorCode(err, "COOLDOWN"):
 		return "Повторно подать заявку пока нельзя: попробуй позже.", "cooldown", true
 	case isAPIErrorCode(err, "RESUBMIT_NOT_ALLOWED"):
-		return "Повторная подача после отказа недоступна.", "user_error", true
+		return "Повторная подача недоступна.", "user_error", true
 	case isAPIErrorCode(err, "ACCOUNT_NOT_LINKED"):
 		return "Для подачи заявки нужно привязать игровой аккаунт.", "user_error", true
 	case isAPIErrorCode(err, "ACCOUNT_BANNED"):
