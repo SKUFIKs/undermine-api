@@ -963,6 +963,51 @@ func TestProfileActive(t *testing.T) {
 	}
 }
 
+func TestProfileShowsExtendedServerStatistics(t *testing.T) {
+	t.Parallel()
+
+	handler, apiClient, messenger, observer := newTestHandler()
+	apiClient.profile = &api.UserProfile{
+		RealName: "Player",
+		Role:     "user",
+		Statistics: api.UserStatistics{
+			PlayTime:        120,
+			Murders:         18,
+			Deaths:          4,
+			PlayTimeSeconds: 3660,
+			DistanceMeters:  12_345,
+			MobKills:        1_234,
+			PlayerKills:     5,
+			DamageDealt:     750,
+			DamageTaken:     401,
+			HasServerStats:  true,
+		},
+	}
+
+	handler.Profile(context.Background(), nil, updateWithText("/profile"))
+
+	message := lastSent(t, messenger)
+	for _, want := range []string{
+		"• Время в игре: 1 ч 1 мин",
+		"• Пройдено: 12,3 км",
+		"• Убито мобов: 1 234",
+		"• Убито игроков: 5",
+		"• Нанесено урона: 75 HP",
+		"• Получено урона: 40,1 HP",
+		"• Смертей: 4",
+	} {
+		if !strings.Contains(message.text, want) {
+			t.Fatalf("message does not contain %q: %s", want, message.text)
+		}
+	}
+	if strings.Contains(message.text, "Убийства:") {
+		t.Fatalf("legacy combined kill line should be replaced by detailed stats: %s", message.text)
+	}
+	if len(observer.events) != 1 || observer.events[0] != (observedCommand{"profile", "success"}) {
+		t.Fatalf("events = %+v", observer.events)
+	}
+}
+
 func TestProfileBannedEscapesReason(t *testing.T) {
 	t.Parallel()
 

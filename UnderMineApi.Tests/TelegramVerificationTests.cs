@@ -563,9 +563,79 @@ public class TelegramVerificationTests : IDisposable
         Assert.Equal(3600, profile.Statistics.PlayTime);
         Assert.Equal(2, profile.Statistics.Murders);
         Assert.Equal(3, profile.Statistics.Deaths);
+        Assert.False(profile.Statistics.HasServerStats);
         Assert.NotNull(profile.TelegramLinkedAt);
 
         Assert.Null(await _telegram.GetUserByTelegramIdAsync(123456));
+    }
+
+    [Fact]
+    public async Task GetUserByTelegramId_ReturnsAggregatedServerStatistics()
+    {
+        var user = await SeedUserAsync(
+            "player",
+            verified: true,
+            telegramId: 999,
+            stats: new UserData { PlayTime = 10, Murders = 1, Deaths = 1 });
+        var server = new ServerManifest
+        {
+            ServerName = "main",
+            AppVersion = "1.21.1",
+            LoaderType = "neoforge",
+            IpAddress = "127.0.0.1",
+            IsActive = true
+        };
+        _context.ServerManifests.Add(server);
+        await _context.SaveChangesAsync();
+
+        var normalizedUuid = Guid.Parse(user.Uuid).ToString("D");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        void AddStat(string statId, long total) =>
+            _context.ServerPlayerStats.Add(new ServerPlayerStat
+            {
+                ServerId = server.Id,
+                PlayerUuid = normalizedUuid,
+                PlayerName = "Player",
+                StatType = "minecraft:custom",
+                StatId = statId,
+                Total = total,
+                UpdatedAt = now,
+                ReceivedAt = now
+            });
+
+        AddStat("minecraft:play_time", 24_000);
+        AddStat("minecraft:mob_kills", 10);
+        AddStat("minecraft:player_kills", 2);
+        AddStat("minecraft:deaths", 4);
+        AddStat("minecraft:walk_one_cm", 12_345);
+        AddStat("minecraft:damage_dealt", 750);
+        AddStat("minecraft:damage_taken", 400);
+        await _context.SaveChangesAsync();
+
+        var telegram = new TelegramVerificationService(
+            _context,
+            OptionsFactory.Create(_options),
+            _userService,
+            NullLogger<TelegramVerificationService>.Instance,
+            _access,
+            playerStats: new PlayerStatsService(
+                _context,
+                OptionsFactory.Create(new PlayerStatsOptions()),
+                NullLogger<PlayerStatsService>.Instance));
+
+        var profile = await telegram.GetUserByTelegramIdAsync(999);
+
+        Assert.NotNull(profile);
+        Assert.True(profile!.Statistics.HasServerStats);
+        Assert.Equal(1_200, profile.Statistics.PlayTime);
+        Assert.Equal(1_200, profile.Statistics.PlayTimeSeconds);
+        Assert.Equal(12, profile.Statistics.Murders);
+        Assert.Equal(4, profile.Statistics.Deaths);
+        Assert.Equal(123, profile.Statistics.DistanceMeters);
+        Assert.Equal(10, profile.Statistics.MobKills);
+        Assert.Equal(2, profile.Statistics.PlayerKills);
+        Assert.Equal(750, profile.Statistics.DamageDealt);
+        Assert.Equal(400, profile.Statistics.DamageTaken);
     }
 
     [Fact]

@@ -22,6 +22,7 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
     private readonly IUserService _userService;
     private readonly IUserAccessService? _access;
     private readonly IAccessGateService? _accessGate;
+    private readonly PlayerStatsService? _playerStats;
     private readonly ILogger<TelegramVerificationService> _logger;
 
     public TelegramVerificationService(
@@ -30,7 +31,8 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
         IUserService userService,
         ILogger<TelegramVerificationService> logger,
         IUserAccessService? access = null,
-        IAccessGateService? accessGate = null)
+        IAccessGateService? accessGate = null,
+        PlayerStatsService? playerStats = null)
     {
         _context = context;
         _options = options;
@@ -38,6 +40,7 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
         _logger = logger;
         _access = access;
         _accessGate = accessGate;
+        _playerStats = playerStats;
     }
 
     private TelegramBotOptions Options => _options.Value;
@@ -564,6 +567,10 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
             .AsNoTracking()
             .CountAsync(b => b.UserId == user.Id, cancellationToken);
 
+        var serverStats = _playerStats != null
+            ? await _playerStats.GetProfileAsync(user.Uuid, cancellationToken)
+            : new PlayerProfileStatsDto();
+
         return new TelegramUserProfileDto
         {
             UserId = user.Id,
@@ -585,9 +592,22 @@ public sealed class TelegramVerificationService : ITelegramVerificationService
             VerificationRequired = Options.VerificationRequired,
             Statistics = new TelegramUserStatisticsDto
             {
-                PlayTime = user.PlayTime,
-                Murders = user.Murders,
-                Deaths = user.Deaths
+                PlayTime = serverStats.HasServerStats
+                    ? serverStats.PlayTimeSeconds
+                    : user.PlayTime,
+                Murders = serverStats.HasServerStats
+                    ? serverStats.MobKills + serverStats.PlayerKills
+                    : user.Murders,
+                Deaths = serverStats.HasServerStats
+                    ? serverStats.Deaths
+                    : user.Deaths,
+                PlayTimeSeconds = serverStats.PlayTimeSeconds,
+                DistanceMeters = serverStats.DistanceMeters,
+                MobKills = serverStats.MobKills,
+                PlayerKills = serverStats.PlayerKills,
+                DamageDealt = serverStats.DamageDealt,
+                DamageTaken = serverStats.DamageTaken,
+                HasServerStats = serverStats.HasServerStats
             }
         };
     }

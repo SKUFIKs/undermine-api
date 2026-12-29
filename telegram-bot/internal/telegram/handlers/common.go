@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"strconv"
 	"strings"
 	"time"
 
@@ -236,6 +237,75 @@ func formatPlayTime(seconds int64) string {
 	default:
 		return fmt.Sprintf("%d сек", seconds)
 	}
+}
+
+func formatCount(value int64) string {
+	if value < 0 {
+		value = 0
+	}
+	return groupThousands(strconv.FormatInt(value, 10))
+}
+
+func formatDistance(meters int64) string {
+	if meters <= 0 {
+		return "0 км"
+	}
+
+	kilometers := float64(meters) / 1000
+	precision := 0
+	switch {
+	case kilometers < 10:
+		precision = 2
+	case kilometers < 1000:
+		precision = 1
+	}
+
+	return formatDecimal(kilometers, precision) + " км"
+}
+
+// formatDamage converts vanilla damage counters (tenths of a health point) to HP.
+func formatDamage(tenthsOfHealthPoint int64) string {
+	if tenthsOfHealthPoint <= 0 {
+		return "0 HP"
+	}
+
+	precision := 1
+	if tenthsOfHealthPoint%10 == 0 {
+		precision = 0
+	}
+
+	return formatDecimal(float64(tenthsOfHealthPoint)/10, precision) + " HP"
+}
+
+func formatDecimal(value float64, precision int) string {
+	formatted := strconv.FormatFloat(value, 'f', precision, 64)
+	parts := strings.SplitN(formatted, ".", 2)
+	result := groupThousands(parts[0])
+	if len(parts) == 2 {
+		return result + "," + parts[1]
+	}
+	return result
+}
+
+func groupThousands(digits string) string {
+	n := len(digits)
+	if n <= 3 {
+		return digits
+	}
+
+	first := n % 3
+	if first == 0 {
+		first = 3
+	}
+
+	var b strings.Builder
+	b.Grow(n + (n-1)/3)
+	b.WriteString(digits[:first])
+	for i := first; i < n; i += 3 {
+		b.WriteByte(' ')
+		b.WriteString(digits[i : i+3])
+	}
+	return b.String()
 }
 
 func formatDate(value *time.Time, location *time.Location) string {
