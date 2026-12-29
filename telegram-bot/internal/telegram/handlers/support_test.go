@@ -152,7 +152,10 @@ func TestSupportPlayerCreateFlowAndFSMValidation(t *testing.T) {
 		t.Fatalf("unexpected card delivery: %+v", groupCard)
 	}
 	userReply := messenger.messages[len(messenger.messages)-1]
-	if userReply.chatID != 42 || !strings.Contains(userReply.text, "Обращение #42 отправлено администраторам") {
+	if userReply.chatID != 42 ||
+		!strings.Contains(userReply.text, "Спасибо за обращение") ||
+		strings.Contains(userReply.text, "администраторам") ||
+		strings.Contains(userReply.text, "рассмотрит") {
 		t.Fatalf("unexpected player confirmation: %+v", userReply)
 	}
 	if len(observer.supportEvents) != 1 || observer.supportEvents[0] != (observedSupportEvent{"create", "success"}) {
@@ -243,6 +246,9 @@ func TestSupportStartOpenTicketAppendAndCooldown(t *testing.T) {
 	if !hasCallbackButton(lastSent(t, messenger).keyboard, "Дополнить обращение #42", "sup:append:42") {
 		t.Fatalf("must offer append button: %+v", lastSent(t, messenger).keyboard)
 	}
+	if strings.Contains(lastSent(t, messenger).text, "открытое") {
+		t.Fatalf("open ticket screen must hide status: %s", lastSent(t, messenger).text)
+	}
 
 	appendScreen := handler.HandleSupportCallback(context.Background(), 123, "append", "42")
 	if !strings.Contains(appendScreen.Text, "Дополнение к обращению #42") {
@@ -284,6 +290,16 @@ func TestSupportStartOpenTicketAppendAndCooldown(t *testing.T) {
 	}
 	if len(observer.supportEvents) != 1 || observer.supportEvents[0] != (observedSupportEvent{"append", "success"}) {
 		t.Fatalf("events=%+v", observer.supportEvents)
+	}
+	var appendConfirmation *sentMessage
+	for i := range messenger.messages {
+		if messenger.messages[i].chatID == 42 {
+			appendConfirmation = &messenger.messages[i]
+		}
+	}
+	if appendConfirmation == nil || !strings.Contains(appendConfirmation.text, "Спасибо") ||
+		strings.Contains(appendConfirmation.text, "закрыто") {
+		t.Fatalf("unexpected append confirmation: %+v", appendConfirmation)
 	}
 
 	apiClient.supportStatus = &api.SupportStatus{SupportEnabled: true, CooldownSecondsLeft: 120}
@@ -376,7 +392,7 @@ func TestSupportGroupForceReplyStatelessAndPrivacy(t *testing.T) {
 			playerMsg = &messenger.messages[i]
 		}
 	}
-	if playerMsg == nil || !strings.Contains(playerMsg.text, "Ответ поддержки по обращению #42") ||
+	if playerMsg == nil || !strings.Contains(playerMsg.text, "Ответ поддержки по вашему обращению") ||
 		!strings.Contains(playerMsg.text, "&lt;b&gt;лаунчер&lt;/b&gt;") || strings.Contains(playerMsg.text, "<b>лаунчер</b>") {
 		t.Fatalf("unexpected player delivery: %+v", playerMsg)
 	}
@@ -474,8 +490,11 @@ func TestSupportAdminReplyBlockedUserAndClose(t *testing.T) {
 	}
 	foundCloseNotice := false
 	for _, m := range messenger.messages {
-		if m.chatID == 123 && strings.Contains(m.text, "Обращение #42 закрыто") {
+		if m.chatID == 123 && strings.Contains(m.text, "Спасибо за обращение") {
 			foundCloseNotice = true
+		}
+		if m.chatID == 123 && strings.Contains(m.text, "закрыто") {
+			t.Fatalf("close notice must hide status: %s", m.text)
 		}
 	}
 	if !foundCloseNotice {

@@ -419,13 +419,9 @@ func (h *Handler) applicationListScreen(
 	for _, campaign := range items {
 		fmt.Fprintf(
 			&b,
-			"\n\n• [%s] %s",
-			escapeAdminText(applicationKindLabel(campaign.Kind), 20),
+			"\n\n• %s",
 			escapeAdminText(campaign.Title, 100),
 		)
-		if status := applicationCurrentStatusLabel(campaign); status != "" {
-			fmt.Fprintf(&b, " · %s", status)
-		}
 		label := truncateRunes(strings.TrimSpace(campaign.Title), 60)
 		if label == "" {
 			label = fmt.Sprintf("Набор #%d", campaign.ID)
@@ -456,7 +452,6 @@ func (h *Handler) applicationCampaignCard(
 		"<b>%s</b>",
 		safeHTMLTruncate(escapeAdminText(campaign.Title, 300), 240),
 	)
-	fmt.Fprintf(&b, "\nТип: <b>%s</b>", escapeAdminText(applicationKindLabel(campaign.Kind), 20))
 	if description := strings.TrimSpace(derefString(campaign.Description)); description != "" {
 		b.WriteString("\n\n")
 		b.WriteString(safeHTMLTruncate(escapeAdminText(description, 500), 900))
@@ -467,20 +462,6 @@ func (h *Handler) applicationCampaignCard(
 	}
 	fmt.Fprintf(&b, "\n\nВопросов: %d", len(campaign.Questions))
 
-	if current := availability.CurrentApplication; current != nil {
-		fmt.Fprintf(
-			&b,
-			"\n\nСтатус заявки: <b>%s</b>",
-			applicationStatusLabel(current.Status),
-		)
-		if comment := strings.TrimSpace(derefString(current.DecisionComment)); comment != "" {
-			fmt.Fprintf(
-				&b,
-				"\nКомментарий: %s",
-				safeHTMLTruncate(escapeAdminText(comment, 500), 600),
-			)
-		}
-	}
 	if message := applicationBlockedMessage(availability); message != "" &&
 		(availability.CurrentApplication == nil ||
 			(availability.CurrentApplication.Status != "approved" &&
@@ -546,32 +527,6 @@ func applicationActiveID(availability api.TelegramOpenCampaign) int64 {
 	return 0
 }
 
-func applicationCurrentStatusLabel(campaign api.TelegramOpenCampaign) string {
-	if campaign.CurrentApplication == nil {
-		return ""
-	}
-	return applicationStatusLabel(campaign.CurrentApplication.Status)
-}
-
-func applicationStatusLabel(status string) string {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "pending":
-		return "На рассмотрении"
-	case "in_review":
-		return "На рассмотрении"
-	case "approved":
-		return "Одобрена"
-	case "rejected":
-		return "Отклонена"
-	case "withdrawn":
-		return "Отозвана"
-	case "completed":
-		return "Опрос пройден"
-	default:
-		return escapeAdminText(status, 40)
-	}
-}
-
 func applicationBlockedMessage(availability api.TelegramOpenCampaign) string {
 	reason := strings.TrimSpace(derefString(availability.BlockedReason))
 	switch reason {
@@ -580,9 +535,9 @@ func applicationBlockedMessage(availability api.TelegramOpenCampaign) string {
 	case "CAMPAIGN_NOT_OPEN", "CAMPAIGN_CLOSED":
 		return "Приём заявок сейчас закрыт."
 	case "APPLICATION_ALREADY_APPROVED":
-		return "Заявка по этому набору уже одобрена."
+		return "Вы уже участвуете в этом наборе."
 	case "APPLICATION_ALREADY_ACTIVE":
-		return "У тебя уже есть активная заявка на этот набор."
+		return "Ты уже подал заявку на этот набор."
 	case "APPLICATION_ALREADY_COMPLETED":
 		return "Ты уже прошёл этот опрос, спасибо!"
 	case "APPLICATION_LIMIT_REACHED", "CAMPAIGN_FULL":
@@ -590,7 +545,7 @@ func applicationBlockedMessage(availability api.TelegramOpenCampaign) string {
 	case "ACCOUNT_NOT_LINKED":
 		return "Привяжи игровой аккаунт, чтобы подать заявку."
 	case "RESUBMIT_NOT_ALLOWED":
-		return "Повторная подача после отказа недоступна."
+		return "Повторная подача недоступна."
 	case "RESUBMIT_COOLDOWN", "COOLDOWN":
 		return "Повторная подача пока недоступна."
 	default:
@@ -626,13 +581,6 @@ func applicationCampaignKind(kind string) string {
 		return "recruitment"
 	}
 	return value
-}
-
-func applicationKindLabel(kind string) string {
-	if applicationCampaignKind(kind) == "survey" {
-		return "Опрос"
-	}
-	return "Набор"
 }
 
 func (h *Handler) applicationWithdrawAsk(

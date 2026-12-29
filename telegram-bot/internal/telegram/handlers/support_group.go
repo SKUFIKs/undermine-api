@@ -145,9 +145,7 @@ func (h *Handler) supportAdminClose(ctx context.Context, ticketID int, actorTele
 		return CallbackResult{AnswerText: supportTemporaryMessage, Alert: true, Result: "api_error", SkipEdit: true}
 	}
 
-	notice := fmt.Sprintf(
-		"Обращение #%d закрыто. Если возникнет новая проблема, создайте новое обращение через /support.",
-		ticketID)
+	notice := "Спасибо за обращение! Если понадобится помощь снова, напишите нам через /support."
 	if _, err := h.messenger.SendMessageWithOptions(ctx, response.UserTelegramID, notice, SupportMessageOptions{}); err != nil {
 		h.logger.WarnContext(ctx, "failed to notify player about support ticket close",
 			"ticket_id", ticketID,
@@ -224,7 +222,7 @@ func (h *Handler) handleSupportGroupMessage(ctx context.Context, message *models
 
 	_ = h.messenger.DeleteMessage(ctx, h.supportGroupID, replyTo.ID)
 
-	delivery := fmt.Sprintf("Ответ поддержки по обращению #%d", ticketID)
+	delivery := "Ответ поддержки по вашему обращению"
 	if strings.TrimSpace(input.text) != "" {
 		delivery += "\n\n" + html.EscapeString(strings.TrimSpace(input.text))
 	}

@@ -135,7 +135,7 @@ func (h *Handler) supportStartScreen(ctx context.Context, userID int64) Callback
 
 	if status.OpenTicketID != nil {
 		text := fmt.Sprintf(
-			"У вас уже есть открытое обращение #%d.\n\nВы можете дополнить его новым сообщением или дождаться ответа поддержки.",
+			"У вас уже есть обращение #%d.\n\nВы можете дополнить его новым сообщением или дождаться ответа поддержки.",
 			*status.OpenTicketID)
 		keyboard := &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
 			{callbackButton(fmt.Sprintf("Дополнить обращение #%d", *status.OpenTicketID),
@@ -294,7 +294,7 @@ func (h *Handler) createSupportTicket(
 		} else if isAPIErrorCode(err, "SUPPORT_DISABLED") {
 			text = supportDisabledMessage
 		} else if isAPIErrorCode(err, "TICKET_ALREADY_OPEN") {
-			text = "У вас уже есть открытое обращение. Дополните его из /support."
+			text = "У вас уже есть обращение. Дополните его из /support."
 		}
 		h.observeSupport("create", result)
 		h.send(ctx, message.Chat.ID, text, commandSupport, result)
@@ -343,9 +343,7 @@ func (h *Handler) createSupportTicket(
 	}
 
 	h.observeSupport("create", "success")
-	text := fmt.Sprintf(
-		"Обращение #%d отправлено администраторам.\n\nОтвет придёт прямо в этот чат, как только команда рассмотрит сообщение.",
-		response.TicketID)
+	text := "Спасибо за обращение!\n\nМы получили ваше сообщение и ответим прямо в этот чат."
 	h.send(ctx, message.Chat.ID, text, commandSupport, "success")
 }
 
@@ -369,7 +367,7 @@ func (h *Handler) appendSupportMessage(
 			result = "cooldown"
 			text = "Вы отправили слишком много сообщений подряд. Дождитесь ответа администратора."
 		case isAPIErrorCode(err, "TICKET_ALREADY_CLOSED"):
-			text = fmt.Sprintf("Обращение #%d уже закрыто. Создайте новое через /support.", ticketID)
+			text = "Дополнить это обращение больше нельзя. Создайте новое через /support."
 		case isMaintenance(err):
 			text = maintenanceMessage
 		}
@@ -412,7 +410,7 @@ func (h *Handler) appendSupportMessage(
 	}
 
 	h.observeSupport("append", "success")
-	h.send(ctx, message.Chat.ID, fmt.Sprintf("Дополнение к обращению #%d отправлено.", ticketID), commandSupport, "success")
+	h.send(ctx, message.Chat.ID, "Спасибо! Дополнение отправлено.", commandSupport, "success")
 }
 
 func (h *Handler) sendSupportAttachmentToGroup(ctx context.Context, cardID int, attachment *supportAttachment, caption string) {
