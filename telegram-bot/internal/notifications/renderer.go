@@ -268,19 +268,17 @@ func (r HTMLRenderer) Render(eventType string, payload json.RawMessage) (Rendere
 
 	case "report.status_changed":
 		return render(fmt.Sprintf(
-			"Статус обращения по краш-репорту #%d изменён\n\nТема: %s\nСтатус: %s\nВремя: %s",
+			"Обращение по краш-репорту #%d обновлено\n\nТема: %s\nВремя: %s",
 			data.ReportID,
 			escapeValue(optionalText(data.Title, "без заголовка"), 200),
-			reportStatusLabel(data.Status),
 			date,
 		))
 
 	case "report.reply":
 		return render(fmt.Sprintf(
-			"Ответ по краш-репорту #%d\n\nТема: %s\nСтатус обращения: %s\n\n%s\n\nВремя: %s",
+			"Ответ по краш-репорту #%d\n\nТема: %s\n\n%s\n\nВремя: %s",
 			data.ReportID,
 			escapeValue(optionalText(data.Title, "без заголовка"), 200),
-			reportStatusLabel(data.Status),
 			escapeValue(optionalText(data.Reply, "—"), 2000),
 			date,
 		))
@@ -523,19 +521,6 @@ func truncateRunes(value string, maxRunes int) string {
 		return "…"
 	}
 	return string(runes[:maxRunes-1]) + "…"
-}
-
-func reportStatusLabel(status string) string {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "new":
-		return "Новый"
-	case "investigating":
-		return "В работе"
-	case "resolved":
-		return "Решён"
-	default:
-		return escapeValue(optionalText(status, "неизвестно"), 40)
-	}
 }
 
 func (r HTMLRenderer) formatDate(unixSeconds int64) string {

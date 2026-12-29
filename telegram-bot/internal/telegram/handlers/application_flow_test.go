@@ -184,6 +184,10 @@ func TestApplicationFlow_AllQuestionTypesValidationNavigationAndSubmit(t *testin
 	submit := handler.HandleApplicationCallback(context.Background(), 123, "submit", "")
 	if submit.Result != "success" ||
 		!strings.Contains(submit.Text, "Заявка отправлена") ||
+		!strings.Contains(submit.Text, "Спасибо за участие") ||
+		!strings.Contains(submit.Text, "О результатах мы сообщим позже") ||
+		strings.Contains(submit.Text, "На рассмотрении") ||
+		strings.Contains(submit.Text, "Статус") ||
 		strings.Contains(submit.Text, "#77") {
 		t.Fatalf("submit result = %+v", submit)
 	}
@@ -462,16 +466,13 @@ func TestApplicationQuestionHintsAndConciseTexts(t *testing.T) {
 		t.Fatalf("integer max hint = %q", got)
 	}
 
-	if got := applicationStatusLabel("pending"); got != "На рассмотрении" {
-		t.Fatalf("pending label = %q", got)
-	}
-	if got := applicationStatusLabel("approved"); got != "Одобрена" {
-		t.Fatalf("approved label = %q", got)
-	}
-	if got := applicationStatusLabel("rejected"); got != "Отклонена" {
-		t.Fatalf("rejected label = %q", got)
-	}
 	if got := applicationBlockedMessage(api.TelegramOpenCampaign{BlockedReason: stringPtr("CAMPAIGN_NOT_OPEN")}); got != "Приём заявок сейчас закрыт." {
 		t.Fatalf("closed message = %q", got)
+	}
+	if got := applicationBlockedMessage(api.TelegramOpenCampaign{BlockedReason: stringPtr("APPLICATION_ALREADY_APPROVED")}); got != "Вы уже участвуете в этом наборе." {
+		t.Fatalf("approved blocked message = %q", got)
+	}
+	if got := applicationBlockedMessage(api.TelegramOpenCampaign{BlockedReason: stringPtr("APPLICATION_ALREADY_ACTIVE")}); got != "Ты уже подал заявку на этот набор." {
+		t.Fatalf("active blocked message = %q", got)
 	}
 }

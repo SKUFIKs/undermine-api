@@ -114,7 +114,9 @@ func TestApply_ZeroSingleAndMultipleCampaigns(t *testing.T) {
 				t.Fatalf("card missing %q: %s", want, message.text)
 			}
 		}
-		for _, forbidden := range []string{"Осталось мест", "мест:", "Заявка #"} {
+		for _, forbidden := range []string{
+			"Осталось мест", "мест:", "Заявка #", "Тип:", "Статус заявки",
+		} {
 			if strings.Contains(message.text, forbidden) {
 				t.Fatalf("card must not expose %q: %s", forbidden, message.text)
 			}
@@ -129,14 +131,22 @@ func TestApply_ZeroSingleAndMultipleCampaigns(t *testing.T) {
 		handler, apiClient, messenger, _ := newTestHandler()
 		apiClient.openCampaigns = &api.TelegramOpenCampaignsResponse{
 			Campaigns: []api.TelegramOpenCampaign{
-				{ID: 7, Title: "First", CanApply: true},
-				{ID: 8, Title: "Second", CanApply: true},
+				{
+					ID: 7, Title: "First", CanApply: true,
+					CurrentApplication: &api.TelegramCurrentApplication{ID: 1, Status: "in_review"},
+				},
+				{ID: 8, Title: "Second", CanApply: true, CurrentApplication: &api.TelegramCurrentApplication{ID: 2, Status: "approved"}},
 			},
 		}
 
 		handler.Apply(context.Background(), nil, updateWithText("/apply"))
 
 		message := lastSent(t, messenger)
+		for _, forbidden := range []string{"На рассмотрении", "Одобрена", "[Набор]", "·"} {
+			if strings.Contains(message.text, forbidden) {
+				t.Fatalf("campaign chooser must hide %q: %s", forbidden, message.text)
+			}
+		}
 		if !hasCallbackButton(message.keyboard, "First", "app:open:7") ||
 			!hasCallbackButton(message.keyboard, "Second", "app:open:8") {
 			t.Fatalf("campaign chooser buttons missing: %+v", message.keyboard)
@@ -164,10 +174,14 @@ func TestCampaignCardStatuses(t *testing.T) {
 		}
 
 		card := handler.applicationCampaignCard(context.Background(), 123, campaign)
-		if !strings.Contains(card.Text, "На рассмотрении") ||
-			!strings.Contains(card.Text, "Статус заявки:") ||
-			strings.Contains(card.Text, "Заявка #") ||
-			!hasCallbackButton(card.Keyboard, "Отозвать заявку", "app:wd_ask:44") {
+		for _, forbidden := range []string{
+			"На рассмотрении", "Статус заявки", "Тип:", "Заявка #",
+		} {
+			if strings.Contains(card.Text, forbidden) {
+				t.Fatalf("pending card must hide %q: %s", forbidden, card.Text)
+			}
+		}
+		if !hasCallbackButton(card.Keyboard, "Отозвать заявку", "app:wd_ask:44") {
 			t.Fatalf("unexpected pending card: %+v", card)
 		}
 		if hasCallbackButton(card.Keyboard, "Подать заявку", "app:start:7") {
@@ -208,11 +222,17 @@ func TestCampaignCardStatuses(t *testing.T) {
 		campaign.Availability.CooldownEndsAt = appTimePtr(time.Date(2027, 1, 2, 3, 4, 0, 0, time.UTC))
 		card := handler.applicationCampaignCard(context.Background(), 123, campaign)
 		for _, want := range []string{
-			"Отклонена", "Не хватает &lt;деталей&gt;", "Повторная подача",
-			"02.01.2027 03:04 UTC",
+			"Повторная подача", "02.01.2027 03:04 UTC",
 		} {
 			if !strings.Contains(card.Text, want) {
 				t.Fatalf("rejected card missing %q: %s", want, card.Text)
+			}
+		}
+		for _, forbidden := range []string{
+			"Отклонена", "Не хватает", "Статус заявки", "Тип:",
+		} {
+			if strings.Contains(card.Text, forbidden) {
+				t.Fatalf("rejected card must hide %q: %s", forbidden, card.Text)
 			}
 		}
 		if hasCallbackButton(card.Keyboard, "Подать заявку заново", "app:start:7") {
